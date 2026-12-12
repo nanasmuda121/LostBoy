@@ -1,8 +1,0 @@
-<linker>
-  <assembly fullname="UnityEngine.AnimationModule" preserve="all"/>
-  <assembly fullname="UnityEngine.AudioModule" preserve="all"/>
-  <assembly fullname="UnityEngine.UI" preserve="all"/>
-  <assembly fullname="UnityEngine.UIModule" preserve="all"/>
-  <assembly fullname="UnityEngine.TextRenderingModule" preserve="all"/>
-  <assembly fullname="UnityEngine.CoreModule" preserve="all"/>
-</linker>

@@ -1,0 +1,382 @@
+#pragma once
+#include "rimba_math.hpp"
+#include "rimba_data.hpp"
+#include "rimba_meshes.hpp"
+#include "rimba_anim.hpp"
+#include "rimba_world.hpp"
+#include "rimba_audio.hpp"
+
+namespace rimba {
+
+struct PlayerState {
+    float x = 0, z = 0, y = 0, ry = 0;
+    float hp = 100, hu = 100, th = 100, st = 100, tp = 36.6f, wet = 0;
+    float vx = 0, vz = 0, vy = 0, wk = 0, bw = 0, slope = 0;
+    bool run = false, exh = false, runNow = false, moving = false, sit = false, air = false, sw = false, dk = false;
+    bool dwF = false, wcF = false, whF = false;
+    float sitA = 0, lieA = 0, str = 0, sa = 0, wd = 0, mv = 0, slsp = 0, slg = 1, at = 0, sl = 0, slt = 0;
+    int pn = 0;
+    int boatIdx = -1;
+    int sleepTentIdx = -1;
+    float cold = 0, hot = 0;
+};
+
+class BoyRig {
+public:
+    GPUMesh hipsM, torsoM, headM, upArmM, foreArmM, handM, thighM, shinM, footM, zQuad;
+    GPUMesh heldMesh;
+    std::string heldId;
+    bool heldHasFlame = false;
+
+    AnimBank bank;
+    AnimPlayer anim;
+    AnimPose curPose;
+    Mat4 boneWorld[B_COUNT]{};
+    Mat4 handRWorld = Mat4::Identity();
+    bool hasAnim = false;
+
+    float swingT = 0, hitT = 0, jumpT = 0, sitEnterT = 0, sitExitT = 0, ld = 0;
+    bool actionSwing = false, actionPickup = false, restartClip = false, wasAir = false;
+
+    void BuildMeshes() {
+        Vec4 skin = HexColor(0xcf9d80), shirt = HexColor(0x3a3d33), vest = HexColor(0x272923);
+        Vec4 collar = HexColor(0x4a392a), pants = HexColor(0x3a362b), pack = HexColor(0x54442f);
+        Vec4 belt = HexColor(0x161414), shoe = HexColor(0x221c18), hair = HexColor(0x17110d), eye = HexColor(0x14100d);
+
+        MeshBuilder mb;
+        mb.AddBox(Mat4::TRS({0,0,0}, Quat::Identity(), {0.40f,0.22f,0.25f}), pants);
+        mb.AddBox(Mat4::TRS({0,0.05f,0}, Quat::Identity(), {0.415f,0.06f,0.265f}), belt);
+        mb.AddBox(Mat4::TRS({0,0.05f,0.138f}, Quat::Identity(), {0.08f,0.055f,0.02f}), HexColor(0x9a8a5a));
+        mb.Upload(hipsM);
+
+        mb.Clear();
+        mb.AddCylinder({0,0,0}, {0,1,0}, 0.62f, 0.21f, 0.25f, 10, shirt);
+        mb.AddBox(Mat4::TRS({0,0.34f,0.02f}, Quat::Identity(), {0.42f,0.44f,0.27f}), vest);
+        mb.AddBox(Mat4::TRS({0,0.61f,0}, Quat::Identity(), {0.24f,0.08f,0.22f}), collar);
+        mb.AddBox(Mat4::TRS({0,0.32f,-0.22f}, Quat::Identity(), {0.32f,0.44f,0.19f}), pack);
+        mb.AddBox(Mat4::TRS({0,0.56f,-0.22f}, Quat::Identity(), {0.26f,0.11f,0.12f}), HexColor(0x3a2f23));
+        mb.AddBox(Mat4::TRS({0,0.65f,0}, Quat::Identity(), {0.12f,0.09f,0.12f}), skin);
+        mb.Upload(torsoM);
+
+        mb.Clear();
+        mb.AddBlob({0,0.15f,0}, {0.11f,0.145f,0.115f}, 0, 1, skin, 5, 8);
+        mb.AddBlob({0,0.22f,-0.015f}, {0.118f,0.105f,0.122f}, 0.05f, 2, hair, 5, 8);
+        mb.AddBox(Mat4::TRS({0,0.14f,0.112f}, Quat::Identity(), {0.03f,0.04f,0.035f}), HexColor(0xb88568));
+        mb.AddBox(Mat4::TRS({-0.042f,0.175f,0.104f}, Quat::Identity(), {0.028f,0.018f,0.016f}), eye);
+        mb.AddBox(Mat4::TRS({ 0.042f,0.175f,0.104f}, Quat::Identity(), {0.028f,0.018f,0.016f}), eye);
+        mb.AddBox(Mat4::TRS({-0.042f,0.205f,0.105f}, Quat::Identity(), {0.042f,0.012f,0.014f}), hair);
+        mb.AddBox(Mat4::TRS({ 0.042f,0.205f,0.105f}, Quat::Identity(), {0.042f,0.012f,0.014f}), hair);
+        mb.Upload(headM);
+
+        mb.Clear();
+        mb.AddBlob({0,0,0}, {0.068f,0.068f,0.068f}, 0, 3, shirt, 4, 6);
+        mb.AddCylinder({0,0,0}, {0,-1,0}, 0.27f, 0.068f, 0.056f, 8, shirt);
+        mb.AddCylinder({0,-0.25f,0}, {0,-1,0}, 0.05f, 0.048f, 0.045f, 8, skin);
+        mb.Upload(upArmM);
+
+        mb.Clear();
+        mb.AddCylinder({0,0,0}, {0,-1,0}, 0.21f, 0.047f, 0.036f, 8, skin);
+        mb.AddCylinder({0,-0.20f,0}, {0,-1,0}, 0.08f, 0.048f, 0.042f, 8, belt);
+        mb.Upload(foreArmM);
+
+        mb.Clear();
+        mb.AddBlob({0,-0.04f,0}, {0.04f,0.05f,0.03f}, 0, 4, belt, 3, 5);
+        mb.Upload(handM);
+
+        mb.Clear(); mb.AddCylinder({0,0,0}, {0,-1,0}, 0.46f, 0.112f, 0.09f, 8, pants); mb.Upload(thighM);
+        mb.Clear();
+        mb.AddCylinder({0,0,0}, {0,-1,0}, 0.25f, 0.088f, 0.092f, 8, pants);
+        mb.AddCylinder({0,-0.24f,0}, {0,-1,0}, 0.19f, 0.084f, 0.086f, 8, shoe);
+        mb.Upload(shinM);
+
+        mb.Clear();
+        mb.AddBox(Mat4::TRS({0,-0.035f,0.06f}, Quat::Identity(), {0.11f,0.09f,0.24f}), shoe);
+        mb.AddBox(Mat4::TRS({0,-0.075f,0.06f}, Quat::Identity(), {0.116f,0.025f,0.25f}), HexColor(0x0f0e0d));
+        mb.Upload(footM);
+
+        mb.Clear(); mb.AddBillboardQuad(0.7f, 0.7f, {1,1,1,1}); mb.Upload(zQuad);
+    }
+
+    void DestroyMeshes() {
+        hipsM.Destroy(); torsoM.Destroy(); headM.Destroy(); upArmM.Destroy(); foreArmM.Destroy();
+        handM.Destroy(); thighM.Destroy(); shinM.Destroy(); footM.Destroy(); zQuad.Destroy(); heldMesh.Destroy();
+    }
+
+    void RebuildHeld(const std::string& id) {
+        if (id == heldId && (id.empty() || heldMesh.vao != 0)) return;
+        heldId = id;
+        heldHasFlame = false;
+        heldMesh.Destroy();
+        if (id.empty() || id.rfind("pancing", 0) == 0) return;
+
+        MeshBuilder mb;
+        Vec4 wood = HexColor(0x8a5a2c), leather = HexColor(0x6e3a20), gold = HexColor(0xe0b34a);
+        if (id == "obor") {
+            heldHasFlame = true;
+            mb.AddBox(Mat4::TRS({0,-0.01f,0.18f}, Quat::EulerDeg(78,0,0), {0.055f,0.52f,0.055f}), wood);
+            mb.AddBox(Mat4::TRS({0,0.04f,0.42f}, Quat::EulerDeg(78,0,0), {0.075f,0.10f,0.075f}), HexColor(0x281c16));
+        } else if (id == "kapak") {
+            mb.AddCylinder({0,-0.02f,0.08f}, {0,0.1f,1}, 0.68f, 0.026f, 0.022f, 7, wood);
+            mb.AddBox(Mat4::TRS({0,0.09f,0.58f}, Quat::Identity(), {0.032f,0.22f,0.18f}), HexColor(0x9a9aa8));
+        } else if (id == "beliung") {
+            mb.AddCylinder({0,-0.02f,0.08f}, {0,0.1f,1}, 0.74f, 0.026f, 0.022f, 7, wood);
+            mb.AddBox(Mat4::TRS({0,0.04f,0.68f}, Quat::Identity(), {0.36f,0.06f,0.07f}), HexColor(0x9a9aa8));
+        } else if (id == "pedang" || id == "pedangB") {
+            Vec4 steel = HexColor(id == "pedangB" ? 0xc8d8f0 : 0x9a9aa8);
+            mb.AddCylinder({0,-0.02f,-0.05f}, {0,0,1}, 0.18f, 0.024f, 0.024f, 7, leather);
+            mb.AddBox(Mat4::TRS({0,0,0.12f}, Quat::Identity(), {0.22f,0.04f,0.04f}), gold);
+            mb.AddBox(Mat4::TRS({0,0,0.42f}, Quat::Identity(), {0.025f,0.07f,0.54f}), steel);
+        } else if (id == "gelas" || id == "gelasA") {
+            mb.AddCylinder({0,-0.05f,0.06f}, {0,1,0}, 0.10f, 0.044f, 0.048f, 10, HexColor(id == "gelas" ? 0xf4f3ef : 0xbfe3f5));
+            if (id == "gelasA") mb.AddCylinder({0,-0.03f,0.06f}, {0,1,0}, 0.07f, 0.04f, 0.043f, 10, HexColor(0x4aa3f0));
+        } else {
+            uint32_t hex = 0xaaaaaa;
+            if (id == "kayu") hex = 0xa9713a; else if (id == "batu") hex = 0x8d8b99;
+            else if (id == "besi") hex = 0xb5602a; else if (id == "serat") hex = 0x8fb43a;
+            else if (id == "beri") hex = 0x34508f; else if (id == "kaktus") hex = 0x4aaa5a;
+            else if (id == "tenda") hex = 0xd65a4a; else if (id == "api") hex = 0x6b4423;
+            else if (id == "perahu") hex = 0x9a6a3a;
+            mb.AddBlob({0,-0.02f,0.06f}, {0.08f,0.07f,0.11f}, 0.1f, 7, HexColor(hex), 3, 5);
+        }
+        mb.Upload(heldMesh);
+    }
+
+    void TriggerAction(bool swing, bool pickup) { swingT = swing ? 0.42f : 0.36f; actionSwing = swing; actionPickup = pickup; restartClip = true; }
+    void TriggerHit() { hitT = 0.34f; restartClip = true; }
+    void TriggerJump() { jumpT = 0.28f; restartClip = true; }
+    void TriggerSit(bool sitting) { if (sitting) { sitEnterT = 0.45f; sitExitT = 0; } else { sitExitT = 0.38f; sitEnterT = 0; } restartClip = true; }
+    void ResetAnim() { swingT = hitT = jumpT = sitEnterT = sitExitT = ld = 0; wasAir = false; anim.Reset(); }
+
+    void UpdateAnimation(PlayerState& s, const World& world, float dt, float now, bool busy,
+                         float boatWheelAngle, bool rodOverride, bool rodTwoHand, bool rodLegs,
+                         const Quat& olArmR, const Quat& olForeR, const Quat& olArmL, const Quat& olForeL, float olKneeDeg) {
+        if (swingT > 0) swingT = std::max(0.0f, swingT - dt);
+        if (hitT > 0) hitT = std::max(0.0f, hitT - dt);
+        if (jumpT > 0) jumpT = std::max(0.0f, jumpT - dt);
+        if (sitEnterT > 0) sitEnterT = std::max(0.0f, sitEnterT - dt);
+        if (sitExitT > 0) sitExitT = std::max(0.0f, sitExitT - dt);
+
+        if (!s.sw && s.boatIdx < 0) {
+            if (wasAir && !s.air) ld = 0.24f;
+            wasAir = s.air;
+            if (ld > 0) ld = std::max(0.0f, ld - dt);
+        } else wasAir = false;
+
+        std::string target = "Idle_Loop";
+        float speed = 1.0f, fade = 0.14f;
+        float sp = s.sl > 0.0f ? s.slsp : (busy || s.sit) ? 0.0f : s.mv;
+        bool isTool = heldId == "kapak" || heldId == "beliung" || heldId == "pedang" || heldId == "pedangB";
+
+        if (s.hp <= 0.0f) { target = "Death01"; speed = 1.0f; fade = 0.12f; }
+        else if (s.sl > 0.0f || s.sit) { target = sitEnterT > 0 ? "Sitting_Enter" : "Sitting_Idle_Loop"; speed = sitEnterT > 0 ? 2.2f : 0.9f; fade = 0.16f; }
+        else if (sitExitT > 0.0f && s.mv < 0.2f && s.boatIdx < 0) { target = "Sitting_Exit"; speed = 2.2f; fade = 0.12f; }
+        else if (s.boatIdx >= 0) { target = "Driving_Loop"; speed = 1.0f; fade = 0.16f; }
+        else if (s.sw) { target = s.mv > 0.15f ? "Swim_Fwd_Loop" : "Swim_Idle_Loop"; speed = s.mv > 0.15f ? Clamp(0.8f + s.mv * 0.55f, 0.75f, 1.45f) : 1.0f; fade = 0.18f; }
+        else if (hitT > 0.0f) { target = "Hit_Chest"; speed = 1.15f; fade = 0.06f; }
+        else if (swingT > 0.0f || s.at > 0.0f) {
+            if (actionPickup) { target = "Interact"; speed = 2.6f; }
+            else if (actionSwing || isTool) { target = "Sword_Attack"; speed = 2.5f; }
+            else { target = "Punch_Jab"; speed = 2.1f; }
+            fade = 0.08f;
+        }
+        else if (s.air) { target = jumpT > 0 ? "Jump_Start" : "Jump_Loop"; speed = jumpT > 0 ? 2.4f : 1.0f; fade = 0.08f; }
+        else if (ld > 0.0f && s.mv < 0.25f) { target = "Jump_Land"; speed = 2.4f; fade = 0.08f; }
+        else if (sp > 0.12f) {
+            if (s.runNow) {
+                if (sp >= 0.7f) { target = "Sprint_Loop"; speed = Clamp(sp * 1.12f, 0.9f, 1.4f); }
+                else { target = "Jog_Fwd_Loop"; speed = Clamp(sp * 1.25f, 0.85f, 1.35f); }
+            } else {
+                target = "Walk_Loop"; speed = Clamp(0.65f + s.mv * 0.85f, 0.6f, 1.45f);
+            }
+            fade = 0.14f;
+        } else {
+            if (isTool) target = "Sword_Idle";
+            else if (!heldId.empty()) target = "Idle_Torch_Loop";
+            else target = "Idle_Loop";
+            fade = 0.18f;
+        }
+
+        if (hasAnim) {
+            anim.CrossFade(target, fade, speed, restartClip);
+            restartClip = false;
+            curPose = anim.Evaluate(bank, dt);
+        }
+
+        // Boat driving arm steering overlay
+        if (s.boatIdx >= 0) {
+            float sr = boatWheelAngle / 2.4f;
+            curPose.rot[B_ARM_L] = Quat::EulerDeg(-46.0f + sr * 23.0f, 0, 4.0f);
+            curPose.rot[B_ARM_R] = Quat::EulerDeg(-46.0f - sr * 23.0f, 0, -4.0f);
+            curPose.rot[B_FORE_L] = Quat::EulerDeg(-57.0f, 0, 0);
+            curPose.rot[B_FORE_R] = Quat::EulerDeg(-57.0f, 0, 0);
+        }
+
+        // Tent sleeping lie & stretch blend
+        if (s.sl > 0.0f && s.lieA > 0.001f) {
+            float ly = Smooth(Clamp01(s.lieA)), st = Smooth(Clamp01(s.str));
+            curPose.hipsPos = Lerp(curPose.hipsPos, {0, 0.18f, 0}, ly);
+            curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(st > 0.01f ? -8.0f : -86.0f, 0, 0), ly);
+            curPose.rot[B_HEAD]  = Quat::Slerp(curPose.rot[B_HEAD],  Quat::EulerDeg(st > 0.01f ? -17.0f : 6.0f, 0, 0), ly);
+            curPose.rot[B_LEG_L] = Quat::Slerp(curPose.rot[B_LEG_L], Quat::EulerDeg(-86.0f, 0, 1.8f), ly);
+            curPose.rot[B_LEG_R] = Quat::Slerp(curPose.rot[B_LEG_R], Quat::EulerDeg(-89.0f, 0, -1.8f), ly);
+            curPose.rot[B_KNEE_L]= Quat::Slerp(curPose.rot[B_KNEE_L],Quat::EulerDeg(3.0f, 0, 0), ly);
+            curPose.rot[B_KNEE_R]= Quat::Slerp(curPose.rot[B_KNEE_R],Quat::EulerDeg(5.0f, 0, 0), ly);
+            float ax = Lerp(3.0f, -172.0f, st), ex = Lerp(-20.0f, -7.0f, st);
+            curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(ax, 0, 4.0f), ly);
+            curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(ax, 0, -4.0f), ly);
+            curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(ex, 0, 0), ly);
+            curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(ex, 0, 0), ly);
+        }
+
+        // Fishing rod / Leap / Show bone overlay
+        if (rodOverride) {
+            curPose.rot[B_ARM_R] = olArmR;
+            curPose.rot[B_FORE_R] = olForeR;
+            if (rodTwoHand) { curPose.rot[B_ARM_L] = olArmL; curPose.rot[B_FORE_L] = olForeL; }
+            if (rodLegs) {
+                curPose.rot[B_LEG_L] = Quat::EulerDeg(-olKneeDeg * 0.6f, 0, 2.0f);
+                curPose.rot[B_LEG_R] = Quat::EulerDeg(-olKneeDeg * 0.6f, 0, -2.0f);
+                curPose.rot[B_KNEE_L] = Quat::EulerDeg(olKneeDeg, 0, 0);
+                curPose.rot[B_KNEE_R] = Quat::EulerDeg(olKneeDeg, 0, 0);
+            }
+        }
+
+        // Compute world matrices for all bones
+        float bPitch = 0, bRoll = 0;
+        if (s.boatIdx >= 0 && s.boatIdx < int(world.placed.size())) {
+            bPitch = world.placed[s.boatIdx].bs.pitch * kRad2Deg;
+            bRoll = world.placed[s.boatIdx].bs.roll * kRad2Deg;
+        }
+        float px = s.x + (s.boatIdx >= 0 ? std::sin(s.ry) * -1.05f : 0.0f);
+        float py = s.y + (s.sw ? std::sin(now * 2.38f) * 0.05f * (1.0f - 0.5f * s.sa) : 0.0f);
+        float pz = s.z + (s.boatIdx >= 0 ? std::cos(s.ry) * -1.05f : 0.0f);
+        Mat4 rootW = Mat4::TRS({px, py, pz}, Quat::EulerDeg(bPitch, s.ry * kRad2Deg, bRoll), {1,1,1});
+
+        auto boneMat = [](const Vec3& locPos, const Quat& locRot) { return Mat4::TRS(locPos, locRot, {1,1,1}); };
+        boneWorld[B_HIPS]   = rootW * boneMat(curPose.hipsPos, curPose.rot[B_HIPS]);
+        boneWorld[B_SPINE]  = boneWorld[B_HIPS] * boneMat({0, 0.06f, 0}, curPose.rot[B_SPINE]);
+        boneWorld[B_HEAD]   = boneWorld[B_SPINE] * boneMat({0, 0.64f, 0}, curPose.rot[B_HEAD]);
+        boneWorld[B_ARM_L]  = boneWorld[B_SPINE] * boneMat({-0.26f, 0.56f, 0}, curPose.rot[B_ARM_L]);
+        boneWorld[B_FORE_L] = boneWorld[B_ARM_L] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_L]);
+        boneWorld[B_ARM_R]  = boneWorld[B_SPINE] * boneMat({ 0.26f, 0.56f, 0}, curPose.rot[B_ARM_R]);
+        boneWorld[B_FORE_R] = boneWorld[B_ARM_R] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_R]);
+        handRWorld          = boneWorld[B_FORE_R] * Mat4::Translate({0, -0.28f, 0});
+        boneWorld[B_LEG_L]  = boneWorld[B_HIPS] * boneMat({-0.11f, 0, 0}, curPose.rot[B_LEG_L]);
+        boneWorld[B_KNEE_L] = boneWorld[B_LEG_L] * boneMat({0, -0.46f, 0}, curPose.rot[B_KNEE_L]);
+        boneWorld[B_FOOT_L] = boneWorld[B_KNEE_L] * boneMat({0, -0.43f, 0}, curPose.rot[B_FOOT_L]);
+        boneWorld[B_LEG_R]  = boneWorld[B_HIPS] * boneMat({ 0.11f, 0, 0}, curPose.rot[B_LEG_R]);
+        boneWorld[B_KNEE_R] = boneWorld[B_LEG_R] * boneMat({0, -0.46f, 0}, curPose.rot[B_KNEE_R]);
+        boneWorld[B_FOOT_R] = boneWorld[B_KNEE_R] * boneMat({0, -0.43f, 0}, curPose.rot[B_FOOT_R]);
+    }
+};
+
+class Boats {
+public:
+    float wheelAngle = 0, throttle = 0, speed = 0, waveTime = 0;
+    bool anchored = false, wheelDown = false;
+    float bsT = 0, chugT = 0;
+
+    void Reset() { wheelAngle = throttle = speed = 0; anchored = wheelDown = false; }
+
+    void Board(PlacedObj& b, int idx, PlayerState& s, RimbaAudio& audio, std::string& toast) {
+        s.sit = false; s.sitA = 0;
+        s.boatIdx = idx;
+        s.x = b.x; s.z = b.z; s.ry = b.ry;
+        s.sw = false; s.air = false; s.vy = 0;
+        Reset();
+        audio.Play("place");
+        toast = "Naik kapal. Putar kemudi, tarik tuas gas.";
+    }
+
+    void Dismount(World& world, PlayerState& s, RimbaAudio& audio, std::string& toast) {
+        if (s.boatIdx < 0 || s.boatIdx >= int(world.placed.size())) { s.boatIdx = -1; return; }
+        const PlacedObj& b = world.placed[s.boatIdx];
+        float sy = std::sin(b.ry), cy = std::cos(b.ry);
+        s.boatIdx = -1;
+        s.x = b.x - sy * 1.8f; s.z = b.z - cy * 1.8f;
+        float deck = world.BoatDeck(s.x, s.z);
+        if (deck > -1e8f) s.y = deck;
+        s.dk = true; s.sw = false; s.sa = 0; s.vy = 0; s.air = false;
+        speed = 0; throttle = 0;
+        toast = "Turun ke dek kapal";
+        audio.Play("pick");
+    }
+
+    void Pose(PlacedObj& b, float dt, bool me) const {
+        float t = waveTime;
+        float sy = std::sin(b.ry), cy = std::cos(b.ry);
+        constexpr float L = 3.6f, W = 1.4f;
+        float hb = WaterSystem::WaveHeight(b.x + sy * L, b.z + cy * L, t);
+        float hs = WaterSystem::WaveHeight(b.x - sy * L, b.z - cy * L, t);
+        float hr = WaterSystem::WaveHeight(b.x + cy * W, b.z - sy * W, t);
+        float hl = WaterSystem::WaveHeight(b.x - cy * W, b.z + sy * W, t);
+        float hc = WaterSystem::WaveHeight(b.x, b.z, t);
+
+        dt = std::min(dt, 0.05f);
+        BoatPhysics& q = b.bs;
+        float ty = (hb + hs + hr + hl + hc * 2.0f) / 6.0f;
+        float tp = -std::atan2(hb - hs, 2.0f * L) - (me ? Clamp(speed / 11.0f, -0.5f, 1.0f) * 0.07f : 0.0f);
+        float tr = std::atan2(hr - hl, 2.0f * W) - (me ? (wheelAngle / 2.4f) * 0.14f * std::abs(speed) / 11.0f : 0.0f);
+        q.vy += ((ty - q.y) * 16.0f - q.vy * 4.5f) * dt; q.y += q.vy * dt;
+        q.vp += ((tp - q.pitch) * 14.0f - q.vp * 4.0f) * dt; q.pitch += q.vp * dt;
+        q.vr += ((tr - q.roll) * 12.0f - q.vr * 3.2f) * dt; q.roll += q.vr * dt;
+        q.sl = (hb - hs) / (2.0f * L);
+        b.y = -0.82f + std::sin(t) * 0.05f + q.y;
+    }
+
+    void Step(float dt, World& world, WaterSystem& water, PlayerState& s, RimbaAudio& audio,
+              float& yaw, bool camDragging, std::string& toast, int& outVib) {
+        if (s.boatIdx < 0 || s.boatIdx >= int(world.placed.size())) return;
+        PlacedObj& b = world.placed[s.boatIdx];
+        constexpr float MV = 11.0f;
+        float steer = wheelAngle / 2.4f;
+        float target = anchored ? 0.0f : (throttle >= 0.0f ? throttle * MV : throttle * MV * 0.5f);
+        float rate = anchored ? 2.5f : (std::abs(target) < std::abs(speed) ? 0.9f : 0.6f);
+        speed += (target - speed) * std::min(1.0f, dt * rate);
+
+        speed -= b.bs.sl * 5.0f * dt;
+        bsT -= dt;
+        if (b.bs.vp > 0.35f && speed > 4.0f && bsT <= 0.0f) {
+            bsT = 0.45f;
+            float s0 = std::sin(s.ry), c0 = std::cos(s.ry);
+            water.Splash(s.x + s0 * 3.4f, s.z + c0 * 3.4f, Clamp(0.35f + b.bs.vp * 0.3f, 0.35f, 0.9f), waveTime);
+            outVib = 15;
+        }
+
+        s.ry -= steer * 1.05f * Clamp01(std::abs(speed) / 3.5f) * (speed < 0.0f ? -1.0f : 1.0f) * dt;
+        float sy = std::sin(s.ry), cy = std::cos(s.ry);
+        float nx = s.x + sy * speed * dt, nz = s.z + cy * speed * dt;
+        float pr = speed >= 0.0f ? 4.6f : -3.5f;
+        if (world.H(nx + sy * pr, nz + cy * pr) < -0.5f && world.H(nx, nz) < -0.5f) {
+            s.x = nx; s.z = nz;
+        } else {
+            if (std::abs(speed) > 2.5f) { toast = "Kandas! Ada daratan"; audio.Play("hit"); outVib = 50; }
+            speed *= -0.25f;
+        }
+
+        s.mv = std::abs(speed) / MV;
+        if (!wheelDown) wheelAngle *= std::exp(-dt * 5.0f);
+        if (!camDragging && std::abs(speed) > 1.0f) yaw += WrapAngle(s.ry - yaw) * std::min(1.0f, dt * 1.4f);
+
+        water.EmitWake(dt, s.x, s.z, sy, cy, speed, MV, waveTime);
+        chugT -= dt;
+        if (chugT <= 0.0f && !anchored) {
+            chugT = 0.5f - 0.28f * std::abs(speed) / MV;
+            audio.Play("chug", std::abs(speed) / MV);
+        }
+
+        b.x = s.x; b.z = s.z; b.ry = s.ry;
+        Pose(b, dt, true);
+        s.y = b.y + 0.87f;
+    }
+
+    std::string ThrottleText() const {
+        if (anchored) return "Jangkar";
+        if (throttle < -0.05f) return "Mundur";
+        if (std::abs(throttle) < 0.01f) return "Netral";
+        return throttle < 0.5f ? "Pelan" : "Cepat";
+    }
+    int Knots() const { return int(std::round(std::abs(speed) * 1.94f)); }
+};
+
+} // namespace rimba

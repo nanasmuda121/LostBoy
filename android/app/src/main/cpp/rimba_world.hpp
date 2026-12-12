@@ -1,0 +1,395 @@
+#pragma once
+#include "rimba_math.hpp"
+#include "rimba_data.hpp"
+#include "rimba_meshes.hpp"
+#include "rimba_textures.hpp"
+#include "rimba_shaders.hpp"
+#include "rimba_weather_water.hpp"
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include <string>
+
+namespace rimba {
+
+struct WorldObject {
+    std::string key;
+    ObjType type;
+    float x, y, z, scale, rotY, radius, shakeRot = 0;
+    int hp, variant;
+};
+
+struct BoatPhysics { float y = 0, vy = 0, pitch = 0, vp = 0, roll = 0, vr = 0, sl = 0; };
+
+struct PlacedObj {
+    std::string id;
+    float x = 0, y = 0, z = 0, ry = 0, fuel = 1.0f, dw = 0, wt = 0;
+    bool isOut = false;
+    BoatPhysics bs;
+};
+
+struct WorldDrop {
+    std::string id;
+    int n = 1;
+    Vec3 pos, vel;
+    float age = 0, pd = 0.5f, ph = 0;
+    bool fullNotified = false;
+};
+
+struct FallingTree {
+    ObjType type;
+    Vec3 pos;
+    Vec2 dir;
+    float angle = 0.04f, w = 0.2f, length = 6.0f, yaw = 0, rest = 0, scale = 1.0f;
+    bool landed = false, dropped = false, hurt = false;
+    std::vector<std::string> drops;
+    int dropMin = 1, dropMax = 2;
+};
+
+struct Particle { Vec3 pos, vel; float age = 0, life = 1, size = 0.1f; Vec4 col; };
+
+struct Chunk {
+    int cx = 0, cz = 0;
+    GPUMesh mesh;
+    std::vector<WorldObject> objs;
+};
+
+class World {
+public:
+    static constexpr int ChunkSize = 16;
+    std::unordered_map<int64_t, Chunk> chunks;
+    std::unordered_set<std::string> removed;
+    std::vector<PlacedObj> placed;
+    std::vector<WorldDrop> drops;
+    std::vector<FallingTree> falling;
+    std::vector<Particle> embers, smoke;
+
+    std::string ghostId;
+    bool ghostValid = false;
+    Vec3 ghostPos{0, 0, 0};
+    float ghostRotY = 0;
+    uint32_t seed = 1;
+
+    static int64_t ChunkKey(int cx, int cz) { return (static_cast<int64_t>(cx) << 32) ^ static_cast<uint32_t>(cz); }
+
+    float H(float x, float z) const { return WorldGen::Height(x, z, seed); }
+
+    void Clear() {
+        for (auto& kv : chunks) kv.second.mesh.Destroy();
+        chunks.clear();
+        removed.clear();
+        placed.clear();
+        drops.clear();
+        falling.clear();
+        embers.clear();
+        smoke.clear();
+        ghostId.clear();
+        ghostValid = false;
+    }
+
+    float BoatDeck(float x, float z) const {
+        for (const auto& p : placed) {
+            if (p.id != "perahu") continue;
+            float sy = std::sin(p.ry), cy = std::cos(p.ry);
+            float dx = x - p.x, dz = z - p.z;
+            float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+            if (std::abs(locX) < 1.35f && locZ > -3.0f && locZ < 3.4f) return p.y + 0.87f;
+        }
+        return -1e9f;
+    }
+
+    float Ground(float x, float z, float curY) const {
+        float h = H(x, z);
+        float dk = BoatDeck(x, z);
+        return (dk > -1e8f && curY >= dk - 0.9f) ? std::max(h, dk) : h;
+    }
+
+    bool TentCover(float x, float z) const {
+        for (const auto& p : placed) {
+            if (p.id != "tenda") continue;
+            float sy = std::sin(p.ry), cy = std::cos(p.ry);
+            float dx = x - p.x, dz = z - p.z;
+            if (std::abs(dx * cy - dz * sy) < 1.95f && std::abs(dx * sy + dz * cy) < 2.2f) return true;
+        }
+        return false;
+    }
+
+    bool TentClose(float x, float z) const {
+        for (const auto& p : placed) if (p.id == "tenda" && (p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 3.24f) return true;
+        return false;
+    }
+
+    float TentNear(float x, float z) const {
+        for (const auto& p : placed) if (p.id == "tenda" && (p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 12.96f) return 1.0f;
+        return 0.0f;
+    }
+
+    float HeatNear(const Vec3& pos, const std::string& heldId) const {
+        float h = 0.0f;
+        for (const auto& p : placed) {
+            float d = std::sqrt((p.x - pos.x)*(p.x - pos.x) + (p.z - pos.z)*(p.z - pos.z));
+            if (p.id == "api" && !p.isOut && d < 7.0f) h += 16.0f * std::pow(1.0f - d / 7.0f, 1.2f);
+            else if (p.id == "obor" && !p.isOut && d < 3.0f) h += 3.0f * (1.0f - d / 3.0f);
+            else if (p.id == "tenda" && d < 3.6f) h += 4.0f;
+        }
+        if (heldId == "obor") h += 1.5f;
+        return h;
+    }
+
+    PlacedObj* NearFire(float x, float z, float maxDist) {
+        PlacedObj* best = nullptr; float bd = maxDist;
+        for (auto& p : placed) {
+            if (p.id != "api") continue;
+            float d = std::sqrt((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z));
+            if (d < bd) { bd = d; best = &p; }
+        }
+        return best;
+    }
+
+    PlacedObj* NearBoat(const Vec3& pos) {
+        PlacedObj* best = nullptr; float bd = 5.5f;
+        for (auto& p : placed) {
+            if (p.id != "perahu") continue;
+            float d = std::sqrt((p.x - pos.x)*(p.x - pos.x) + (p.z - pos.z)*(p.z - pos.z));
+            if (d < bd) { bd = d; best = &p; }
+        }
+        return best;
+    }
+
+    bool CanOccupy(float nx, float nz, float y) const {
+        int cx0 = int(std::floor(nx / ChunkSize)), cz0 = int(std::floor(nz / ChunkSize));
+        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+            auto it = chunks.find(ChunkKey(cx0 + dx, cz0 + dz));
+            if (it == chunks.end()) continue;
+            for (const auto& o : it->second.objs) {
+                if (o.radius <= 0.01f) continue;
+                float r = o.radius + 0.32f;
+                if ((nx - o.x)*(nx - o.x) + (nz - o.z)*(nz - o.z) < r * r) {
+                    const ObjDef& def = GameData::Get().objects.at(int(o.type));
+                    if (y < o.y + def.height * o.scale) return false;
+                }
+            }
+        }
+        for (const auto& p : placed) {
+            if (p.id == "api" && (nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.7f * 0.7f) return false;
+        }
+        return true;
+    }
+
+    void UpdateChunks(float px, float pz, int viewRadius, bool immediate) {
+        int pcx = int(std::floor(px / ChunkSize)), pcz = int(std::floor(pz / ChunkSize));
+        for (auto it = chunks.begin(); it != chunks.end();) {
+            if (std::abs(it->second.cx - pcx) > viewRadius + 1 || std::abs(it->second.cz - pcz) > viewRadius + 1) {
+                it->second.mesh.Destroy();
+                it = chunks.erase(it);
+            } else ++it;
+        }
+        int built = 0;
+        for (int r = 0; r <= viewRadius; ++r) {
+            for (int dz = -r; dz <= r; ++dz) {
+                for (int dx = -r; dx <= r; ++dx) {
+                    if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
+                    int cx = pcx + dx, cz = pcz + dz;
+                    int64_t key = ChunkKey(cx, cz);
+                    if (chunks.find(key) == chunks.end()) {
+                        Chunk ch;
+                        ch.cx = cx; ch.cz = cz;
+                        BuildTerrainChunkMesh(cx, cz, seed, ch.mesh);
+                        PopulateChunkObjects(ch);
+                        chunks[key] = std::move(ch);
+                        if (!immediate && ++built >= 2) return;
+                    }
+                }
+            }
+        }
+    }
+
+    WorldObject* FindTarget(const Vec3& pos, const Vec2& forward, Chunk** outChunk = nullptr) {
+        WorldObject* best = nullptr; float bestScore = 1e9f;
+        int pcx = int(std::floor(pos.x / ChunkSize)), pcz = int(std::floor(pos.z / ChunkSize));
+        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+            auto it = chunks.find(ChunkKey(pcx + dx, pcz + dz));
+            if (it == chunks.end()) continue;
+            for (auto& o : it->second.objs) {
+                float ddx = o.x - pos.x, ddz = o.z - pos.z;
+                float d = std::sqrt(ddx * ddx + ddz * ddz);
+                if (d > 3.6f) continue;
+                float dot = (d < 0.3f) ? 1.0f : (ddx * forward.x + ddz * forward.y) / d;
+                if (d > 1.0f && dot < 0.25f) continue;
+                float sc = d - dot * 1.4f;
+                if (sc < bestScore) { bestScore = sc; best = &o; if (outChunk) *outChunk = &it->second; }
+            }
+        }
+        return best;
+    }
+
+    void SpawnDrop(const std::string& id, int n, const Vec3& pos, const Vec3& vel, float pd = 0.5f) {
+        if (n <= 0) return;
+        if (drops.size() >= 120) drops.erase(drops.begin());
+        drops.push_back({id, n, pos, vel, 0.0f, pd, rng.Next() * kTau, false});
+    }
+
+    static float Footprint(const std::string& id) { return id == "tenda" ? 5.0f : 1.0f; }
+
+    float PlY(const std::string& id, float x, float z) const {
+        if (id == "perahu") return -0.9f;
+        if (id == "tenda") {
+            float mn = 1e9f;
+            float pts[5][2] = {{0,0},{-1.9f,-1.9f},{1.9f,-1.9f},{-1.9f,1.9f},{1.9f,1.9f}};
+            for (auto& pt : pts) mn = std::min(mn, H(x + pt[0], z + pt[1]));
+            return std::max(0.0f, mn) - 0.03f;
+        }
+        return std::max(0.0f, H(x, z));
+    }
+
+    bool ValidPlacement(float x, float z, const std::string& id, float ry) const {
+        if (id == "perahu") {
+            float sy = std::sin(ry), cy = std::cos(ry);
+            float along[6] = {-3.6f,-1.8f,0,1.8f,3.6f,4.8f};
+            for (float a : along) if (H(x + sy * a, z + cy * a) > -0.5f) return false;
+            float side[2] = {-1.4f, 1.4f};
+            for (float sd : side) if (H(x + cy * sd, z - sy * sd) > -0.5f) return false;
+            for (const auto& p : placed) if ((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 64.0f) return false;
+            return true;
+        }
+        float n = Footprint(id), hw = n * 0.45f;
+        float pts[5][2] = {{0,0},{-hw,-hw},{hw,-hw},{-hw,hw},{hw,hw}};
+        float mn = 1e9f, mx = -1e9f;
+        for (auto& pt : pts) {
+            float h = H(x + pt[0], z + pt[1]);
+            if (h < 0.5f) return false;
+            mn = std::min(mn, h); mx = std::max(mx, h);
+        }
+        if (mx - mn > (id == "tenda" ? 1.2f : 0.55f)) return false;
+        float r = id == "tenda" ? 2.9f : 0.6f;
+        for (const auto& kv : chunks) {
+            for (const auto& o : kv.second.objs) {
+                if ((o.x - x)*(o.x - x) + (o.z - z)*(o.z - z) < (r + o.radius)*(r + o.radius)) return false;
+            }
+        }
+        for (const auto& p : placed) {
+            if (p.id == "perahu") continue;
+            float mm = (Footprint(p.id) + n) * 0.5f - 0.02f;
+            if (std::abs(p.x - x) < mm && std::abs(p.z - z) < mm) return false;
+        }
+        return true;
+    }
+
+    void UpdateGhost(const std::string& heldId, const Vec3& pos, const Vec2& fwd, float ry) {
+        const ItemDef* it = GameData::Get().FindItem(heldId);
+        if (!it || it->kind != ItemKind::Put) { ghostId.clear(); ghostValid = false; return; }
+        ghostId = heldId;
+        if (heldId == "perahu") {
+            ghostPos = {pos.x + fwd.x * 5.8f, -0.9f, pos.z + fwd.y * 5.8f};
+            ghostRotY = ry;
+        } else {
+            float dd = heldId == "tenda" ? 4.8f : 2.2f;
+            float gx = std::floor(pos.x + fwd.x * dd) + 0.5f;
+            float gz = std::floor(pos.z + fwd.y * dd) + 0.5f;
+            ghostPos = {gx, PlY(heldId, gx, gz), gz};
+            float q = kPi * 0.5f;
+            ghostRotY = std::round((heldId == "tenda" ? ry + kPi : ry) / q) * q;
+        }
+        ghostValid = ValidPlacement(ghostPos.x, ghostPos.z, heldId, ghostRotY);
+    }
+
+    void StepVisuals(float dt, float now, float rainX, const Vec3& playerPos, std::string& outFireFeed) {
+        for (auto& kv : chunks) {
+            for (auto& o : kv.second.objs) {
+                if (std::abs(o.shakeRot) > 0.2f) {
+                    o.shakeRot *= std::exp(-dt * 12.0f);
+                    if (std::abs(o.shakeRot) < 0.4f) o.shakeRot = 0;
+                }
+            }
+        }
+        for (auto& p : placed) {
+            if (p.id != "api" && p.id != "obor") continue;
+            float wx = rainX * (TentNear(p.x, p.z) > 0.5f ? 0.2f : 1.0f);
+            bool near = (p.x - playerPos.x)*(p.x - playerPos.x) + (p.z - playerPos.z)*(p.z - playerPos.z) < 400.0f;
+            if (p.id == "api") {
+                float ex = rainX * (TentClose(p.x, p.z) ? 0.3f : 1.0f);
+                p.dw = Clamp(p.dw + (ex > 0.05f ? dt * ex / 26.0f : -dt / 45.0f), 0.0f, 1.2f);
+                if (!p.isOut) {
+                    p.fuel -= dt / 420.0f * (1.0f + 4.0f * ex) + dt / 90.0f * ex;
+                    float lim = 0.55f + 0.45f * std::min(1.0f, p.fuel * 2.0f);
+                    if (p.fuel <= 0.0f || p.dw >= lim) {
+                        bool wet = p.dw >= lim && ex > 0.05f;
+                        p.fuel = 0; p.isOut = true;
+                        if (near) outFireFeed = wet ? "Api unggun padam diguyur hujan" : "Api unggun padam. Nyalakan lagi dengan kayu";
+                    }
+                }
+            } else {
+                p.wt = Clamp(p.wt + (wx > 0.55f ? dt : -dt * 0.5f), 0.0f, 20.0f);
+                if (!p.isOut && p.wt >= 15.0f) { p.isOut = true; if (near) outFireFeed = "Obor padam kehujanan"; }
+                else if (p.isOut && p.wt <= 0.0f) { p.isOut = false; if (near) outFireFeed = "Obor menyala lagi"; }
+            }
+            if (!p.isOut && (p.x - playerPos.x)*(p.x - playerPos.x) + (p.z - playerPos.z)*(p.z - playerPos.z) < 1000.0f) {
+                if (p.id == "api" && rng.Next() < dt * 10.0f && embers.size() < 48) {
+                    embers.push_back({{p.x + (rng.Next()-0.5f)*0.4f, p.y + 0.55f, p.z + (rng.Next()-0.5f)*0.4f},
+                                      {(rng.Next()-0.5f)*0.5f, 0.8f + rng.Next()*0.8f, (rng.Next()-0.5f)*0.5f}, 0, 1.1f, 0.08f, {1, 0.65f, 0.15f, 1}});
+                }
+                if (p.id == "api" && rng.Next() < dt * 2.5f && smoke.size() < 28) {
+                    smoke.push_back({{p.x + (rng.Next()-0.5f)*0.2f, p.y + 1.15f, p.z + (rng.Next()-0.5f)*0.2f},
+                                     {(rng.Next()-0.5f)*0.25f, 0.65f + rng.Next()*0.3f, (rng.Next()-0.5f)*0.25f}, 0, 2.8f, 0.35f, {0.72f, 0.72f, 0.76f, 0.4f}});
+                }
+            }
+        }
+        auto stepP = [&](std::vector<Particle>& list) {
+            for (int i = int(list.size()) - 1; i >= 0; --i) {
+                list[i].age += dt;
+                list[i].pos += list[i].vel * dt;
+                if (list[i].age >= list[i].life) list.erase(list.begin() + i);
+            }
+        };
+        stepP(embers);
+        stepP(smoke);
+    }
+
+    void FillPointLights(const Vec3& refPos, Vec4 outPts[4], Vec3 outCols[4]) const {
+        for (int i = 0; i < 4; ++i) { outPts[i] = {0,0,0,0}; outCols[i] = {0,0,0}; }
+        struct Cand { float d2; Vec4 pt; Vec3 col; };
+        std::vector<Cand> cands;
+        for (const auto& p : placed) {
+            if (p.isOut) continue;
+            if (p.id != "api" && p.id != "obor") continue;
+            float d2 = (p.x - refPos.x)*(p.x - refPos.x) + (p.z - refPos.z)*(p.z - refPos.z);
+            if (d2 > 400.0f) continue;
+            float I = (p.id == "api") ? 2.4f * (0.4f + 0.6f * p.fuel) : 1.3f;
+            Vec3 col = (p.id == "api") ? Vec3{1.0f, 0.58f, 0.22f} : Vec3{1.0f, 0.70f, 0.32f};
+            cands.push_back({d2, {p.x, p.y + (p.id == "api" ? 0.9f : 1.45f), p.z, I}, col});
+        }
+        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
+        for (int i = 0; i < 4 && i < int(cands.size()); ++i) { outPts[i] = cands[i].pt; outCols[i] = cands[i].col; }
+    }
+
+private:
+    Mulberry rng{5151u};
+
+    void PopulateChunkObjects(Chunk& ch) {
+        const GameData& gd = GameData::Get();
+        float ox = ch.cx * ChunkSize, oz = ch.cz * ChunkSize;
+        for (int j = 0; j < 18; ++j) {
+            uint32_t cellSeed = seed ^ (uint32_t(ch.cx) * 73856093u) ^ (uint32_t(ch.cz) * 19349663u) ^ (uint32_t(j) * 83492791u);
+            Mulberry mr(cellSeed);
+            float lx = mr.Next() * ChunkSize, lz = mr.Next() * ChunkSize;
+            float wx = ox + lx, wz = oz + lz;
+            TerrainInfo inf = WorldGen::Info(wx, wz, seed);
+            if (inf.h < 0.45f) continue;
+            ObjType ot;
+            if (!gd.PickSpawn(inf.biome, mr.Next(), ot)) continue;
+            std::string key = std::to_string(ch.cx) + "," + std::to_string(ch.cz) + "," + std::to_string(j);
+            if (removed.find(key) != removed.end()) continue;
+            const ObjDef& def = gd.objects.at(int(ot));
+            WorldObject o;
+            o.key = key; o.type = ot; o.x = wx; o.y = inf.h - 0.05f; o.z = wz;
+            o.scale = 0.85f + mr.Next() * 0.45f;
+            o.rotY = mr.Next() * kTau;
+            o.radius = def.radius * o.scale;
+            o.hp = def.hp;
+            o.variant = mr.RangeInt(0, std::max(1, def.variants));
+            ch.objs.push_back(std::move(o));
+        }
+    }
+};
+
+} // namespace rimba
