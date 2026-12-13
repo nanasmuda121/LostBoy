@@ -12,12 +12,13 @@ namespace rimba {
 
 struct SettingsData {
     bool music = true, sfx = true, vib = true, cloud = true, fps = false, left = false, autoSave = true, clk = true, dc = true, wc = true;
+    int gender = 0; // 0 = Boy, 1 = Girl
     float vol = 0.7f, gfx = 2.0f, res = 1.0f, sens = 1.0f, joy = 1.0f, zoom = 1.0f, dark = 0.85f, view = 1.0f;
 };
 
 struct WorldEntry {
     std::string id, name, playerName = "Boy";
-    int day = 1, diff = 1;
+    int day = 1, diff = 1, gender = 0;
     int64_t timestamp = 0;
 };
 
@@ -28,7 +29,7 @@ struct WorldSave {
     uint32_t seed = 1;
     float px = 0, pz = 0, hp = 100, hu = 100, th = 100;
     float T = 0.05f;
-    int day = 1, hd = -1, diff = 1, dc = 1, wc = 1;
+    int day = 1, hd = -1, diff = 1, dc = 1, wc = 1, gender = 0;
     std::string playerName = "Boy";
     float spX = 0, spZ = 0;
     bool hasBed = false;
@@ -96,6 +97,7 @@ inline void SaveSettings(const SettingsData& s) {
     out += "clk=" + std::string(s.clk ? "1" : "0") + "\n";
     out += "dc=" + std::string(s.dc ? "1" : "0") + "\n";
     out += "wc=" + std::string(s.wc ? "1" : "0") + "\n";
+    out += "gender=" + std::to_string(s.gender) + "\n";
     char buf[128];
     std::snprintf(buf, sizeof(buf), "vol=%.3f\ngfx=%.2f\nres=%.2f\nsens=%.2f\njoy=%.2f\nzoom=%.2f\ndark=%.2f\nview=%.2f\n",
         s.vol, s.gfx, s.res, s.sens, s.joy, s.zoom, s.dark, s.view);
@@ -136,6 +138,7 @@ inline SettingsData LoadSettings() {
         else if (k == "zoom") s.zoom = fv;
         else if (k == "dark") s.dark = fv;
         else if (k == "view") s.view = fv;
+        else if (k == "gender") s.gender = std::max(0, std::min(1, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
     }
     return s;
 }
@@ -165,6 +168,7 @@ inline std::vector<WorldEntry> LoadIndex() {
             w.day = static_cast<int>(std::strtol(parts[3].c_str(), nullptr, 10));
             w.diff = static_cast<int>(std::strtol(parts[4].c_str(), nullptr, 10));
             w.timestamp = std::strtoll(parts[5].c_str(), nullptr, 10);
+            if (parts.size() >= 7) w.gender = std::max(0, std::min(1, static_cast<int>(std::strtol(parts[6].c_str(), nullptr, 10))));
             out.push_back(w);
         }
     }
@@ -181,7 +185,8 @@ inline void SaveIndex(const std::vector<WorldEntry>& list) {
     std::string out;
     for (const auto& w : list) {
         out += CleanPipe(w.id) + "|" + CleanPipe(w.name) + "|" + CleanPipe(w.playerName) + "|" +
-               std::to_string(w.day) + "|" + std::to_string(w.diff) + "|" + std::to_string(w.timestamp) + "\n";
+               std::to_string(w.day) + "|" + std::to_string(w.diff) + "|" + std::to_string(w.timestamp) + "|" +
+               std::to_string(w.gender) + "\n";
     }
     WriteText(BaseDir() + "/lb_worlds.dat", out);
 }
@@ -190,9 +195,9 @@ inline bool SaveWorld(const std::string& id, const WorldSave& d) {
     std::string out;
     char buf[512];
     std::snprintf(buf, sizeof(buf),
-        "seed=%u\np=%.3f,%.3f,%.2f,%.2f,%.2f\nT=%.5f\nday=%d\nhd=%d\ndiff=%d\ndc=%d\nwc=%d\n"
+        "seed=%u\np=%.3f,%.3f,%.2f,%.2f,%.2f\nT=%.5f\nday=%d\nhd=%d\ndiff=%d\ndc=%d\nwc=%d\ngender=%d\n"
         "sp=%.3f,%.3f\nbed=%d,%.3f,%.3f\nq=%.2f,%.2f,%.3f\nwx=%.4f,%.4f,%.4f,%.4f,%.4f\n",
-        d.seed, d.px, d.pz, d.hp, d.hu, d.th, d.T, d.day, d.hd, d.diff, d.dc, d.wc,
+        d.seed, d.px, d.pz, d.hp, d.hu, d.th, d.T, d.day, d.hd, d.diff, d.dc, d.wc, d.gender,
         d.spX, d.spZ, d.hasBed ? 1 : 0, d.bdX, d.bdZ, d.st, d.tp, d.wet,
         d.wx[0], d.wx[1], d.wx[2], d.wx[3], d.wx[4]);
     out += buf;
@@ -235,6 +240,7 @@ inline bool LoadWorld(const std::string& id, WorldSave& d) {
         else if (k == "diff") d.diff = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "dc") d.dc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "wc") d.wc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
+        else if (k == "gender") d.gender = std::max(0, std::min(1, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
         else if (k == "n") d.playerName = v;
         else if (k == "sp") std::sscanf(v.c_str(), "%f,%f", &d.spX, &d.spZ);
         else if (k == "bed") { int b = 0; std::sscanf(v.c_str(), "%d,%f,%f", &b, &d.bdX, &d.bdZ); d.hasBed = (b != 0); }

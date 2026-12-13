@@ -14,31 +14,22 @@ namespace rimba {
 
 enum class EntityType { Zombie = 0, Sheep, Cow, Horse, Chicken };
 
-struct EntityPartMesh {
-    GPUMesh mesh;
-    Vec3 pivot{0, 0, 0};
-    bool valid = false;
-    void Destroy() { mesh.Destroy(); valid = false; }
-};
-
 struct EntityMeshSet {
-    // Legacy procedural fallback meshes
+    // Procedural fallback / Sheep meshes
     GPUMesh body, head, armL, armR, legL, legR, backLegL, backLegR, tail;
 
-    // Rigged custom meshes loaded from CustomModels.bin ('CMOD')
-    bool hasCustom = false;
+    // Continuous GPU-skinned mesh loaded from CustomModels.bin ('CSKN')
+    SkinnedGPUMesh skinnedMesh;
     GLuint customTex = 0;
-    // Zombie: 13 articulated skeletal parts (0..12 match BoneId B_HIPS..B_FOOT_R)
-    EntityPartMesh boneParts[B_COUNT]{};
-    // Animals: named articulated parts around exact joint pivots
-    EntityPartMesh cBody, cHead, cLegFL, cLegFR, cLegBL, cLegBR, cTail, cWingL, cWingR;
+    std::vector<Vec3> pivs;
+    bool hasCustom = false;
+    bool doubleSided = true;
 
     void Destroy() {
         body.Destroy(); head.Destroy(); armL.Destroy(); armR.Destroy();
         legL.Destroy(); legR.Destroy(); backLegL.Destroy(); backLegR.Destroy(); tail.Destroy();
-        for (int i = 0; i < B_COUNT; ++i) boneParts[i].Destroy();
-        cBody.Destroy(); cHead.Destroy(); cLegFL.Destroy(); cLegFR.Destroy();
-        cLegBL.Destroy(); cLegBR.Destroy(); cTail.Destroy(); cWingL.Destroy(); cWingR.Destroy();
+        skinnedMesh.Destroy();
+        pivs.clear();
         customTex = 0;
         hasCustom = false;
     }
@@ -66,7 +57,6 @@ struct WorldEntity {
 
     // Independent UAL2 animation player for custom rigged Zombies
     AnimPlayer anim;
-    std::string curAnim = "Zombie_Idle_Loop";
 };
 
 class EntityManager {
@@ -88,7 +78,7 @@ public:
     }
 
     bool LoadCustomModels(const uint8_t* data, size_t size) {
-        if (!data || size < 12 || std::memcmp(data, "CMOD", 4) != 0) return false;
+        if (!data || size < 12 || std::memcmp(data, "CSKN", 4) != 0) return false;
         size_t off = 4;
         auto readBytes = [&](void* dst, size_t len) -> bool {
             if (off + len > size) return false;
@@ -107,7 +97,7 @@ public:
             uint16_t nlen = 0, w = 0, h = 0;
             if (!readBytes(&nlen, 2) || !readBytes(&w, 2) || !readBytes(&h, 2)) return false;
             std::string tname(nlen, '\0');
-            if (!readBytes(&tname[0], nlen)) return false;
+            if (nlen && !readBytes(&tname[0], nlen)) return false;
             size_t pxBytes = size_t(w) * size_t(h) * 4;
             if (off + pxBytes > size) return false;
             GLuint tex = 0;
@@ -124,11 +114,22 @@ public:
         }
 
         for (uint32_t mi = 0; mi < numModels; ++mi) {
-            uint16_t mlen = 0, nparts = 0;
+            uint16_t mlen = 0, nv16 = 0;
             int16_t texIdx = -1;
-            if (!readBytes(&mlen, 2) || !readBytes(&texIdx, 2) || !readBytes(&nparts, 2)) return false;
+            uint8_t dsFlag = 1, nPivs = 0;
+            uint32_t ni = 0;
+            if (!readBytes(&mlen, 2) || !readBytes(&texIdx, 2) || !readBytes(&dsFlag, 1) ||
+                !readBytes(&nPivs, 1) || !readBytes(&nv16, 2) || !readBytes(&ni, 4)) return false;
+            uint32_t nv = nv16;
             std::string mname(mlen, '\0');
-            if (!readBytes(&mname[0], mlen)) return false;
+            if (mlen && !readBytes(&mname[0], mlen)) return false;
+
+            std::vector<Vec3> pv(nPivs);
+            if (nPivs && !readBytes(pv.data(), size_t(nPivs) * sizeof(Vec3))) return false;
+            std::vector<SkinnedVertex> verts(nv);
+            std::vector<uint32_t> idx(ni);
+            if (nv && !readBytes(verts.data(), size_t(nv) * sizeof(SkinnedVertex))) return false;
+            if (ni && !readBytes(idx.data(), size_t(ni) * sizeof(uint32_t))) return false;
 
             int etIdx = -1;
             if (mname == "zombie") etIdx = int(EntityType::Zombie);
@@ -136,48 +137,13 @@ public:
             else if (mname == "chicken") etIdx = int(EntityType::Chicken);
             else if (mname == "horse") etIdx = int(EntityType::Horse);
 
-            GLuint resolvedTex = (texIdx >= 0 && texIdx < int(customTexPool.size())) ? customTexPool[texIdx] : 0;
-            if (etIdx >= 0) {
-                meshes[etIdx].customTex = resolvedTex;
-                meshes[etIdx].hasCustom = true;
-            }
-
-            for (uint16_t pi = 0; pi < nparts; ++pi) {
-                uint16_t plen = 0;
-                float px = 0, py = 0, pz = 0;
-                uint32_t nv = 0, ni = 0;
-                if (!readBytes(&plen, 2) || !readBytes(&px, 4) || !readBytes(&py, 4) || !readBytes(&pz, 4) ||
-                    !readBytes(&nv, 4) || !readBytes(&ni, 4)) return false;
-                std::string pname(plen, '\0');
-                if (!readBytes(&pname[0], plen)) return false;
-
-                std::vector<Vertex> verts(nv);
-                std::vector<uint32_t> idx(ni);
-                if (nv && !readBytes(verts.data(), size_t(nv) * sizeof(Vertex))) return false;
-                if (ni && !readBytes(idx.data(), size_t(ni) * sizeof(uint32_t))) return false;
-
-                if (etIdx < 0 || ni == 0) continue;
-                auto uploadTo = [&](EntityPartMesh& dst) {
-                    dst.Destroy();
-                    dst.pivot = {px, py, pz};
-                    dst.mesh.Upload(verts, idx, false);
-                    dst.valid = true;
-                };
-
-                if (etIdx == int(EntityType::Zombie) && pname.rfind("bone_", 0) == 0) {
-                    int b = std::atoi(pname.c_str() + 5);
-                    if (b >= 0 && b < B_COUNT) uploadTo(meshes[etIdx].boneParts[b]);
-                } else {
-                    if (pname == "body") uploadTo(meshes[etIdx].cBody);
-                    else if (pname == "head") uploadTo(meshes[etIdx].cHead);
-                    else if (pname == "leg_fl" || pname == "leg_l") uploadTo(meshes[etIdx].cLegFL);
-                    else if (pname == "leg_fr" || pname == "leg_r") uploadTo(meshes[etIdx].cLegFR);
-                    else if (pname == "leg_bl") uploadTo(meshes[etIdx].cLegBL);
-                    else if (pname == "leg_br") uploadTo(meshes[etIdx].cLegBR);
-                    else if (pname == "tail") uploadTo(meshes[etIdx].cTail);
-                    else if (pname == "wing_l") uploadTo(meshes[etIdx].cWingL);
-                    else if (pname == "wing_r") uploadTo(meshes[etIdx].cWingR);
-                }
+            if (etIdx >= 0 && ni > 0) {
+                EntityMeshSet& em = meshes[etIdx];
+                em.skinnedMesh.Upload(verts.data(), verts.size(), idx.data(), idx.size());
+                em.customTex = (texIdx >= 0 && texIdx < int(customTexPool.size())) ? customTexPool[texIdx] : 0;
+                em.pivs = std::move(pv);
+                em.doubleSided = (dsFlag != 0);
+                em.hasCustom = true;
             }
         }
         return true;
@@ -502,26 +468,26 @@ public:
         return playerHurtDmg;
     }
 
-    template <typename DrawFn>
-    void RenderAll(const Frustum& frustum, float dt, float now, DrawFn&& drawPart) {
+    template <typename DrawStdFn, typename DrawSkinnedFn>
+    void RenderAll(const Frustum& frustum, float dt, float now, DrawStdFn&& drawStd, DrawSkinnedFn&& drawSkinned) {
         for (auto& e : list) {
             if (!frustum.SphereVisible({e.x, e.y + 1.0f, e.z}, 2.4f)) continue;
-            RenderOne(e, dt, now, drawPart, false);
+            RenderOne(e, dt, now, drawStd, drawSkinned, false);
         }
     }
 
-    template <typename DrawFn>
-    void RenderShadows(const Vec3& center, float maxDist, float now, DrawFn&& drawPart) const {
+    template <typename DrawStdFn, typename DrawSkinnedFn>
+    void RenderShadows(const Vec3& center, float maxDist, float now, DrawStdFn&& drawStd, DrawSkinnedFn&& drawSkinned) const {
         float m2 = maxDist * maxDist;
         for (const auto& e : list) {
             if ((e.x - center.x)*(e.x - center.x) + (e.z - center.z)*(e.z - center.z) > m2) continue;
-            RenderOne(const_cast<WorldEntity&>(e), 0.0f, now, drawPart, true);
+            RenderOne(const_cast<WorldEntity&>(e), 0.0f, now, drawStd, drawSkinned, true);
         }
     }
 
 private:
-    template <typename DrawFn>
-    void RenderOne(WorldEntity& e, float dt, float now, DrawFn&& drawPart, bool shadowOnly) const {
+    template <typename DrawStdFn, typename DrawSkinnedFn>
+    void RenderOne(WorldEntity& e, float dt, float now, DrawStdFn&& drawStd, DrawSkinnedFn&& drawSkinned, bool shadowOnly) const {
         const EntityMeshSet& m = meshes[int(e.type)];
         float ph = e.walkPhase;
         float stride = Clamp01(e.speed / 2.6f);
@@ -531,79 +497,83 @@ private:
         Mat4 root = Mat4::TRS({e.x, e.y + hop, e.z}, Quat::EulerDeg(0, e.ry * kRad2Deg, 0), {1, 1, 1});
         GLuint tex = shadowOnly ? 0 : m.customTex;
 
-        // Custom rigged Zombie driven by Quaternius UAL2 animations (Zombie_Idle_Loop / Zombie_Walk_Fwd_Loop / Zombie_Scratch)
-        if (e.type == EntityType::Zombie && m.hasCustom) {
-            AnimPose pose;
-            if (animBankPtr && !animBankPtr->clips.empty()) {
-                pose = dt > 0.0f ? e.anim.Evaluate(*animBankPtr, dt) : e.anim.Evaluate(*animBankPtr, 0.0f);
+        // 1. Continuous GPU-Skinned Entities (Zombie + Cow + Horse + Chicken -> zero seams/holes!)
+        if (m.hasCustom) {
+            Mat4 bones[16];
+            for (int b = 0; b < 16; ++b) bones[b] = Mat4::Identity();
+
+            if (e.type == EntityType::Zombie && m.pivs.size() >= size_t(B_COUNT)) {
+                AnimPose pose;
+                if (animBankPtr && !animBankPtr->clips.empty()) {
+                    pose = dt > 0.0f ? e.anim.Evaluate(*animBankPtr, dt) : e.anim.Evaluate(*animBankPtr, 0.0f);
+                }
+                const Vec3* pv = m.pivs.data();
+                Vec3 hipDelta = (pose.hipsPos - Vec3{0, 0.95f, 0}) * (pv[B_HIPS].y / 0.95f);
+                Mat4 lb[B_COUNT];
+                lb[B_HIPS]   = Mat4::TRS(pv[B_HIPS] + hipDelta, pose.rot[B_HIPS], {1,1,1});
+                lb[B_SPINE]  = lb[B_HIPS]   * Mat4::TRS(pv[B_SPINE]  - pv[B_HIPS],   pose.rot[B_SPINE], {1,1,1});
+                lb[B_HEAD]   = lb[B_SPINE]  * Mat4::TRS(pv[B_HEAD]   - pv[B_SPINE],  pose.rot[B_HEAD],  {1,1,1});
+                lb[B_ARM_L]  = lb[B_SPINE]  * Mat4::TRS(pv[B_ARM_L]  - pv[B_SPINE],  pose.rot[B_ARM_L], {1,1,1});
+                lb[B_FORE_L] = lb[B_ARM_L]  * Mat4::TRS(pv[B_FORE_L] - pv[B_ARM_L],  pose.rot[B_FORE_L],{1,1,1});
+                lb[B_ARM_R]  = lb[B_SPINE]  * Mat4::TRS(pv[B_ARM_R]  - pv[B_SPINE],  pose.rot[B_ARM_R], {1,1,1});
+                lb[B_FORE_R] = lb[B_ARM_R]  * Mat4::TRS(pv[B_FORE_R] - pv[B_ARM_R],  pose.rot[B_FORE_R],{1,1,1});
+                lb[B_LEG_L]  = lb[B_HIPS]   * Mat4::TRS(pv[B_LEG_L]  - pv[B_HIPS],   pose.rot[B_LEG_L], {1,1,1});
+                lb[B_KNEE_L] = lb[B_LEG_L]  * Mat4::TRS(pv[B_KNEE_L] - pv[B_LEG_L],  pose.rot[B_KNEE_L],{1,1,1});
+                lb[B_FOOT_L] = lb[B_KNEE_L] * Mat4::TRS(pv[B_FOOT_L] - pv[B_KNEE_L], pose.rot[B_FOOT_L],{1,1,1});
+                lb[B_LEG_R]  = lb[B_HIPS]   * Mat4::TRS(pv[B_LEG_R]  - pv[B_HIPS],   pose.rot[B_LEG_R], {1,1,1});
+                lb[B_KNEE_R] = lb[B_LEG_R]  * Mat4::TRS(pv[B_KNEE_R] - pv[B_LEG_R],  pose.rot[B_KNEE_R],{1,1,1});
+                lb[B_FOOT_R] = lb[B_KNEE_R] * Mat4::TRS(pv[B_FOOT_R] - pv[B_KNEE_R], pose.rot[B_FOOT_R],{1,1,1});
+                for (int b = 0; b < B_COUNT; ++b) bones[b] = lb[b] * Mat4::Translate(-pv[b]);
+            } else if ((e.type == EntityType::Cow || e.type == EntityType::Horse) && m.pivs.size() >= 7) {
+                float legAng = (e.type == EntityType::Horse ? 34.0f : 26.0f) * stride * std::sin(ph);
+                float legOpp = -legAng;
+                float grazePitch = e.grazeAmt * (26.0f + 8.0f * std::sin(now * 3.2f + e.id));
+                float gallPitch = (e.type == EntityType::Horse) ? std::cos(ph) * 6.0f * stride : 0.0f;
+                float bodyBob = std::abs(std::sin(ph)) * 0.025f * stride;
+                Mat4 bMat = Mat4::Translate({0, bodyBob, 0});
+                auto setBone = [&](int idx, const Quat& rot) {
+                    const Vec3& pv = m.pivs[idx];
+                    bones[idx] = bMat * Mat4::TRS(pv, rot, {1,1,1}) * Mat4::Translate(-pv);
+                };
+                bones[0] = bMat;
+                setBone(1, Quat::EulerDeg(grazePitch + gallPitch, std::sin(now * 0.9f + e.id) * 5.0f, 0));
+                setBone(2, Quat::EulerDeg(legAng, 0, 0));
+                setBone(3, Quat::EulerDeg(legOpp, 0, 0));
+                setBone(4, Quat::EulerDeg(legOpp * 0.95f, 0, 0));
+                setBone(5, Quat::EulerDeg(legAng * 0.95f, 0, 0));
+                setBone(6, Quat::EulerDeg(12.0f + stride * 20.0f, std::sin(now * 3.0f + e.id) * (8.0f + 16.0f * stride), 0));
+            } else if (e.type == EntityType::Chicken && m.pivs.size() >= 6) {
+                float legAng = 32.0f * stride * std::sin(ph);
+                float flap = e.fleeing ? std::abs(std::sin(now * 22.0f)) * 50.0f : 4.0f;
+                float peck = e.grazeAmt * (22.0f + 14.0f * std::max(0.0f, std::sin(now * 5.5f + e.id)));
+                auto setBone = [&](int idx, const Quat& rot) {
+                    const Vec3& pv = m.pivs[idx];
+                    bones[idx] = Mat4::TRS(pv, rot, {1,1,1}) * Mat4::Translate(-pv);
+                };
+                bones[0] = Mat4::Identity();
+                setBone(1, Quat::EulerDeg(peck, 0, 0));
+                setBone(2, Quat::EulerDeg(0, 0, -flap));
+                setBone(3, Quat::EulerDeg(0, 0,  flap));
+                setBone(4, Quat::EulerDeg(legAng, 0, 0));
+                setBone(5, Quat::EulerDeg(-legAng, 0, 0));
             }
-            const auto& p = m.boneParts;
-            Vec3 pv[B_COUNT];
-            for (int b = 0; b < B_COUNT; ++b) pv[b] = p[b].pivot;
-            Mat4 bw[B_COUNT];
-            bw[B_HIPS]   = root * Mat4::TRS({pv[B_HIPS].x, pose.hipsPos.y - (0.928f - pv[B_HIPS].y), pv[B_HIPS].z}, pose.rot[B_HIPS], {1,1,1});
-            bw[B_SPINE]  = bw[B_HIPS]   * Mat4::TRS(pv[B_SPINE] - pv[B_HIPS],   pose.rot[B_SPINE], {1,1,1});
-            bw[B_HEAD]   = bw[B_SPINE]  * Mat4::TRS(pv[B_HEAD] - pv[B_SPINE],   pose.rot[B_HEAD], {1,1,1});
-            bw[B_ARM_L]  = bw[B_SPINE]  * Mat4::TRS(pv[B_ARM_L] - pv[B_SPINE],  pose.rot[B_ARM_L], {1,1,1});
-            bw[B_FORE_L] = bw[B_ARM_L]  * Mat4::TRS(pv[B_FORE_L] - pv[B_ARM_L], pose.rot[B_FORE_L], {1,1,1});
-            bw[B_ARM_R]  = bw[B_SPINE]  * Mat4::TRS(pv[B_ARM_R] - pv[B_SPINE],  pose.rot[B_ARM_R], {1,1,1});
-            bw[B_FORE_R] = bw[B_ARM_R]  * Mat4::TRS(pv[B_FORE_R] - pv[B_ARM_R], pose.rot[B_FORE_R], {1,1,1});
-            bw[B_LEG_L]  = bw[B_HIPS]   * Mat4::TRS(pv[B_LEG_L] - pv[B_HIPS],   pose.rot[B_LEG_L], {1,1,1});
-            bw[B_KNEE_L] = bw[B_LEG_L]  * Mat4::TRS(pv[B_KNEE_L] - pv[B_LEG_L], pose.rot[B_KNEE_L], {1,1,1});
-            bw[B_FOOT_L] = bw[B_KNEE_L] * Mat4::TRS(pv[B_FOOT_L] - pv[B_KNEE_L],pose.rot[B_FOOT_L], {1,1,1});
-            bw[B_LEG_R]  = bw[B_HIPS]   * Mat4::TRS(pv[B_LEG_R] - pv[B_HIPS],   pose.rot[B_LEG_R], {1,1,1});
-            bw[B_KNEE_R] = bw[B_LEG_R]  * Mat4::TRS(pv[B_KNEE_R] - pv[B_LEG_R], pose.rot[B_KNEE_R], {1,1,1});
-            bw[B_FOOT_R] = bw[B_KNEE_R] * Mat4::TRS(pv[B_FOOT_R] - pv[B_KNEE_R],pose.rot[B_FOOT_R], {1,1,1});
 
-            for (int b = 0; b < B_COUNT; ++b) {
-                if (p[b].valid) drawPart(p[b].mesh, bw[b], tex, tint);
-            }
+            drawSkinned(m.skinnedMesh, root, bones, tex, tint, m.doubleSided);
             return;
         }
 
-        // Custom rigged Quadrupeds (Cow, Horse) & Chicken from /skingta/model/
-        if (m.hasCustom && (e.type == EntityType::Cow || e.type == EntityType::Horse)) {
-            float legAng = (e.type == EntityType::Horse ? 34.0f : 26.0f) * stride * std::sin(ph);
-            float legOpp = -legAng;
-            float grazePitch = e.grazeAmt * (26.0f + 8.0f * std::sin(now * 3.2f + e.id));
-            float gallPitch = (e.type == EntityType::Horse) ? std::cos(ph) * 6.0f * stride : 0.0f;
-            float bodyBob = std::abs(std::sin(ph)) * 0.025f * stride;
-            Mat4 bRoot = root * Mat4::Translate({0, bodyBob, 0});
-
-            if (m.cBody.valid)  drawPart(m.cBody.mesh,  bRoot * Mat4::Translate(m.cBody.pivot), tex, tint);
-            if (m.cHead.valid)  drawPart(m.cHead.mesh,  bRoot * Mat4::TRS(m.cHead.pivot, Quat::EulerDeg(grazePitch + gallPitch, std::sin(now * 0.9f + e.id) * 5.0f, 0), {1,1,1}), tex, tint);
-            if (m.cLegFL.valid) drawPart(m.cLegFL.mesh, bRoot * Mat4::TRS(m.cLegFL.pivot, Quat::EulerDeg(legAng, 0, 0), {1,1,1}), tex, tint);
-            if (m.cLegFR.valid) drawPart(m.cLegFR.mesh, bRoot * Mat4::TRS(m.cLegFR.pivot, Quat::EulerDeg(legOpp, 0, 0), {1,1,1}), tex, tint);
-            if (m.cLegBL.valid) drawPart(m.cLegBL.mesh, bRoot * Mat4::TRS(m.cLegBL.pivot, Quat::EulerDeg(legOpp * 0.95f, 0, 0), {1,1,1}), tex, tint);
-            if (m.cLegBR.valid) drawPart(m.cLegBR.mesh, bRoot * Mat4::TRS(m.cLegBR.pivot, Quat::EulerDeg(legAng * 0.95f, 0, 0), {1,1,1}), tex, tint);
-            if (m.cTail.valid)  drawPart(m.cTail.mesh,  bRoot * Mat4::TRS(m.cTail.pivot, Quat::EulerDeg(12.0f + stride * 20.0f, std::sin(now * 3.0f + e.id) * (8.0f + 16.0f * stride), 0), {1,1,1}), tex, tint);
-            return;
-        }
-        if (m.hasCustom && e.type == EntityType::Chicken) {
-            float legAng = 32.0f * stride * std::sin(ph);
-            float flap = e.fleeing ? std::abs(std::sin(now * 22.0f)) * 50.0f : 4.0f;
-            float peck = e.grazeAmt * (22.0f + 14.0f * std::max(0.0f, std::sin(now * 5.5f + e.id)));
-            if (m.cBody.valid)  drawPart(m.cBody.mesh,  root * Mat4::Translate(m.cBody.pivot), tex, tint);
-            if (m.cHead.valid)  drawPart(m.cHead.mesh,  root * Mat4::TRS(m.cHead.pivot, Quat::EulerDeg(peck, 0, 0), {1,1,1}), tex, tint);
-            if (m.cWingL.valid) drawPart(m.cWingL.mesh, root * Mat4::TRS(m.cWingL.pivot, Quat::EulerDeg(0, 0, -flap), {1,1,1}), tex, tint);
-            if (m.cWingR.valid) drawPart(m.cWingR.mesh, root * Mat4::TRS(m.cWingR.pivot, Quat::EulerDeg(0, 0,  flap), {1,1,1}), tex, tint);
-            if (m.cLegFL.valid) drawPart(m.cLegFL.mesh, root * Mat4::TRS(m.cLegFL.pivot, Quat::EulerDeg(legAng, 0, 0), {1,1,1}), tex, tint);
-            if (m.cLegFR.valid) drawPart(m.cLegFR.mesh, root * Mat4::TRS(m.cLegFR.pivot, Quat::EulerDeg(-legAng, 0, 0), {1,1,1}), tex, tint);
-            return;
-        }
-
-        // Procedural fallback (Sheep & fallback if CustomModels.bin not present)
-        drawPart(m.body, root, 0, tint);
+        // 2. Procedural Sheep (and fallback if CustomModels.bin absent)
+        drawStd(m.body, root, 0, tint);
         if (e.type == EntityType::Zombie) {
             float lSw = std::sin(ph) * 32.0f * stride;
             float rSw = -std::sin(ph) * 32.0f * stride;
             float armBob = std::sin(now * 2.4f + e.id) * 6.0f;
             float headNod = std::sin(now * 1.9f + e.id) * 5.0f + (e.angry ? -8.0f : 6.0f);
-            drawPart(m.head, root * Mat4::TRS({0, 1.50f, 0.02f}, Quat::EulerDeg(headNod, std::sin(ph * 0.5f) * 6.0f, 0), {1,1,1}), 0, tint);
-            drawPart(m.armL, root * Mat4::TRS({-0.27f, 1.38f, 0.03f}, Quat::EulerDeg(-82.0f + armBob, 0, 4.0f), {1,1,1}), 0, tint);
-            drawPart(m.armR, root * Mat4::TRS({ 0.27f, 1.38f, 0.03f}, Quat::EulerDeg(-82.0f - armBob, 0, -4.0f), {1,1,1}), 0, tint);
-            drawPart(m.legL, root * Mat4::TRS({-0.11f, 0.78f, 0}, Quat::EulerDeg(lSw, 0, 0), {1,1,1}), 0, tint);
-            drawPart(m.legR, root * Mat4::TRS({ 0.11f, 0.78f, 0}, Quat::EulerDeg(rSw, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.head, root * Mat4::TRS({0, 1.50f, 0.02f}, Quat::EulerDeg(headNod, std::sin(ph * 0.5f) * 6.0f, 0), {1,1,1}), 0, tint);
+            drawStd(m.armL, root * Mat4::TRS({-0.27f, 1.38f, 0.03f}, Quat::EulerDeg(-82.0f + armBob, 0, 4.0f), {1,1,1}), 0, tint);
+            drawStd(m.armR, root * Mat4::TRS({ 0.27f, 1.38f, 0.03f}, Quat::EulerDeg(-82.0f - armBob, 0, -4.0f), {1,1,1}), 0, tint);
+            drawStd(m.legL, root * Mat4::TRS({-0.11f, 0.78f, 0}, Quat::EulerDeg(lSw, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.legR, root * Mat4::TRS({ 0.11f, 0.78f, 0}, Quat::EulerDeg(rSw, 0, 0), {1,1,1}), 0, tint);
         } else if (e.type == EntityType::Sheep || e.type == EntityType::Cow || e.type == EntityType::Horse) {
             float legAng = (e.type == EntityType::Horse ? 36.0f : 28.0f) * stride * std::sin(ph);
             float legOpp = -legAng;
@@ -616,25 +586,25 @@ private:
             float grazePitch = e.grazeAmt * (28.0f + 10.0f * std::sin(now * 3.4f + e.id));
             float gallopPitch = (e.type == EntityType::Horse) ? std::cos(ph) * 6.0f * stride : 0.0f;
 
-            drawPart(m.head,     root * Mat4::TRS({0, headY, headZ}, Quat::EulerDeg(grazePitch + gallopPitch, std::sin(now * 0.9f + e.id) * 5.0f, 0), {1,1,1}), 0, tint);
-            drawPart(m.legL,     root * Mat4::TRS({-lx, hipY, fz}, Quat::EulerDeg(legAng, 0, 0), {1,1,1}), 0, tint);
-            drawPart(m.legR,     root * Mat4::TRS({ lx, hipY, fz}, Quat::EulerDeg(legOpp, 0, 0), {1,1,1}), 0, tint);
-            drawPart(m.backLegL, root * Mat4::TRS({-lx, hipY, bz}, Quat::EulerDeg(legOpp * 0.95f, 0, 0), {1,1,1}), 0, tint);
-            drawPart(m.backLegR, root * Mat4::TRS({ lx, hipY, bz}, Quat::EulerDeg(legAng * 0.95f, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.head,     root * Mat4::TRS({0, headY, headZ}, Quat::EulerDeg(grazePitch + gallopPitch, std::sin(now * 0.9f + e.id) * 5.0f, 0), {1,1,1}), 0, tint);
+            drawStd(m.legL,     root * Mat4::TRS({-lx, hipY, fz}, Quat::EulerDeg(legAng, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.legR,     root * Mat4::TRS({ lx, hipY, fz}, Quat::EulerDeg(legOpp, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.backLegL, root * Mat4::TRS({-lx, hipY, bz}, Quat::EulerDeg(legOpp * 0.95f, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.backLegR, root * Mat4::TRS({ lx, hipY, bz}, Quat::EulerDeg(legAng * 0.95f, 0, 0), {1,1,1}), 0, tint);
             if (m.tail.vao) {
                 float tw = std::sin(now * 3.0f + e.id) * (10.0f + 18.0f * stride);
                 float ty = (e.type == EntityType::Horse) ? 1.06f : (e.type == EntityType::Cow ? 0.92f : 0.62f);
-                drawPart(m.tail, root * Mat4::TRS({0, ty, bz - 0.16f}, Quat::EulerDeg(18.0f + stride * 25.0f, tw, 0), {1,1,1}), 0, tint);
+                drawStd(m.tail, root * Mat4::TRS({0, ty, bz - 0.16f}, Quat::EulerDeg(18.0f + stride * 25.0f, tw, 0), {1,1,1}), 0, tint);
             }
         } else {
             float legAng = 34.0f * stride * std::sin(ph);
             float flap = e.fleeing ? std::abs(std::sin(now * 22.0f)) * 55.0f : 6.0f;
             float peck = e.grazeAmt * (25.0f + 16.0f * std::max(0.0f, std::sin(now * 5.5f + e.id)));
-            drawPart(m.head, root * Mat4::TRS({0, 0.50f, 0.16f}, Quat::EulerDeg(peck, 0, 0), {1,1,1}), 0, tint);
-            drawPart(m.armL, root * Mat4::TRS({-0.16f, 0.36f, 0.02f}, Quat::EulerDeg(0, 0, -flap), {1,1,1}), 0, tint);
-            drawPart(m.armR, root * Mat4::TRS({ 0.16f, 0.36f, 0.02f}, Quat::EulerDeg(0, 0,  flap), {1,1,1}), 0, tint);
-            drawPart(m.legL, root * Mat4::TRS({-0.07f, 0.22f, 0}, Quat::EulerDeg(legAng, 0, 0), {1,1,1}), 0, tint);
-            drawPart(m.legR, root * Mat4::TRS({ 0.07f, 0.22f, 0}, Quat::EulerDeg(-legAng, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.head, root * Mat4::TRS({0, 0.50f, 0.16f}, Quat::EulerDeg(peck, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.armL, root * Mat4::TRS({-0.16f, 0.36f, 0.02f}, Quat::EulerDeg(0, 0, -flap), {1,1,1}), 0, tint);
+            drawStd(m.armR, root * Mat4::TRS({ 0.16f, 0.36f, 0.02f}, Quat::EulerDeg(0, 0,  flap), {1,1,1}), 0, tint);
+            drawStd(m.legL, root * Mat4::TRS({-0.07f, 0.22f, 0}, Quat::EulerDeg(legAng, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.legR, root * Mat4::TRS({ 0.07f, 0.22f, 0}, Quat::EulerDeg(-legAng, 0, 0), {1,1,1}), 0, tint);
         }
     }
 

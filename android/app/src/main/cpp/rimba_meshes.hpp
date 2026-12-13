@@ -15,6 +15,16 @@ struct Vertex {
     Vec4 col;
 };
 
+struct SkinnedVertex {
+    Vec3 pos;
+    Vec3 nrm;
+    Vec2 uv;
+    Vec4 col;
+    uint8_t j[4];
+    uint8_t w[4];
+};
+static_assert(sizeof(SkinnedVertex) == 56, "SkinnedVertex must match packed 56B binary layout");
+
 struct TerrainVertex {
     Vec3 pos;
     Vec3 nrm;
@@ -89,6 +99,45 @@ struct GPUMesh {
         if (!vao || indexCount <= 0) return;
         glBindVertexArray(vao);
         glDrawElements(mode, indexCount, GL_UNSIGNED_INT, nullptr);
+    }
+};
+
+struct SkinnedGPUMesh {
+    GLuint vao = 0, vbo = 0, ebo = 0;
+    GLsizei indexCount = 0;
+
+    void Destroy() {
+        if (ebo) { glDeleteBuffers(1, &ebo); ebo = 0; }
+        if (vbo) { glDeleteBuffers(1, &vbo); vbo = 0; }
+        if (vao) { glDeleteVertexArrays(1, &vao); vao = 0; }
+        indexCount = 0;
+    }
+
+    void Upload(const SkinnedVertex* verts, size_t nVerts, const uint32_t* idx, size_t nIdx) {
+        Destroy();
+        if (!verts || !idx || nVerts == 0 || nIdx == 0) return;
+        glGenVertexArrays(1, &vao);
+        glGenBuffers(1, &vbo);
+        glGenBuffers(1, &ebo);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, nVerts * sizeof(SkinnedVertex), verts, GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, nIdx * sizeof(uint32_t), idx, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, pos));
+        glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, nrm));
+        glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, uv));
+        glEnableVertexAttribArray(3); glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, col));
+        glEnableVertexAttribArray(4); glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, j));
+        glEnableVertexAttribArray(5); glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE,  sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, w));
+        glBindVertexArray(0);
+        indexCount = static_cast<GLsizei>(nIdx);
+    }
+
+    void Draw() const {
+        if (!vao || indexCount <= 0) return;
+        glBindVertexArray(vao);
+        glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, nullptr);
     }
 };
 

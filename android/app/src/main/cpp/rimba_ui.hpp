@@ -19,7 +19,7 @@ namespace rimba {
 
 // Callback signatures from UI -> Main Engine
 struct UIEvents {
-    std::function<void(const std::string& wname, const std::string& pname, int diff, bool dc, bool wc, const std::string& seed)> onStartNew;
+    std::function<void(const std::string& wname, const std::string& pname, int diff, bool dc, bool wc, const std::string& seed, int gender)> onStartNew;
     std::function<void(const std::string& id)> onContinueWorld;
     std::function<void(const std::string& id)> onDeleteWorld;
     std::function<void()> onDeleteAllWorlds;
@@ -130,7 +130,7 @@ public:
 
     // New World form
     std::string nwWorld = "Dunia Baru", nwPlayer = "Boy", nwSeed = "";
-    int nwDiff = 1;
+    int nwDiff = 1, nwGender = 0;
     bool nwDC = true, nwWC = true;
 
     // Bag / Craft state
@@ -353,7 +353,7 @@ public:
         }
         if (screen != Screen::Playing || cfmOpen) hitboxes.clear();
 
-        if (screen == Screen::MainMenu) RenderMainMenu(sh, tx, hasWorldContinue);
+        if (screen == Screen::MainMenu) RenderMainMenu(sh, tx, hasWorldContinue, S);
         else if (screen == Screen::NewWorld) RenderNewWorld(sh, tx);
         else if (screen == Screen::WorldList) RenderWorldList(sh, tx);
         else if (screen == Screen::Settings) RenderSettings(sh, tx, S);
@@ -674,20 +674,24 @@ private:
         }
     }
 
-    void RenderMainMenu(const ShaderBank& sh, const TextureBank& tx, bool hasCont) {
+    void RenderMainMenu(const ShaderBank& sh, const TextureBank& tx, bool hasCont, const SettingsData& S) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.04f,0.02f,0.01f,0.42f});
         float w = 340, h = 402, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
         DrawBox(sh, tx, x + 16, y + 12, w - 32, 62, CRed(), CGold());
         DrawText(sh, tx, "LOSTBOY", x + w * 0.5f, y + 17, 26, CGold(), 1);
-        DrawText(sh, tx, "Boy · Bertahan Hidup & Berlayar", x + w * 0.5f, y + 49, 12, CCream(), 1);
+        DrawText(sh, tx, S.gender == 1 ? "Girl · Bertahan Hidup & Berlayar" : "Boy · Bertahan Hidup & Berlayar", x + w * 0.5f, y + 49, 12, CCream(), 1);
 
         DrawBtn(sh, tx, x + 28, y + 86, 284, 40, "Lanjutkan Terakhir", hasCont ? CGreen() : CSlot(), hasCont ? CDark() : CCream(), 14.5f, [&]() {
             if (!hasCont) return;
             auto list = SaveSys::LoadIndex();
             if (!list.empty() && ev.onContinueWorld) ev.onContinueWorld(list[0].id);
         });
-        DrawBtn(sh, tx, x + 28, y + 136, 284, 40, "Dunia Baru", CAmber(), CDark(), 14.5f, [&]() { screen = Screen::NewWorld; });
+        DrawBtn(sh, tx, x + 28, y + 136, 284, 40, "Dunia Baru", CAmber(), CDark(), 14.5f, [&]() {
+            nwGender = S.gender;
+            if (nwPlayer == "Boy" || nwPlayer == "Girl") nwPlayer = (nwGender == 1) ? "Girl" : "Boy";
+            screen = Screen::NewWorld;
+        });
         DrawBtn(sh, tx, x + 28, y + 186, 284, 40, "Daftar Dunia", CPanel(), CCream(), 14.5f, [&]() { scrollY = 0; screen = Screen::WorldList; });
         DrawBtn(sh, tx, x + 28, y + 236, 284, 40, "Pengaturan", CPanel(), CCream(), 14.5f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Settings; });
         DrawBtn(sh, tx, x + 28, y + 286, 284, 40, "Cara Main", CPanel(), CCream(), 14.5f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Help; });
@@ -702,34 +706,44 @@ private:
 
     void RenderNewWorld(const ShaderBank& sh, const TextureBank& tx) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
-        float w = 470, h = 404, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        float w = 470, h = 422, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
         RenderHeader(sh, tx, x, y, w, "DUNIA BARU LOSTBOY", [&]() { screen = Screen::MainMenu; });
 
-        DrawText(sh, tx, "Nama Dunia:", x + 20, y + 64, 14, CCream());
-        DrawBtn(sh, tx, x + 195, y + 56, 250, 32, nwWorld, CSlot(), CGold(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(1, "Nama Dunia", nwWorld); });
+        DrawText(sh, tx, "Nama Dunia:", x + 20, y + 60, 14, CCream());
+        DrawBtn(sh, tx, x + 195, y + 54, 250, 30, nwWorld, CSlot(), CGold(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(1, "Nama Dunia", nwWorld); });
 
-        DrawText(sh, tx, "Nama Karakter:", x + 20, y + 106, 14, CCream());
-        DrawBtn(sh, tx, x + 195, y + 98, 250, 32, nwPlayer, CSlot(), CGold(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
+        DrawText(sh, tx, "Nama Karakter:", x + 20, y + 98, 14, CCream());
+        DrawBtn(sh, tx, x + 195, y + 92, 250, 30, nwPlayer, CSlot(), CGold(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
 
-        DrawText(sh, tx, "Kesulitan:", x + 20, y + 148, 14, CCream());
+        DrawText(sh, tx, "Gender Karakter:", x + 20, y + 136, 14, CCream());
+        DrawBtn(sh, tx, x + 195, y + 130, 121, 30, "Laki-laki (Boy)", nwGender == 0 ? CGreen() : CPanel(), nwGender == 0 ? CDark() : CCream(), 12.0f, [&]() {
+            nwGender = 0;
+            if (nwPlayer == "Girl") nwPlayer = "Boy";
+        });
+        DrawBtn(sh, tx, x + 324, y + 130, 121, 30, "Perempuan (Girl)", nwGender == 1 ? CGreen() : CPanel(), nwGender == 1 ? CDark() : CCream(), 12.0f, [&]() {
+            nwGender = 1;
+            if (nwPlayer == "Boy") nwPlayer = "Girl";
+        });
+
+        DrawText(sh, tx, "Kesulitan:", x + 20, y + 174, 14, CCream());
         const char* diffs[3] = {"Mudah", "Normal", "Sulit"};
         for (int i = 0; i < 3; ++i) {
-            DrawBtn(sh, tx, x + 195 + i * 84, y + 140, 78, 32, diffs[i], nwDiff == i ? CGreen() : CPanel(), nwDiff == i ? CDark() : CCream(), 12.5f, [&, i]() { nwDiff = i; });
+            DrawBtn(sh, tx, x + 195 + i * 84, y + 168, 78, 30, diffs[i], nwDiff == i ? CGreen() : CPanel(), nwDiff == i ? CDark() : CCream(), 12.5f, [&, i]() { nwDiff = i; });
         }
 
-        DrawText(sh, tx, "Siang/Malam:", x + 20, y + 190, 14, CCream());
-        DrawBtn(sh, tx, x + 325, y + 182, 120, 32, nwDC ? "Aktif" : "Mati", nwDC ? CGreen() : CPanel(), nwDC ? CDark() : CCream(), 13.5f, [&]() { nwDC = !nwDC; });
+        DrawText(sh, tx, "Siang/Malam:", x + 20, y + 212, 14, CCream());
+        DrawBtn(sh, tx, x + 325, y + 206, 120, 30, nwDC ? "Aktif" : "Mati", nwDC ? CGreen() : CPanel(), nwDC ? CDark() : CCream(), 13.5f, [&]() { nwDC = !nwDC; });
 
-        DrawText(sh, tx, "Perubahan Cuaca:", x + 20, y + 232, 14, CCream());
-        DrawBtn(sh, tx, x + 325, y + 224, 120, 32, nwWC ? "Aktif" : "Mati", nwWC ? CGreen() : CPanel(), nwWC ? CDark() : CCream(), 13.5f, [&]() { nwWC = !nwWC; });
+        DrawText(sh, tx, "Perubahan Cuaca:", x + 20, y + 250, 14, CCream());
+        DrawBtn(sh, tx, x + 325, y + 244, 120, 30, nwWC ? "Aktif" : "Mati", nwWC ? CGreen() : CPanel(), nwWC ? CDark() : CCream(), 13.5f, [&]() { nwWC = !nwWC; });
 
-        DrawText(sh, tx, "Seed (opsional):", x + 20, y + 274, 14, CCream());
-        DrawBtn(sh, tx, x + 195, y + 266, 250, 32, nwSeed.empty() ? "(Acak)" : nwSeed, CSlot(), CCream(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(3, "Seed Dunia", nwSeed); });
+        DrawText(sh, tx, "Seed (opsional):", x + 20, y + 288, 14, CCream());
+        DrawBtn(sh, tx, x + 195, y + 282, 250, 30, nwSeed.empty() ? "(Acak)" : nwSeed, CSlot(), CCream(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(3, "Seed Dunia", nwSeed); });
 
-        DrawBtn(sh, tx, x + 115, y + 332, 240, 44, "Mulai Main", CGreen(), CDark(), 16, [&]() {
+        DrawBtn(sh, tx, x + 115, y + 356, 240, 44, "Mulai Main", CGreen(), CDark(), 16, [&]() {
             screen = Screen::Playing;
-            if (ev.onStartNew) ev.onStartNew(nwWorld, nwPlayer, nwDiff, nwDC, nwWC, nwSeed);
+            if (ev.onStartNew) ev.onStartNew(nwWorld, nwPlayer, nwDiff, nwDC, nwWC, nwSeed, nwGender);
         });
     }
 
@@ -827,6 +841,12 @@ private:
         };
 
         auto* pS = editSettingsPtr;
+        sec("— KARAKTER —");
+        chc("Gender Karakter", S.gender == 1 ? "Perempuan (Girl)" : "Laki-laki (Boy)", [&, pS]() {
+            pS->gender = (pS->gender == 1) ? 0 : 1;
+            ev.onSaveSettings();
+        });
+
         sec("— SUARA —");
         tog("Musik", S.music, [&, pS]() { pS->music = !pS->music; ev.onSaveSettings(); });
         tog("Efek Suara", S.sfx, [&, pS]() { pS->sfx = !pS->sfx; ev.onSaveSettings(); });

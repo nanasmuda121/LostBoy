@@ -56,7 +56,8 @@ jobs:
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
             - Quaternius UAL 1 + UAL 2 animations (`34` clips: Sneak/Crouch, 3-hit Punch combos, TreeChopping, Sword combos, Zombie Idle/Walk/Scratch, Consume)
-            - Custom rigged & animated 3D models (`Zombie`, `Cow`, `Horse`, `Chicken` + `Sheep`) with textures and shadows
+            - Custom rigged & GPU-skinned 3D models (`Zombie`, `Cow`, `Horse`, `Chicken`, plus playable `Boy` & `Girl`) — zero joint seams or see-through culling holes
+            - Full Gender Customization (`Boy` / `Girl`) in New World & Settings persisted with saves
             - Fixed Camera Y upward orbit lock onto Boy + 3D raycast collision against terrain, trees, rocks, and tents
             - Full 3D Diving mechanic: Dive button underwater, Jump-hold ascend, Oxygen HUD bar, underwater lighting & fog, double-sided surface waves, rising air bubbles
           files: build-output/LostBoy-release.apk

@@ -105,6 +105,8 @@ public:
         }
         AttachJNI();
         settings = SaveSys::LoadSettings();
+        ps.gender = settings.gender;
+        playerName = (ps.gender == 1) ? "Girl" : "Boy";
         audio.Init();
         audio.Set(settings.sfx, settings.music, settings.vol);
         LoadQuaterniusClips();
@@ -187,6 +189,7 @@ public:
         fishing.InitMeshes();
         entities.InitGL();
         LoadCustomModelsAsset();
+        LoadPlayerModelsAsset();
         ui.InitGL();
         BuildShadowFBO(gfxInit >= 3 ? 1280 : 1024);
         BakeNativeFontAtlas();
@@ -296,6 +299,7 @@ public:
             float fday = 0; int dummyDay = day; float dummyT = gameT;
             weather.Step(dt, dummyT, dummyDay, fday, audio, water, {ps.x, ps.y, ps.z}, Biome::Grassland, false, false, 0, settings.dark, int(std::round(settings.gfx)), seed);
             water.Step(dt, boats.waveTime);
+            ps.gender = settings.gender;
             boy.UpdateAnimation(ps, world, dt, simNow, true, 0, false, false, false, {},{},{},{}, 0);
         } else {
             StepGame(dt);
@@ -396,6 +400,19 @@ private:
         AAsset_close(a);
     }
 
+    void LoadPlayerModelsAsset() {
+        if (!app || !app->activity || !app->activity->assetManager) return;
+        AAsset* a = AAssetManager_open(app->activity->assetManager, "PlayerModels.bin", AASSET_MODE_BUFFER);
+        if (!a) return;
+        off_t sz = AAsset_getLength(a);
+        if (sz > 0) {
+            std::vector<uint8_t> buf(static_cast<size_t>(sz));
+            AAsset_read(a, buf.data(), buf.size());
+            boy.LoadPlayerModels(buf.data(), buf.size());
+        }
+        AAsset_close(a);
+    }
+
     void BuildShadowFBO(int res = 1024) {
         shadowRes = res;
         if (shadowFbo) { glDeleteFramebuffers(1, &shadowFbo); shadowFbo = 0; }
@@ -419,8 +436,8 @@ private:
     }
 
     void WireUIEvents() {
-        ui.ev.onStartNew = [&](const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd) {
-            StartNewWorld(wn, pn, diff, dc, wc, sd);
+        ui.ev.onStartNew = [&](const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int gender) {
+            StartNewWorld(wn, pn, diff, dc, wc, sd, gender);
         };
         ui.ev.onContinueWorld = [&](const std::string& id) { ContinueWorld(id); };
         ui.ev.onDeleteWorld = [&](const std::string& id) {
@@ -436,6 +453,14 @@ private:
         ui.ev.onSaveSettings = [&]() {
             SaveSys::SaveSettings(settings);
             audio.Set(settings.sfx, settings.music, settings.vol);
+            if (ps.gender != settings.gender) {
+                ps.gender = settings.gender;
+                if (started) {
+                    if (playerName == "Boy" || playerName == "Girl") playerName = (ps.gender == 1) ? "Girl" : "Boy";
+                    SaveCurrentWorld();
+                    ui.ShowFeed(ps.gender == 1 ? "Karakter diganti ke Perempuan (Girl)" : "Karakter diganti ke Laki-laki (Boy)");
+                }
+            }
         };
         ui.ev.onRespawn = [&]() { Respawn(); };
         ui.ev.onQuit = [&]() { if (env && midQuit) env->CallVoidMethod(app->activity->clazz, midQuit); };
@@ -505,16 +530,16 @@ private:
         ui.ev.onGrillLift = [&]() { std::string t; fishing.Lift(inv, ps, audio, t); ui.ShowFeed(t); };
     }
 
-    void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd) {
+    void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int gender = 0) {
         seed = sd.empty() ? (uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u) : StrSeed(sd);
         worldName = wn.empty() ? "Dunia Baru" : wn;
-        playerName = pn.empty() ? "Boy" : pn;
+        playerName = pn.empty() ? (gender == 1 ? "Girl" : "Boy") : pn;
         difficulty = std::max(0, std::min(2, diff));
         worldId = "w" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
 
         world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
-        ps = PlayerState{}; world.seed = seed;
-        settings.dc = dc; settings.wc = wc; SaveSys::SaveSettings(settings);
+        ps = PlayerState{}; ps.gender = gender; world.seed = seed;
+        settings.dc = dc; settings.wc = wc; settings.gender = gender; SaveSys::SaveSettings(settings);
         day = 1; gameT = 0.05f;
         spawn = WorldGen::FindSpawn(seed);
         ps.x = spawn.x; ps.z = spawn.y; ps.y = std::max(world.H(ps.x, ps.z), -0.95f);
@@ -524,7 +549,7 @@ private:
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
 
         auto idx = SaveSys::LoadIndex();
-        idx.insert(idx.begin(), {worldId, worldName, playerName, 1, difficulty, std::time(nullptr)});
+        idx.insert(idx.begin(), {worldId, worldName, playerName, 1, difficulty, gender, std::time(nullptr)});
         SaveSys::SaveIndex(idx);
         started = true;
         SaveCurrentWorld();
@@ -538,9 +563,10 @@ private:
         ps = PlayerState{};
         worldId = id; seed = d.seed; world.seed = seed;
         ps.x = d.px; ps.z = d.pz; ps.hp = d.hp; ps.hu = d.hu; ps.th = d.th;
-        ps.st = d.st; ps.tp = d.tp; ps.wet = d.wet;
+        ps.st = d.st; ps.tp = d.tp; ps.wet = d.wet; ps.gender = d.gender;
+        settings.gender = d.gender;
         gameT = d.T; day = std::max(1, d.day); difficulty = d.diff;
-        playerName = d.playerName.empty() ? "Boy" : d.playerName;
+        playerName = d.playerName.empty() ? (ps.gender == 1 ? "Girl" : "Boy") : d.playerName;
         for (int i = 0; i < Inventory::Size; ++i) inv.slots[i] = d.inv[i];
         inv.held = d.hd;
         for (const auto& r : d.removed) world.removed.insert(r);
@@ -564,13 +590,14 @@ public:
         SaveSys::SaveSettings(settings);
         if (!started || worldId.empty()) return;
         auto idx = SaveSys::LoadIndex();
-        for (auto& w : idx) if (w.id == worldId) { w.day = day; w.name = worldName; w.playerName = playerName; w.diff = difficulty; w.timestamp = std::time(nullptr); }
+        for (auto& w : idx) if (w.id == worldId) { w.day = day; w.name = worldName; w.playerName = playerName; w.diff = difficulty; w.gender = ps.gender; w.timestamp = std::time(nullptr); }
         SaveSys::SaveIndex(idx);
 
         WorldSave d;
         d.seed = seed; d.px = ps.x; d.pz = ps.z; d.hp = ps.hp; d.hu = ps.hu; d.th = ps.th;
         d.st = ps.st; d.tp = ps.tp; d.wet = ps.wet; d.T = gameT; d.day = day;
         d.hd = inv.held; d.diff = difficulty; d.dc = settings.dc ? 1 : 0; d.wc = settings.wc ? 1 : 0;
+        d.gender = ps.gender;
         d.playerName = playerName; d.spX = spawn.x; d.spZ = spawn.y;
         d.hasBed = hasBedSpawn; d.bdX = bedSpawn.x; d.bdZ = bedSpawn.y;
         for (int i = 0; i < Inventory::Size; ++i) d.inv[i] = inv.slots[i];
@@ -1252,27 +1279,54 @@ private:
                 else if (p.id == "api") shDraw(objMeshes.fireLogs, M);
                 else if (p.id == "obor") shDraw(objMeshes.torchBody, M);
             }
-            // Full Boy Skeleton + Held Item + Entities cast real shadows!
-            shDraw(boy.hipsM,     boy.boneWorld[B_HIPS]);
-            shDraw(boy.torsoM,    boy.boneWorld[B_SPINE]);
-            shDraw(boy.headM,     boy.boneWorld[B_HEAD]);
-            shDraw(boy.upArmM,    boy.boneWorld[B_ARM_L]);
-            shDraw(boy.foreArmM,  boy.boneWorld[B_FORE_L]);
-            shDraw(boy.handM,     boy.handLWorld);
-            shDraw(boy.upArmM,    boy.boneWorld[B_ARM_R]);
-            shDraw(boy.foreArmM,  boy.boneWorld[B_FORE_R]);
-            shDraw(boy.handM,     boy.handRWorld);
-            shDraw(boy.thighM,    boy.boneWorld[B_LEG_L]);
-            shDraw(boy.shinM,     boy.boneWorld[B_KNEE_L]);
-            shDraw(boy.footM,     boy.boneWorld[B_FOOT_L]);
-            shDraw(boy.thighM,    boy.boneWorld[B_LEG_R]);
-            shDraw(boy.shinM,     boy.boneWorld[B_KNEE_R]);
-            shDraw(boy.footM,     boy.boneWorld[B_FOOT_R]);
+            // Full Boy/Girl Skeleton + Held Item + Entities cast real shadows!
+            int gShIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
+            bool hasSkinnedPlayerSh = boy.playerModels[gShIdx].valid;
+            if (!hasSkinnedPlayerSh) {
+                shDraw(boy.hipsM,     boy.boneWorld[B_HIPS]);
+                shDraw(boy.torsoM,    boy.boneWorld[B_SPINE]);
+                shDraw(boy.headM,     boy.boneWorld[B_HEAD]);
+                shDraw(boy.upArmM,    boy.boneWorld[B_ARM_L]);
+                shDraw(boy.foreArmM,  boy.boneWorld[B_FORE_L]);
+                shDraw(boy.handM,     boy.handLWorld);
+                shDraw(boy.upArmM,    boy.boneWorld[B_ARM_R]);
+                shDraw(boy.foreArmM,  boy.boneWorld[B_FORE_R]);
+                shDraw(boy.handM,     boy.handRWorld);
+                shDraw(boy.thighM,    boy.boneWorld[B_LEG_L]);
+                shDraw(boy.shinM,     boy.boneWorld[B_KNEE_L]);
+                shDraw(boy.footM,     boy.boneWorld[B_FOOT_L]);
+                shDraw(boy.thighM,    boy.boneWorld[B_LEG_R]);
+                shDraw(boy.shinM,     boy.boneWorld[B_KNEE_R]);
+                shDraw(boy.footM,     boy.boneWorld[B_FOOT_R]);
+            }
             if (boy.heldMesh.vao) shDraw(boy.heldMesh, boy.handRWorld);
 
-            entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow, [&](const GPUMesh& m, const Mat4& M, GLuint, const Vec4&) {
-                shDraw(m, M);
-            });
+            auto shSkinnedDraw = [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint, const Vec4&, bool ds) {
+                if (ds) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
+                shaders.skinnedShadow.SetM4("u_mvp", lightVP * M);
+                shaders.skinnedShadow.SetM4Array("u_bones[0]", bones, 16);
+                m.Draw();
+                if (ds) glEnable(GL_CULL_FACE);
+            };
+            bool skShProgBound = false;
+            auto ensureSkSh = [&]() {
+                if (!skShProgBound) { glUseProgram(shaders.skinnedShadow.prog); skShProgBound = true; }
+            };
+            if (hasSkinnedPlayerSh) {
+                ensureSkSh();
+                const auto& pm = boy.playerModels[gShIdx];
+                shSkinnedDraw(pm.mesh, boy.rootWorld, boy.skinMats, 0, {1,1,1,1}, pm.doubleSided);
+            }
+            entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow,
+                [&](const GPUMesh& m, const Mat4& M, GLuint, const Vec4&) {
+                    if (skShProgBound) { glUseProgram(shaders.shadow.prog); skShProgBound = false; }
+                    shDraw(m, M);
+                },
+                [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds) {
+                    ensureSkSh();
+                    shSkinnedDraw(m, M, bones, tex, tint, ds);
+                });
+            glEnable(GL_CULL_FACE);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
 
@@ -1462,11 +1516,64 @@ private:
             drawObjFast(objMeshes.bushBerries, it.M, 0);
         }
 
-        // World Entities (Custom Zombie, Cow, Horse, Chicken + Sheep)
+        // World Entities & GPU-Skinned Characters (Custom Zombie, Cow, Horse, Chicken, Boy, Girl + Sheep)
+        auto initSkinnedFrame = [&]() {
+            glUseProgram(shaders.skinnedObj.prog);
+            shaders.skinnedObj.SetM4("u_vp", vp);
+            shaders.skinnedObj.SetM4("u_lightVP", lightVP);
+            shaders.skinnedObj.SetV3("u_camPos", camPos);
+            shaders.skinnedObj.SetF1("u_useShadow", useShadows ? 1.0f : 0.0f);
+            shaders.skinnedObj.SetF1("u_shSize", float(shadowRes));
+            shaders.skinnedObj.SetF1("u_aces", useAces);
+            shaders.skinnedObj.SetV3("u_sunDir", weather.sunDir);
+            shaders.skinnedObj.SetV3("u_sunCol", weather.sunCol);
+            shaders.skinnedObj.SetV3("u_ambCol", weather.ambCol);
+            shaders.skinnedObj.SetV3("u_hemiSky", weather.hemiSky);
+            shaders.skinnedObj.SetV3("u_hemiGnd", weather.hemiGnd);
+            shaders.skinnedObj.SetV3("u_fogCol", fogCol);
+            shaders.skinnedObj.SetF1("u_fogNear", fogN);
+            shaders.skinnedObj.SetF1("u_fogFar", fogF);
+            for (int i = 0; i < 4; ++i) {
+                shaders.skinnedObj.SetV4(kPtsNames[i], ptLights[i]); shaders.skinnedObj.SetV3(kPtColNames[i], ptCols[i]);
+            }
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, useShadows ? shadowTex : textures.white);
+            shaders.skinnedObj.SetI1("u_shadowMap", 1);
+            shaders.skinnedObj.SetI1("u_tex", 0);
+            shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
+        };
+        bool skinnedBound = false;
+        auto drawSkinnedFast = [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds, float alphaCut = 0.0f) {
+            if (!skinnedBound) { initSkinnedFrame(); skinnedBound = true; }
+            if (ds) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, tex ? tex : textures.white);
+            shaders.skinnedObj.SetF1("u_hasTex", tex ? 1.0f : 0.0f);
+            shaders.skinnedObj.SetF1("u_alphaCut", alphaCut);
+            shaders.skinnedObj.SetV4("u_tint", tint);
+            shaders.skinnedObj.SetM4("u_model", M);
+            shaders.skinnedObj.SetM4Array("u_bones[0]", bones, 16);
+            m.Draw();
+            if (ds) glEnable(GL_CULL_FACE);
+        };
+        auto ensureObjProg = [&]() {
+            if (skinnedBound) {
+                skinnedBound = false;
+                initObjFrame();
+                boundObjTex = 0xFFFFFFFFu; lastTint = {-1,-1,-1,-1}; lastEmiss = {-1,-1,-1};
+            }
+        };
+
         float entDt = (started && !ui.IsBusy() && !sleeping) ? dt : 0.0f;
-        entities.RenderAll(frustum, entDt, simNow, [&](const GPUMesh& m, const Mat4& M, GLuint tex, const Vec4& tint) {
-            drawObjFast(m, M, tex, tint);
-        });
+        entities.RenderAll(frustum, entDt, simNow,
+            [&](const GPUMesh& m, const Mat4& M, GLuint tex, const Vec4& tint) {
+                ensureObjProg();
+                drawObjFast(m, M, tex, tint);
+            },
+            [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds) {
+                drawSkinnedFast(m, M, bones, tex, tint, ds, 0.0f);
+            });
+        ensureObjProg();
 
         // Placed Objects (Boats, Tents, Campfires, Torches)
         for (const auto& p : world.placed) {
@@ -1490,23 +1597,30 @@ private:
             }
         }
 
-        // Boy Character Hierarchy (hide in first person zoom)
+        // Player Character (Custom Skinned Boy/Girl or procedural fallback; hide in first-person zoom)
         if ((camPos - Vec3{ps.x, ps.y + 1.2f, ps.z}).Len() > 1.1f || !started) {
-            drawObjFast(boy.hipsM,    boy.boneWorld[B_HIPS]);
-            drawObjFast(boy.torsoM,   boy.boneWorld[B_SPINE]);
-            drawObjFast(boy.headM,    boy.boneWorld[B_HEAD]);
-            drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_L]);
-            drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_L]);
-            drawObjFast(boy.handM,    boy.handLWorld);
-            drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_R]);
-            drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_R]);
-            drawObjFast(boy.handM,    boy.handRWorld);
-            drawObjFast(boy.thighM,   boy.boneWorld[B_LEG_L]);
-            drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_L]);
-            drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_L]);
-            drawObjFast(boy.thighM,   boy.boneWorld[B_LEG_R]);
-            drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_R]);
-            drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_R]);
+            int gIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
+            if (boy.playerModels[gIdx].valid) {
+                const auto& pm = boy.playerModels[gIdx];
+                drawSkinnedFast(pm.mesh, boy.rootWorld, boy.skinMats, pm.tex, {1,1,1,1}, pm.doubleSided, pm.alphaCut ? 0.45f : 0.0f);
+                ensureObjProg();
+            } else {
+                drawObjFast(boy.hipsM,    boy.boneWorld[B_HIPS]);
+                drawObjFast(boy.torsoM,   boy.boneWorld[B_SPINE]);
+                drawObjFast(boy.headM,    boy.boneWorld[B_HEAD]);
+                drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_L]);
+                drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_L]);
+                drawObjFast(boy.handM,    boy.handLWorld);
+                drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_R]);
+                drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_R]);
+                drawObjFast(boy.handM,    boy.handRWorld);
+                drawObjFast(boy.thighM,   boy.boneWorld[B_LEG_L]);
+                drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_L]);
+                drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_L]);
+                drawObjFast(boy.thighM,   boy.boneWorld[B_LEG_R]);
+                drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_R]);
+                drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_R]);
+            }
             if (boy.heldMesh.vao) drawObjFast(boy.heldMesh, boy.handRWorld);
         }
 

@@ -63,6 +63,7 @@ struct GLShader {
         return loc;
     }
     void SetM4(const char* n, const Mat4& m) const { GLint l = Loc(n); if (l >= 0) glUniformMatrix4fv(l, 1, GL_FALSE, m.m); }
+    void SetM4Array(const char* n, const Mat4* m, int count) const { GLint l = Loc(n); if (l >= 0 && count > 0) glUniformMatrix4fv(l, count, GL_FALSE, m[0].m); }
     void SetF1(const char* n, float v) const { GLint l = Loc(n); if (l >= 0) glUniform1f(l, v); }
     void SetI1(const char* n, int v) const { GLint l = Loc(n); if (l >= 0) glUniform1i(l, v); }
     void SetV2(const char* n, float x, float y) const { GLint l = Loc(n); if (l >= 0) glUniform2f(l, x, y); }
@@ -89,13 +90,15 @@ private:
 
 class ShaderBank {
 public:
-    GLShader terrain, object, foliage, water, sky, overcast, flame, wake, splashDrop, unlit, shadow, ui;
+    GLShader terrain, object, skinnedObj, foliage, water, sky, overcast, flame, wake, splashDrop, unlit, shadow, skinnedShadow, ui;
 
     bool CompileAll() {
         bool ok = true;
         ok &= shadow.Compile(kShadowVS, kShadowFS, "Shadow");
+        ok &= skinnedShadow.Compile(kSkinnedShadowVS, kShadowFS, "SkinnedShadow");
         ok &= terrain.Compile(kTerrainVS, kTerrainFS, "Terrain");
         ok &= object.Compile(kObjectVS, kObjectFS, "Object");
+        ok &= skinnedObj.Compile(kSkinnedObjVS, kSkinnedObjFS, "SkinnedObj");
         ok &= foliage.Compile(kFoliageVS, kFoliageFS, "Foliage");
         ok &= water.Compile(kWaterVS, kWaterFS, "Water");
         ok &= sky.Compile(kSkyVS, kSkyFS, "Sky");
@@ -109,7 +112,7 @@ public:
     }
 
     void DestroyAll() {
-        shadow.Destroy(); terrain.Destroy(); object.Destroy(); foliage.Destroy();
+        shadow.Destroy(); skinnedShadow.Destroy(); terrain.Destroy(); object.Destroy(); skinnedObj.Destroy(); foliage.Destroy();
         water.Destroy(); sky.Destroy(); overcast.Destroy(); flame.Destroy();
         wake.Destroy(); splashDrop.Destroy(); unlit.Destroy(); ui.Destroy();
     }
@@ -121,6 +124,23 @@ layout(location=0) in vec3 a_pos;
 uniform mat4 u_mvp;
 void main() {
     gl_Position = u_mvp * vec4(a_pos, 1.0);
+}
+)";
+
+    static constexpr const char* kSkinnedShadowVS = R"(#version 300 es
+precision highp float;
+layout(location=0) in vec3 a_pos;
+layout(location=4) in vec4 a_joints;
+layout(location=5) in vec4 a_weights;
+uniform mat4 u_mvp;
+uniform mat4 u_bones[16];
+void main() {
+    ivec4 j = ivec4(a_joints + 0.5);
+    mat4 sk = u_bones[j.x] * a_weights.x
+            + u_bones[j.y] * a_weights.y
+            + u_bones[j.z] * a_weights.z
+            + u_bones[j.w] * a_weights.w;
+    gl_Position = u_mvp * (sk * vec4(a_pos, 1.0));
 }
 )";
 
@@ -382,6 +402,126 @@ void main() {
     float fogF = smoothstep(u_fogNear, max(u_fogNear + 1.0, u_fogFar), v_dist);
     vec3 fogC = (u_aces > 0.5) ? ToneACES(u_fogCol) : u_fogCol;
     fragColor = vec4(mix(outCol, fogC, fogF), base.a);
+}
+)";
+
+    static constexpr const char* kSkinnedObjVS = R"(#version 300 es
+precision highp float;
+layout(location=0) in vec3 a_pos;
+layout(location=1) in vec3 a_nrm;
+layout(location=2) in vec2 a_uv;
+layout(location=3) in vec4 a_col;
+layout(location=4) in vec4 a_joints;
+layout(location=5) in vec4 a_weights;
+
+uniform mat4 u_model;
+uniform mat4 u_vp;
+uniform mat4 u_lightVP;
+uniform vec3 u_camPos;
+uniform mat4 u_bones[16];
+
+out vec3 v_wp;
+out vec3 v_nrm;
+out vec2 v_uv;
+out vec4 v_col;
+out vec3 v_shCoord;
+out float v_dist;
+
+void main() {
+    ivec4 j = ivec4(a_joints + 0.5);
+    mat4 sk = u_bones[j.x] * a_weights.x
+            + u_bones[j.y] * a_weights.y
+            + u_bones[j.z] * a_weights.z
+            + u_bones[j.w] * a_weights.w;
+    vec4 lp = sk * vec4(a_pos, 1.0);
+    vec3 ln = mat3(sk) * a_nrm;
+    vec4 wp = u_model * lp;
+    v_wp = wp.xyz;
+    v_nrm = normalize(mat3(u_model) * ln);
+    v_uv = a_uv;
+    v_col = a_col;
+    vec4 sc = u_lightVP * wp;
+    v_shCoord = sc.xyz / max(0.0001, sc.w) * 0.5 + 0.5;
+    v_dist = length(wp.xyz - u_camPos);
+    gl_Position = u_vp * wp;
+}
+)";
+
+    static constexpr const char* kSkinnedObjFS = R"(#version 300 es
+precision highp float;
+in vec3 v_wp;
+in vec3 v_nrm;
+in vec2 v_uv;
+in vec4 v_col;
+in vec3 v_shCoord;
+in float v_dist;
+
+uniform sampler2D u_tex;
+uniform sampler2D u_shadowMap;
+uniform float u_hasTex;
+uniform float u_alphaCut;
+uniform float u_useShadow;
+uniform float u_shSize;
+uniform float u_aces;
+uniform vec4 u_tint;
+uniform vec3 u_emissive;
+uniform vec3 u_sunDir;
+uniform vec3 u_sunCol;
+uniform vec3 u_ambCol;
+uniform vec3 u_hemiSky;
+uniform vec3 u_hemiGnd;
+uniform vec3 u_fogCol;
+uniform float u_fogNear;
+uniform float u_fogFar;
+uniform vec4 u_pts[4];
+uniform vec3 u_ptCols[4];
+
+out vec4 fragColor;
+
+vec3 ToneACES(vec3 x) {
+    x *= 1.08;
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+float SampleShadow(vec3 sc, vec3 nrm) {
+    if (u_useShadow < 0.5 || sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;
+    float bias = max(0.00045, 0.0016 * (1.0 - max(0.0, dot(nrm, u_sunDir))));
+    float ts = 1.0 / max(512.0, u_shSize);
+    float sum = 0.0;
+    for (int ox = -1; ox <= 0; ++ox) for (int oy = -1; oy <= 0; ++oy) {
+        float d = texture(u_shadowMap, sc.xy + vec2(float(ox) + 0.5, float(oy) + 0.5) * ts).r;
+        sum += (sc.z - bias <= d) ? 1.0 : 0.26;
+    }
+    return sum * 0.25;
+}
+
+void main() {
+    vec3 n = normalize(v_nrm);
+    if (!gl_FrontFacing) n = -n;
+    vec4 base = v_col * u_tint;
+    if (u_hasTex > 0.5) base *= texture(u_tex, v_uv);
+    if (u_alphaCut > 0.01 && base.a < u_alphaCut) discard;
+
+    float sh = SampleShadow(v_shCoord, n);
+    float ndl = max(0.0, dot(n, u_sunDir));
+    vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.42 + u_sunCol * ndl * sh * 1.15) + u_emissive;
+
+    for (int i = 0; i < 4; ++i) {
+        if (u_pts[i].w > 0.01) {
+            vec3 toL = u_pts[i].xyz - v_wp;
+            float d2 = dot(toL, toL) + 0.25;
+            if (d2 < 144.0) {
+                float d = sqrt(d2);
+                lit += base.rgb * u_ptCols[i] * max(0.2, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.14 * d + 0.11 * d2));
+            }
+        }
+    }
+
+    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : lit;
+    float fogF = smoothstep(u_fogNear, max(u_fogNear + 1.0, u_fogFar), v_dist);
+    vec3 fogC = (u_aces > 0.5) ? ToneACES(u_fogCol) : u_fogCol;
+    fragColor = vec4(mix(outCol, fogC, fogF), 1.0);
 }
 )";
 

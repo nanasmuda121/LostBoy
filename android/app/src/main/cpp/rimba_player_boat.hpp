@@ -16,11 +16,28 @@ struct PlayerState {
     bool dwF = false, wcF = false, whF = false;
     float sitA = 0, sneakA = 0, lieA = 0, str = 0, sa = 0, wd = 0, mv = 0, slsp = 0, slg = 1, at = 0, sl = 0, slt = 0;
     float o2 = 100.0f;
+    int gender = 0; // 0 = Boy, 1 = Girl
     int pn = 0;
     int boatIdx = -1;
     int mountIdx = -1;
     int sleepTentIdx = -1;
     float cold = 0, hot = 0;
+};
+
+struct SkinnedPlayerModel {
+    SkinnedGPUMesh mesh;
+    GLuint tex = 0;
+    Vec3 pivs[B_COUNT]{};
+    Vec3 handL{0, 0.9f, 0}, handR{0, 0.9f, 0};
+    bool doubleSided = true;
+    bool alphaCut = true;
+    bool valid = false;
+
+    void Destroy() {
+        mesh.Destroy();
+        if (tex) { glDeleteTextures(1, &tex); tex = 0; }
+        valid = false;
+    }
 };
 
 class BoyRig {
@@ -30,9 +47,12 @@ public:
     std::string heldId;
     bool heldHasFlame = false;
 
+    SkinnedPlayerModel playerModels[2]{};
     AnimBank bank;
     AnimPlayer anim;
     AnimPose curPose;
+    Mat4 rootWorld = Mat4::Identity();
+    Mat4 skinMats[16]{};
     Mat4 boneWorld[B_COUNT]{};
     Mat4 handLWorld = Mat4::Identity();
     Mat4 handRWorld = Mat4::Identity();
@@ -103,6 +123,70 @@ public:
     void DestroyMeshes() {
         hipsM.Destroy(); torsoM.Destroy(); headM.Destroy(); upArmM.Destroy(); foreArmM.Destroy();
         handM.Destroy(); thighM.Destroy(); shinM.Destroy(); footM.Destroy(); zQuad.Destroy(); heldMesh.Destroy();
+        for (int i = 0; i < 2; ++i) playerModels[i].Destroy();
+    }
+
+    bool LoadPlayerModels(const uint8_t* data, size_t size) {
+        if (!data || size < 8 || std::memcmp(data, "PSKN", 4) != 0) return false;
+        size_t off = 4;
+        auto readBytes = [&](void* dst, size_t len) -> bool {
+            if (off + len > size) return false;
+            std::memcpy(dst, data + off, len);
+            off += len;
+            return true;
+        };
+        uint32_t count = 0;
+        if (!readBytes(&count, 4)) return false;
+        for (int i = 0; i < 2; ++i) playerModels[i].Destroy();
+
+        for (uint32_t mi = 0; mi < count; ++mi) {
+            uint8_t gid = 0, ds = 1, npiv = 13, acut = 1;
+            uint16_t tw = 0, th = 0;
+            uint32_t nv = 0, ni = 0;
+            if (!readBytes(&gid, 1) || !readBytes(&tw, 2) || !readBytes(&th, 2) ||
+                !readBytes(&ds, 1) || !readBytes(&npiv, 1) || !readBytes(&acut, 1) ||
+                !readBytes(&nv, 4) || !readBytes(&ni, 4)) return false;
+            size_t pxBytes = size_t(tw) * size_t(th) * 4;
+            if (off + pxBytes > size) return false;
+
+            GLuint tex = 0;
+            if (pxBytes > 0) {
+                glGenTextures(1, &tex);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, data + off);
+                glGenerateMipmap(GL_TEXTURE_2D);
+                off += pxBytes;
+            }
+            Vec3 pv[B_COUNT]{}, hL{}, hR{};
+            uint8_t nReadPiv = std::min<uint8_t>(npiv, B_COUNT);
+            if (nReadPiv > 0 && !readBytes(pv, size_t(nReadPiv) * sizeof(Vec3))) return false;
+            if (npiv > B_COUNT) off += size_t(npiv - B_COUNT) * sizeof(Vec3);
+            if (!readBytes(&hL, sizeof(Vec3)) || !readBytes(&hR, sizeof(Vec3))) return false;
+
+            std::vector<SkinnedVertex> verts(nv);
+            std::vector<uint32_t> idx(ni);
+            if (nv && !readBytes(verts.data(), size_t(nv) * sizeof(SkinnedVertex))) return false;
+            if (ni && !readBytes(idx.data(), size_t(ni) * sizeof(uint32_t))) return false;
+
+            if (gid < 2 && ni > 0) {
+                SkinnedPlayerModel& pm = playerModels[gid];
+                pm.tex = tex;
+                for (int b = 0; b < B_COUNT; ++b) pm.pivs[b] = pv[b];
+                pm.handL = hL;
+                pm.handR = hR;
+                pm.doubleSided = (ds != 0);
+                pm.alphaCut = (acut != 0);
+                pm.mesh.Upload(verts.data(), verts.size(), idx.data(), idx.size());
+                pm.valid = true;
+            } else if (tex) {
+                glDeleteTextures(1, &tex);
+            }
+        }
+        return playerModels[0].valid || playerModels[1].valid;
     }
 
     void RebuildHeld(const std::string& id) {
@@ -354,24 +438,52 @@ public:
         float px = s.x + (s.boatIdx >= 0 ? std::sin(s.ry) * -1.05f : 0.0f);
         float py = s.y + (s.sw ? std::sin(now * 2.38f) * 0.05f * (1.0f - 0.5f * s.sa) : 0.0f);
         float pz = s.z + (s.boatIdx >= 0 ? std::cos(s.ry) * -1.05f : 0.0f);
-        Mat4 rootW = Mat4::TRS({px, py, pz}, Quat::EulerDeg(bPitch, s.ry * kRad2Deg, bRoll), {1,1,1});
+        rootWorld = Mat4::TRS({px, py, pz}, Quat::EulerDeg(bPitch, s.ry * kRad2Deg, bRoll), {1,1,1});
 
         auto boneMat = [](const Vec3& locPos, const Quat& locRot) { return Mat4::TRS(locPos, locRot, {1,1,1}); };
-        boneWorld[B_HIPS]   = rootW * boneMat(curPose.hipsPos, curPose.rot[B_HIPS]);
-        boneWorld[B_SPINE]  = boneWorld[B_HIPS] * boneMat({0, 0.06f, 0}, curPose.rot[B_SPINE]);
-        boneWorld[B_HEAD]   = boneWorld[B_SPINE] * boneMat({0, 0.64f, 0}, curPose.rot[B_HEAD]);
-        boneWorld[B_ARM_L]  = boneWorld[B_SPINE] * boneMat({-0.26f, 0.56f, 0}, curPose.rot[B_ARM_L]);
-        boneWorld[B_FORE_L] = boneWorld[B_ARM_L] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_L]);
-        handLWorld          = boneWorld[B_FORE_L] * Mat4::Translate({0, -0.28f, 0});
-        boneWorld[B_ARM_R]  = boneWorld[B_SPINE] * boneMat({ 0.26f, 0.56f, 0}, curPose.rot[B_ARM_R]);
-        boneWorld[B_FORE_R] = boneWorld[B_ARM_R] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_R]);
-        handRWorld          = boneWorld[B_FORE_R] * Mat4::Translate({0, -0.28f, 0});
-        boneWorld[B_LEG_L]  = boneWorld[B_HIPS] * boneMat({-0.11f, 0, 0}, curPose.rot[B_LEG_L]);
-        boneWorld[B_KNEE_L] = boneWorld[B_LEG_L] * boneMat({0, -0.46f, 0}, curPose.rot[B_KNEE_L]);
-        boneWorld[B_FOOT_L] = boneWorld[B_KNEE_L] * boneMat({0, -0.43f, 0}, curPose.rot[B_FOOT_L]);
-        boneWorld[B_LEG_R]  = boneWorld[B_HIPS] * boneMat({ 0.11f, 0, 0}, curPose.rot[B_LEG_R]);
-        boneWorld[B_KNEE_R] = boneWorld[B_LEG_R] * boneMat({0, -0.46f, 0}, curPose.rot[B_KNEE_R]);
-        boneWorld[B_FOOT_R] = boneWorld[B_KNEE_R] * boneMat({0, -0.43f, 0}, curPose.rot[B_FOOT_R]);
+        int gIdx = (s.gender == 1 && playerModels[1].valid) ? 1 : 0;
+        if (playerModels[gIdx].valid) {
+            const SkinnedPlayerModel& pm = playerModels[gIdx];
+            const Vec3* pv = pm.pivs;
+            Vec3 hipDelta = (curPose.hipsPos - Vec3{0, 0.95f, 0}) * (pv[B_HIPS].y / 0.95f);
+            Mat4 lb[B_COUNT];
+            lb[B_HIPS]   = boneMat(pv[B_HIPS] + hipDelta, curPose.rot[B_HIPS]);
+            lb[B_SPINE]  = lb[B_HIPS]   * boneMat(pv[B_SPINE]  - pv[B_HIPS],  curPose.rot[B_SPINE]);
+            lb[B_HEAD]   = lb[B_SPINE]  * boneMat(pv[B_HEAD]   - pv[B_SPINE], curPose.rot[B_HEAD]);
+            lb[B_ARM_L]  = lb[B_SPINE]  * boneMat(pv[B_ARM_L]  - pv[B_SPINE], curPose.rot[B_ARM_L]);
+            lb[B_FORE_L] = lb[B_ARM_L]  * boneMat(pv[B_FORE_L] - pv[B_ARM_L], curPose.rot[B_FORE_L]);
+            lb[B_ARM_R]  = lb[B_SPINE]  * boneMat(pv[B_ARM_R]  - pv[B_SPINE], curPose.rot[B_ARM_R]);
+            lb[B_FORE_R] = lb[B_ARM_R]  * boneMat(pv[B_FORE_R] - pv[B_ARM_R], curPose.rot[B_FORE_R]);
+            lb[B_LEG_L]  = lb[B_HIPS]   * boneMat(pv[B_LEG_L]  - pv[B_HIPS],  curPose.rot[B_LEG_L]);
+            lb[B_KNEE_L] = lb[B_LEG_L]  * boneMat(pv[B_KNEE_L] - pv[B_LEG_L], curPose.rot[B_KNEE_L]);
+            lb[B_FOOT_L] = lb[B_KNEE_L] * boneMat(pv[B_FOOT_L] - pv[B_KNEE_L],curPose.rot[B_FOOT_L]);
+            lb[B_LEG_R]  = lb[B_HIPS]   * boneMat(pv[B_LEG_R]  - pv[B_HIPS],  curPose.rot[B_LEG_R]);
+            lb[B_KNEE_R] = lb[B_LEG_R]  * boneMat(pv[B_KNEE_R] - pv[B_LEG_R], curPose.rot[B_KNEE_R]);
+            lb[B_FOOT_R] = lb[B_KNEE_R] * boneMat(pv[B_FOOT_R] - pv[B_KNEE_R],curPose.rot[B_FOOT_R]);
+            for (int b = 0; b < B_COUNT; ++b) {
+                boneWorld[b] = rootWorld * lb[b];
+                skinMats[b]  = lb[b] * Mat4::Translate(-pv[b]);
+            }
+            for (int b = B_COUNT; b < 16; ++b) skinMats[b] = Mat4::Identity();
+            handLWorld = boneWorld[B_FORE_L] * Mat4::Translate(pm.handL - pv[B_FORE_L]);
+            handRWorld = boneWorld[B_FORE_R] * Mat4::Translate(pm.handR - pv[B_FORE_R]);
+        } else {
+            boneWorld[B_HIPS]   = rootWorld * boneMat(curPose.hipsPos, curPose.rot[B_HIPS]);
+            boneWorld[B_SPINE]  = boneWorld[B_HIPS] * boneMat({0, 0.06f, 0}, curPose.rot[B_SPINE]);
+            boneWorld[B_HEAD]   = boneWorld[B_SPINE] * boneMat({0, 0.64f, 0}, curPose.rot[B_HEAD]);
+            boneWorld[B_ARM_L]  = boneWorld[B_SPINE] * boneMat({-0.26f, 0.56f, 0}, curPose.rot[B_ARM_L]);
+            boneWorld[B_FORE_L] = boneWorld[B_ARM_L] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_L]);
+            handLWorld          = boneWorld[B_FORE_L] * Mat4::Translate({0, -0.28f, 0});
+            boneWorld[B_ARM_R]  = boneWorld[B_SPINE] * boneMat({ 0.26f, 0.56f, 0}, curPose.rot[B_ARM_R]);
+            boneWorld[B_FORE_R] = boneWorld[B_ARM_R] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_R]);
+            handRWorld          = boneWorld[B_FORE_R] * Mat4::Translate({0, -0.28f, 0});
+            boneWorld[B_LEG_L]  = boneWorld[B_HIPS] * boneMat({-0.11f, 0, 0}, curPose.rot[B_LEG_L]);
+            boneWorld[B_KNEE_L] = boneWorld[B_LEG_L] * boneMat({0, -0.46f, 0}, curPose.rot[B_KNEE_L]);
+            boneWorld[B_FOOT_L] = boneWorld[B_KNEE_L] * boneMat({0, -0.43f, 0}, curPose.rot[B_FOOT_L]);
+            boneWorld[B_LEG_R]  = boneWorld[B_HIPS] * boneMat({ 0.11f, 0, 0}, curPose.rot[B_LEG_R]);
+            boneWorld[B_KNEE_R] = boneWorld[B_LEG_R] * boneMat({0, -0.46f, 0}, curPose.rot[B_KNEE_R]);
+            boneWorld[B_FOOT_R] = boneWorld[B_KNEE_R] * boneMat({0, -0.43f, 0}, curPose.rot[B_FOOT_R]);
+        }
     }
 };
 
