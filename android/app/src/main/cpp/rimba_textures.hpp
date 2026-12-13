@@ -6,6 +6,7 @@
 #include <string>
 #include <unordered_map>
 #include <cmath>
+#include <cstring>
 
 namespace rimba {
 
@@ -15,12 +16,15 @@ public:
     GLuint grass = 0, rock = 0, sand = 0, snow = 0, macro = 0, water = 0, plank = 0;
     GLuint barkTree = 0, barkBirch = 0, barkAutumn = 0, barkPine = 0;
     GLuint leaf = 0, needle = 0, bushLeaf = 0;
-    GLuint waterNormal = 0, circleSoft = 0, splashRing = 0, zSprite = 0;
+    GLuint waterNormal = 0, circleSoft = 0, splashRing = 0, rainSplash = 0;
+    GLuint rainTex = 0, snowTex = 0, overcast = 0, fireGlow = 0, zSprite = 0;
     std::unordered_map<std::string, GLuint> icons;
     bool ready = false;
+    bool hiTreeTex = false;
 
-    void BuildAll() {
+    void BuildAll(bool ultra = true) {
         DestroyAll();
+        hiTreeTex = ultra;
         uint32_t wPx = 0xFFFFFFFFu;
         white = UploadRGBA(&wPx, 1, 1, false, false);
         rounded = BakeRounded(64);
@@ -35,22 +39,43 @@ public:
         water = BakeWater(256);
         plank = BakePlank(256);
 
-        barkTree = BakeBark(256, 0x5c3c22, 0x3b2413, 0);
-        barkBirch = BakeBark(256, 0xdedbd4, 0x2a2a2d, 1);
-        barkAutumn = BakeBark(256, 0x62442c, 0x3f2918, 0);
-        barkPine = BakeBark(256, 0x4c301c, 0x2c1a0e, 0);
+        int tSz = ultra ? 512 : 256;
+        barkTree = BakeBark(tSz, 0x6b4a2a, 0x3b2412, 0);
+        barkBirch = BakeBark(tSz, 0xece8dc, 0x262420, 1);
+        barkAutumn = BakeBark(tSz, 0x7a766e, 0x45413b, 0);
+        barkPine = BakeBark(tSz, 0x6e4a38, 0x3e2618, 0);
 
-        leaf = BakeFoliage(128, 0);
-        needle = BakeFoliage(128, 1);
-        bushLeaf = BakeFoliage(128, 2);
+        leaf = BakeLeafCanopyTex(tSz);
+        needle = BakePineNeedleTex(tSz);
+        bushLeaf = BakeBushLeafTex(128);
 
         waterNormal = BakeWaterNormal(256);
         circleSoft = BakeCircleSoft(64);
-        splashRing = BakeSplashRing(32);
+        splashRing = BakeSplashRing(64);
+        rainSplash = BakeRainSplash(32);
+        rainTex = BakeRainTex(16, 64);
+        snowTex = BakeSnowTex(32);
+        overcast = BakeOvercastTex(128);
+        fireGlow = BakeFireGlow(64);
         zSprite = BakeZSprite(32);
 
         BuildIcons();
         ready = true;
+    }
+
+    void SetTreeDetail(bool ultra) {
+        if (!ready || hiTreeTex == ultra) return;
+        hiTreeTex = ultra;
+        auto del = [](GLuint& t) { if (t) { glDeleteTextures(1, &t); t = 0; } };
+        del(barkTree); del(barkBirch); del(barkAutumn); del(barkPine);
+        del(leaf); del(needle);
+        int tSz = ultra ? 512 : 128;
+        barkTree = BakeBark(tSz, 0x6b4a2a, 0x3b2412, 0);
+        barkBirch = BakeBark(tSz, 0xece8dc, 0x262420, 1);
+        barkAutumn = BakeBark(tSz, 0x7a766e, 0x45413b, 0);
+        barkPine = BakeBark(tSz, 0x6e4a38, 0x3e2618, 0);
+        leaf = BakeLeafCanopyTex(tSz);
+        needle = BakePineNeedleTex(tSz);
     }
 
     void DestroyAll() {
@@ -59,7 +84,8 @@ public:
         del(grass); del(rock); del(sand); del(snow); del(macro); del(water); del(plank);
         del(barkTree); del(barkBirch); del(barkAutumn); del(barkPine);
         del(leaf); del(needle); del(bushLeaf);
-        del(waterNormal); del(circleSoft); del(splashRing); del(zSprite);
+        del(waterNormal); del(circleSoft); del(splashRing); del(rainSplash);
+        del(rainTex); del(snowTex); del(overcast); del(fireGlow); del(zSprite);
         for (auto& kv : icons) if (kv.second) glDeleteTextures(1, &kv.second);
         icons.clear();
         ready = false;
@@ -78,6 +104,16 @@ private:
     }
     static uint32_t HexRGBA(uint32_t hex, uint8_t a = 255) {
         return RGBA((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF, a);
+    }
+    static void BlendPixel(uint32_t& dst, uint8_t r, uint8_t g, uint8_t b, float a) {
+        if (a <= 0.0f) return;
+        float k = Clamp01(a);
+        uint8_t dr = dst & 0xFF, dg = (dst >> 8) & 0xFF, db = (dst >> 16) & 0xFF, da = (dst >> 24) & 0xFF;
+        uint8_t nr = uint8_t(Lerp(float(dr), float(r), k));
+        uint8_t ng = uint8_t(Lerp(float(dg), float(g), k));
+        uint8_t nb = uint8_t(Lerp(float(db), float(b), k));
+        uint8_t na = uint8_t(std::min(255.0f, da + k * (255.0f - da)));
+        dst = RGBA(nr, ng, nb, na);
     }
 
     static GLuint UploadRGBA(const void* data, int w, int h, bool repeat, bool mipmap, bool nearest = false) {
@@ -110,6 +146,15 @@ private:
         float a = Hash2(xi, yi, sd), b = Hash2(x1, yi, sd);
         float c = Hash2(xi, y1, sd), d = Hash2(x1, y1, sd);
         return Lerp(Lerp(a, b, fx), Lerp(c, d, fx), fy);
+    }
+
+    static float PeriodicFBM(float u, float v, int basePeriod, int oct, uint32_t sd) {
+        float r = 0, a = 0.5f, t = 0, f = 1.0f;
+        for (int i = 0; i < oct; ++i) {
+            r += a * PeriodicN(u, v, basePeriod * f, sd + uint32_t(i) * 7u);
+            t += a; a *= 0.5f; f *= 2.0f;
+        }
+        return r / t;
     }
 
     static GLuint BakeRounded(int s) {
@@ -145,90 +190,199 @@ private:
         return UploadRGBA(p.data(), w, 1, false, false);
     }
 
-    static GLuint BakeGrass(int s) {
-        std::vector<uint32_t> p(s * s);
-        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
-            float u = x / float(s), v = y / float(s);
-            float n = PeriodicN(u, v, 8, 11) * 0.5f + PeriodicN(u, v, 24, 29) * 0.35f + PeriodicN(u, v, 64, 47) * 0.15f;
-            float b = PeriodicN(u * 2.0f, v * 0.5f, 32, 71);
-            uint8_t r = uint8_t(Clamp(185 + (n - 0.5f) * 55 + (b - 0.5f) * 25, 110, 245));
-            uint8_t g = uint8_t(Clamp(205 + (n - 0.5f) * 50 + (b - 0.5f) * 22, 130, 255));
-            uint8_t bl = uint8_t(Clamp(175 + (n - 0.5f) * 45, 100, 235));
-            p[y * s + x] = RGBA(r, g, bl);
+    // Matches grassCv() in web script.js:47-58: earth base + thousands of layered foliage blades/leaves + dry twigs
+    static GLuint BakeGrass(int n) {
+        std::vector<uint32_t> p(n * n);
+        for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) {
+            float u = i / float(n), v = j / float(n);
+            float t = Clamp01((PeriodicFBM(u, v, 5, 4, 51) - 0.35f) * 3.0f);
+            float s = Hash2(i, j, 53) * 18.0f;
+            uint8_t r = uint8_t(Clamp(Lerp(82.0f, 70.0f, t) + s, 0, 255));
+            uint8_t g = uint8_t(Clamp(Lerp(62.0f, 94.0f, t) + s, 0, 255));
+            uint8_t b = uint8_t(Clamp(Lerp(40.0f, 36.0f, t) + s * 0.5f, 0, 255));
+            p[j * n + i] = RGBA(r, g, b, 255);
         }
-        return UploadRGBA(p.data(), s, s, true, true);
+        Mulberry rng(777u);
+        const uint8_t pal[3][3][3] = {
+            {{62, 118, 42}, {78, 134, 48}, {96, 152, 52}},
+            {{92, 162, 54}, {112, 178, 58}, {132, 190, 64}},
+            {{138, 204, 72}, {162, 218, 78}, {188, 224, 88}}
+        };
+        const int cnt[3] = {1200, 1400, 1050};
+        for (int L = 0; L < 3; ++L) {
+            for (int q = 0; q < cnt[L]; ++q) {
+                float px = rng.Next() * n, py = rng.Next() * n;
+                float r = 2.0f + rng.Next() * 2.5f + L * 0.3f;
+                float ang = rng.Next() * kTau;
+                float ca = std::cos(ang), sa = std::sin(ang);
+                const uint8_t* c = pal[L][rng.RangeInt(0, 3)];
+                int radI = int(std::ceil(r)) + 2;
+                for (int dy = -radI; dy <= radI; ++dy) {
+                    for (int dx = -radI; dx <= radI; ++dx) {
+                        int x = ((int(std::floor(px)) + dx) % n + n) % n;
+                        int y = ((int(std::floor(py)) + dy) % n + n) % n;
+                        float lx = dx * ca + dy * sa, ly = (-dx * sa + dy * ca) / 0.86f;
+                        float d2 = (lx * lx + ly * ly) / (r * r);
+                        if (d2 <= 1.0f) {
+                            float hl = Clamp01((-lx - ly * 0.6f) / (r * 1.4f));
+                            uint8_t cr = uint8_t(Lerp(c[0], 235.0f, hl * 0.25f));
+                            uint8_t cg = uint8_t(Lerp(c[1], 245.0f, hl * 0.25f));
+                            uint8_t cb = uint8_t(Lerp(c[2], 150.0f, hl * 0.20f));
+                            BlendPixel(p[y * n + x], cr, cg, cb, Clamp01((1.0f - d2) * 2.2f) * 0.92f);
+                        } else {
+                            float sd2 = ((dx - 1.0f) * ca + (dy - 1.2f) * sa);
+                            float sy2 = (-(dx - 1.0f) * sa + (dy - 1.2f) * ca) / 0.86f;
+                            if ((sd2 * sd2 + sy2 * sy2) <= r * r) {
+                                BlendPixel(p[y * n + x], 16, 22, 8, 0.40f);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return UploadRGBA(p.data(), n, n, true, true);
     }
 
-    static GLuint BakeRock(int s) {
-        std::vector<uint32_t> p(s * s);
-        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
-            float u = x / float(s), v = y / float(s);
-            float n = PeriodicN(u, v, 6, 101) * 0.5f + PeriodicN(u, v, 18, 131) * 0.3f + PeriodicN(u, v, 48, 163) * 0.2f;
-            float crack = std::abs(PeriodicN(u, v, 12, 199) - 0.5f) * 2.0f;
-            float k = Clamp01(0.45f + n * 0.45f - (crack < 0.12f ? 0.25f : 0.0f));
-            uint8_t c = uint8_t(k * 210);
-            p[y * s + x] = RGBA(c, c, uint8_t(c * 1.03f));
+    // Emboss height into subtle relief shading matching bake(fn, k) in script.js:24-30
+    static GLuint BakeEmbossed(int n, float k, const std::vector<float>& H, const std::vector<float>& R,
+                               const std::vector<float>& G, const std::vector<float>& B) {
+        std::vector<uint32_t> p(n * n);
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+            int i = y * n + x;
+            int xm = (x + n - 1) % n, xp = (x + 1) % n;
+            int ym = (y + n - 1) % n, yp = (y + 1) % n;
+            float g = ((H[ym * n + xm] + H[y * n + xm] * 0.5f + H[ym * n + x] * 0.5f) -
+                       (H[yp * n + xp] + H[y * n + xp] * 0.5f + H[yp * n + x] * 0.5f)) * k;
+            float sh = 1.0f + Clamp(g, -0.45f, 0.45f);
+            p[i] = RGBA(uint8_t(Clamp(R[i] * sh, 0, 255)),
+                        uint8_t(Clamp(G[i] * sh, 0, 255)),
+                        uint8_t(Clamp(B[i] * sh, 0, 255)), 255);
         }
-        return UploadRGBA(p.data(), s, s, true, true);
+        return UploadRGBA(p.data(), n, n, true, true);
     }
 
-    static GLuint BakeSand(int s) {
-        std::vector<uint32_t> p(s * s);
-        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
-            float u = x / float(s), v = y / float(s);
-            float rip = std::sin((u * 12.0f + PeriodicN(u, v, 4, 211) * 1.8f) * kTau) * 0.5f + 0.5f;
-            float gr = PeriodicN(u, v, 64, 233);
-            float k = Clamp01(0.74f + (rip - 0.5f) * 0.14f + (gr - 0.5f) * 0.12f);
-            p[y * s + x] = RGBA(uint8_t(k * 245), uint8_t(k * 228), uint8_t(k * 185));
+    // Stratified sedimentary rock + cracks + lichen + ochre matching rockFn (script.js:32-37)
+    static GLuint BakeRock(int n) {
+        std::vector<float> H(n * n), R(n * n), G(n * n), B(n * n);
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+            float u = x / float(n), v = y / float(n);
+            int i = y * n + x;
+            float w1 = PeriodicFBM(u, v, 4, 4, 11);
+            float vv = v + w1 * 0.32f;
+            float st = PeriodicN(u, vv, 3, 12) * 0.6f + PeriodicN(u * 2.0f, vv * 2.0f, 6, 13) * 0.4f;
+            float wx = PeriodicFBM(u, v, 3, 3, 14);
+            float r1 = PeriodicFBM(u + wx * 0.08f, v, 8, 4, 15);
+            float crack = std::max(0.0f, (1.0f - std::abs(2.0f * r1 - 1.0f) - 0.88f) * 9.0f);
+            float r2 = PeriodicFBM(u, v, 16, 3, 16);
+            float hh = st * 0.6f + r2 * 0.3f - crack * 0.55f;
+            float t = Clamp01(hh * 1.2f + 0.1f);
+            float r = Lerp(84.0f, 186.0f, t), g = Lerp(76.0f, 174.0f, t), b = Lerp(68.0f, 158.0f, t);
+            float wm = PeriodicFBM(u, v, 2, 3, 17);
+            r += wm * 22.0f; g += wm * 10.0f; b -= wm * 8.0f;
+            float li = PeriodicFBM(u, v, 9, 4, 18);
+            if (li > 0.6f) {
+                float k = Clamp01((li - 0.6f) * 7.0f) * (r2 > 0.4f ? 1.0f : 0.5f);
+                r = Lerp(r, 210.0f, k); g = Lerp(g, 208.0f, k); b = Lerp(b, 192.0f, k);
+            }
+            float yl = PeriodicFBM(u, v, 7, 3, 19);
+            if (yl > 0.7f) {
+                float k = Clamp01((yl - 0.7f) * 9.0f);
+                r = Lerp(r, 210.0f, k); g = Lerp(g, 175.0f, k); b = Lerp(b, 65.0f, k);
+            }
+            if (crack > 0.0f) {
+                float k = Clamp01(crack) * 0.72f;
+                r *= 1.0f - k; g *= 1.0f - k; b *= 1.0f - k;
+            }
+            H[i] = hh; R[i] = r; G[i] = g; B[i] = b;
         }
-        return UploadRGBA(p.data(), s, s, true, true);
+        return BakeEmbossed(n, 2.5f, H, R, G, B);
     }
 
-    static GLuint BakeSnow(int s) {
-        std::vector<uint32_t> p(s * s);
-        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
-            float u = x / float(s), v = y / float(s);
-            float n = PeriodicN(u, v, 12, 311) * 0.6f + PeriodicN(u, v, 40, 331) * 0.4f;
-            uint8_t r = uint8_t(Clamp(230 + (n - 0.5f) * 24, 200, 255));
-            uint8_t g = uint8_t(Clamp(238 + (n - 0.5f) * 20, 210, 255));
-            p[y * s + x] = RGBA(r, g, 255);
+    // Wind-rippled sand + grains + pebbles matching sandFn (script.js:38-41)
+    static GLuint BakeSand(int n) {
+        std::vector<float> H(n * n), R(n * n), G(n * n), B(n * n);
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+            float u = x / float(n), v = y / float(n);
+            int i = y * n + x;
+            float wv = PeriodicFBM(u, v, 3, 3, 21);
+            float ph = v * 8.0f + wv * 1.4f + PeriodicFBM(u, v, 6, 3, 22) * 0.35f;
+            float rr = std::pow(std::sin(ph * kTau) * 0.5f + 0.5f, 1.6f);
+            float fine = PeriodicFBM(u, v, 48, 2, 23);
+            float gr = Hash2(x, y, 24);
+            float hh = rr * 0.55f + fine * 0.3f + gr * 0.08f;
+            float t = Clamp01(hh * 1.15f);
+            float r = Lerp(168.0f, 242.0f, t) + (gr - 0.5f) * 14.0f;
+            float g = Lerp(134.0f, 216.0f, t) + (gr - 0.5f) * 12.0f;
+            float b = Lerp(92.0f, 174.0f, t) + (gr - 0.5f) * 10.0f;
+            if (Hash2(x, y, 25) > 0.9985f) { r = 70; g = 54; b = 38; }
+            H[i] = hh; R[i] = r; G[i] = g; B[i] = b;
         }
-        return UploadRGBA(p.data(), s, s, true, true);
+        return BakeEmbossed(n, 2.2f, H, R, G, B);
+    }
+
+    // Crisp wind-swept snow with sparkle matching snowFn (script.js:42-43)
+    static GLuint BakeSnow(int n) {
+        std::vector<float> H(n * n), R(n * n), G(n * n), B(n * n);
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+            float u = x / float(n), v = y / float(n);
+            int i = y * n + x;
+            float n1 = PeriodicFBM(u, v, 5, 4, 31), n2 = PeriodicFBM(u, v, 24, 2, 32);
+            float hh = n1 * 0.6f + n2 * 0.3f, t = Clamp01(hh * 1.2f);
+            bool sp = Hash2(x, y, 33) > 0.996f;
+            H[i] = hh;
+            R[i] = sp ? 255.0f : Lerp(218.0f, 248.0f, t);
+            G[i] = sp ? 255.0f : Lerp(228.0f, 250.0f, t);
+            B[i] = sp ? 255.0f : Lerp(245.0f, 253.0f, t);
+        }
+        return BakeEmbossed(n, 1.5f, H, R, G, B);
     }
 
     static GLuint BakeMacro(int s) {
         std::vector<uint32_t> p(s * s);
         for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
             float u = x / float(s), v = y / float(s);
-            float n = PeriodicN(u, v, 4, 401) * 0.6f + PeriodicN(u, v, 10, 421) * 0.4f;
-            uint8_t c = uint8_t(Clamp(190 + (n - 0.5f) * 90, 110, 255));
+            uint8_t c = uint8_t(Clamp01(PeriodicFBM(u, v, 4, 4, 61) * 1.3f - 0.08f) * 255.0f);
             p[y * s + x] = RGBA(c, c, c);
         }
         return UploadRGBA(p.data(), s, s, true, true);
     }
 
-    static GLuint BakeWater(int s) {
-        std::vector<uint32_t> p(s * s);
-        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
-            float u = x / float(s), v = y / float(s);
-            float n1 = PeriodicN(u, v, 8, 503);
-            float n2 = PeriodicN(u, v, 24, 521);
-            float c = Clamp01(0.35f + 0.65f * std::pow(1.0f - std::abs(n1 - 0.5f) * 2.0f, 3.0f) * 0.7f + (n2 - 0.5f) * 0.25f);
-            uint8_t vByte = uint8_t(c * 255);
-            p[y * s + x] = RGBA(vByte, vByte, vByte);
+    // Sharp caustic light filaments matching waterFn (script.js:44-46)
+    static GLuint BakeWater(int n) {
+        std::vector<uint32_t> p(n * n);
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+            float u = x / float(n), v = y / float(n);
+            float a = PeriodicFBM(u, v, 4, 3, 41);
+            float b = PeriodicFBM(u + a * 0.15f, v + a * 0.1f, 6, 3, 42);
+            float c = std::pow(1.0f - std::abs(2.0f * b - 1.0f), 9.0f);
+            float c2 = std::pow(1.0f - std::abs(2.0f * PeriodicFBM(u + 0.3f, v - b * 0.12f, 9, 2, 43) - 1.0f), 12.0f);
+            float d = PeriodicFBM(u, v, 3, 3, 44);
+            float l = Clamp01(c * 1.3f + c2 * 0.5f);
+            uint8_t r = uint8_t(Lerp(Lerp(24.0f, 64.0f, d), 235.0f, l));
+            uint8_t g = uint8_t(Lerp(Lerp(112.0f, 170.0f, d), 245.0f, l));
+            uint8_t bl = uint8_t(Lerp(Lerp(172.0f, 204.0f, d), 250.0f, l));
+            p[y * n + x] = RGBA(r, g, bl, 255);
         }
-        return UploadRGBA(p.data(), s, s, true, true);
+        return UploadRGBA(p.data(), n, n, true, true);
     }
 
+    // Wood planks with seams + nails + wood grain matching PLK (script.js:767-769)
     static GLuint BakePlank(int s) {
         std::vector<uint32_t> p(s * s);
-        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
-            float u = x / float(s), v = y / float(s);
-            int plankIdx = y / 32;
-            bool seam = (y % 32 == 0) || ((x + plankIdx * 79) % 128 == 0);
-            float gr = PeriodicN(u * 0.5f, v * 4.0f, 16, 601 + uint32_t(plankIdx));
-            float k = seam ? 0.42f : (0.78f + (gr - 0.5f) * 0.28f);
-            p[y * s + x] = RGBA(uint8_t(k * 235), uint8_t(k * 210), uint8_t(k * 185));
+        int bw = s / 4;
+        for (int y = 0; y < s; ++y) {
+            int plankIdx = y / bw;
+            float baseL = 175.0f + Hash2(plankIdx, 11, 601) * 55.0f;
+            bool seamH = (y % bw) <= 2;
+            for (int x = 0; x < s; ++x) {
+                float u = x / float(s), v = y / float(s);
+                float grain = PeriodicFBM(u * 0.5f, v * 4.0f, 16, 2, 605 + uint32_t(plankIdx));
+                float k = seamH ? 0.35f : (0.85f + (grain - 0.5f) * 0.32f);
+                if ((x + plankIdx * 83) % (s / 2) <= 1) k = 0.35f;
+                p[y * s + x] = RGBA(uint8_t(Clamp(baseL * k, 0, 255)),
+                                    uint8_t(Clamp(baseL * 0.94f * k, 0, 255)),
+                                    uint8_t(Clamp(baseL * 0.85f * k, 0, 255)));
+            }
         }
         return UploadRGBA(p.data(), s, s, true, true);
     }
@@ -238,27 +392,115 @@ private:
         std::vector<uint32_t> p(s * s);
         for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
             float u = x / float(s), v = y / float(s);
-            float n = birch ? (PeriodicN(u * 0.4f, v * 5.0f, 16, 701) < 0.22f ? 0.9f : 0.1f)
-                            : SmoothStep(0.3f, 0.7f, PeriodicN(u * 3.0f, v * 0.4f, 16, 709));
-            Vec4 c = LerpColor(ca, cb, n);
-            p[y * s + x] = RGBA(uint8_t(c.x * 255), uint8_t(c.y * 255), uint8_t(c.z * 255));
+            if (birch) {
+                float band = PeriodicN(u * 0.3f, v * 6.0f, 16, 701);
+                float spot = PeriodicN(u, v * 4.0f, 24, 703);
+                float k = (band < 0.24f && spot > 0.35f) ? 0.88f : Hash2(x, y, 704) * 0.10f;
+                Vec4 c = LerpColor(ca, cb, k);
+                p[y * s + x] = RGBA(uint8_t(c.x * 255), uint8_t(c.y * 255), uint8_t(c.z * 255));
+            } else {
+                float n1 = PeriodicN(u * 2.5f, v * 0.4f, 16, 709);
+                float rid = std::abs(std::sin((u * 10.0f + n1 * 1.4f) * kPi));
+                float t = Clamp01(rid * 0.7f + PeriodicN(u * 3.0f, v * 0.8f, 32, 711) * 0.3f);
+                Vec4 c = LerpColor(cb, ca, t);
+                p[y * s + x] = RGBA(uint8_t(c.x * 255), uint8_t(c.y * 255), uint8_t(c.z * 255));
+            }
         }
         return UploadRGBA(p.data(), s, s, true, true);
     }
 
-    static GLuint BakeFoliage(int s, int kind) {
-        std::vector<uint32_t> p(s * s);
-        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
-            float u = x / float(s) - 0.5f, v = y / float(s) - 0.5f;
-            float r = std::sqrt(u * u + v * v);
-            float ang = std::atan2(v, u);
-            float n = PeriodicN(x / float(s), y / float(s), 8, 809 + uint32_t(kind));
-            bool inside = kind == 1
-                ? (std::abs(u) < (0.46f - (v + 0.5f) * 0.36f) && (n > 0.22f || std::abs(u) < 0.08f))
-                : (r < 0.42f + 0.08f * std::sin(ang * (kind == 2 ? 7.0f : 5.0f)) && n > 0.16f);
-            float br = 0.78f + 0.28f * n - r * 0.22f;
-            uint8_t c = uint8_t(Clamp01(br) * 255);
-            p[y * s + x] = RGBA(c, c, c, inside ? 255 : 0);
+    // Lush cluster of overlapping veined oval leaf blades matching leafT() (script.js:158-165)
+    static GLuint BakeLeafCanopyTex(int s) {
+        std::vector<uint32_t> p(s * s, 0);
+        Mulberry rng(91u + uint32_t(s));
+        float L0 = s * 0.14f;
+        int N = std::min(550, std::max(140, int(std::round(s * s / (L0 * L0) * 3.8f))));
+        for (int q = 0; q < N; ++q) {
+            float t = q / float(N);
+            float a = rng.Next() * kTau;
+            float rr = std::sqrt(rng.Next()) * (s * 0.5f - L0 * 0.55f);
+            float px = s * 0.5f + std::cos(a) * rr, py = s * 0.5f + std::sin(a) * rr;
+            float ang = a + kHalfPi + (rng.Next() - 0.5f) * 1.6f;
+            float ca = std::cos(ang), sa = std::sin(ang);
+            float Lh = L0 * (0.8f + rng.Next() * 0.42f), W = Lh * 0.44f;
+            float l = std::min(255.0f, 130.0f + rng.Next() * 45.0f + t * 85.0f);
+            int radI = int(std::ceil(Lh * 0.6f)) + 1;
+            for (int dy = -radI; dy <= radI; ++dy) for (int dx = -radI; dx <= radI; ++dx) {
+                int ix = int(std::round(px)) + dx, iy = int(std::round(py)) + dy;
+                if (ix < 0 || ix >= s || iy < 0 || iy >= s) continue;
+                float lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
+                float ny = ly / (Lh * 0.5f);
+                float profile = std::max(0.05f, 1.0f - ny * ny);
+                float nx = lx / (W * std::sqrt(profile));
+                float d = nx * nx + ny * ny;
+                if (d <= 1.0f) {
+                    float grad = Clamp01(0.75f + 0.3f * (-ny * 0.5f + 0.5f));
+                    uint8_t cr = uint8_t(Clamp(l * grad, 0, 255));
+                    uint8_t cg = uint8_t(Clamp(l * grad * 1.02f, 0, 255));
+                    uint8_t cb = uint8_t(Clamp(l * grad * 0.85f, 0, 255));
+                    if (d > 0.82f) { cr = uint8_t(cr * 0.45f); cg = uint8_t(cg * 0.45f); cb = uint8_t(cb * 0.45f); }
+                    else if (std::abs(lx) < std::max(0.7f, s * 0.004f) && ny > -0.85f && ny < 0.85f) {
+                        cr = uint8_t(std::min(255.0f, cr * 1.15f)); cg = uint8_t(std::min(255.0f, cg * 1.15f));
+                    }
+                    p[iy * s + ix] = RGBA(cr, cg, cb, 255);
+                }
+            }
+        }
+        return UploadRGBA(p.data(), s, s, false, true);
+    }
+
+    // Evergreen pine branchlet needles matching needleT() (script.js:166-170)
+    static GLuint BakePineNeedleTex(int s) {
+        std::vector<uint32_t> p(s * s, 0);
+        Mulberry rng(37u + uint32_t(s));
+        auto drawLine = [&](float x0, float y0, float x1, float y1, float lw, uint8_t r, uint8_t g, uint8_t b) {
+            float dx = x1 - x0, dy = y1 - y0, L = std::hypot(dx, dy);
+            int steps = std::max(2, int(std::ceil(L)));
+            int rw = int(std::ceil(lw));
+            for (int k = 0; k <= steps; ++k) {
+                float u = k / float(steps);
+                int cx = int(std::round(x0 + dx * u)), cy = int(std::round(y0 + dy * u));
+                for (int oy = -rw; oy <= rw; ++oy) for (int ox = -rw; ox <= rw; ++ox) {
+                    if (ox * ox + oy * oy > lw * lw) continue;
+                    int ix = cx + ox, iy = cy + oy;
+                    if (ix >= 0 && ix < s && iy >= 0 && iy < s) p[iy * s + ix] = RGBA(r, g, b, 255);
+                }
+            }
+        };
+        float lw = std::max(1.5f, s * 0.011f);
+        drawLine(s * 0.5f, s * 0.99f, s * 0.5f, s * 0.04f, lw * 1.1f, 95, 75, 55);
+        int n = std::max(36, int(std::round(s / (lw * 0.8f))));
+        for (int i = 0; i < n; ++i) {
+            float t = i / float(n);
+            float y = s * (0.98f - 0.92f * t);
+            float w = s * 0.44f * std::pow(1.0f - t, 0.55f) * std::min(1.0f, 0.35f + t * 3.0f);
+            for (int sd = -1; sd <= 1; sd += 2) {
+                for (int k = 0; k < 2; ++k) {
+                    float len = w * (0.52f + rng.Next() * 0.48f);
+                    float v = 135.0f + rng.Next() * 105.0f;
+                    drawLine(s * 0.5f, y + rng.Next() * lw,
+                             s * 0.5f + sd * len, y - len * (0.35f + rng.Next() * 0.3f),
+                             lw * 0.7f, uint8_t(v * 0.95f), uint8_t(v), uint8_t(v * 0.82f));
+                }
+            }
+        }
+        return UploadRGBA(p.data(), s, s, false, true);
+    }
+
+    // Crisp single pointed leaf with midrib & veins matching bushLeafT (script.js:171-177)
+    static GLuint BakeBushLeafTex(int s) {
+        std::vector<uint32_t> p(s * s, 0);
+        for (int iy = 0; iy < s; ++iy) for (int ix = 0; ix < s; ++ix) {
+            float ny = (iy / float(s) - 0.5f) * 2.0f; // -1..1
+            float profile = std::max(0.0f, std::cos(ny * 1.48f)) * (1.0f - ny * 0.18f);
+            float nx = (ix / float(s) - 0.5f) * 2.0f / std::max(0.02f, profile);
+            if (std::abs(nx) < 0.92f && std::abs(ny) < 0.96f) {
+                float rib = std::abs(ix - s * 0.5f) < 1.5f ? 0.7f : 1.0f;
+                float vein = std::fmod(std::abs(iy - std::abs(ix - s * 0.5f) * 0.85f), s * 0.14f) < 1.2f ? 0.82f : 1.0f;
+                float n = 0.85f + 0.15f * Hash2(ix, iy, 821);
+                uint8_t c = uint8_t(Clamp01((0.92f - 0.12f * std::abs(ny)) * rib * vein * n) * 255.0f);
+                p[iy * s + ix] = RGBA(c, c, c, 255);
+            }
         }
         return UploadRGBA(p.data(), s, s, false, true);
     }
@@ -267,14 +509,16 @@ private:
         std::vector<float> h(s * s);
         for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
             float u = x / float(s), v = y / float(s);
-            h[y * s + x] = PeriodicN(u, v, 8, 907) * 0.55f + PeriodicN(u, v, 20, 919) * 0.3f + PeriodicN(u, v, 48, 937) * 0.15f;
+            h[y * s + x] = PeriodicFBM(u, v, 6, 5, 71) * 0.8f + PeriodicFBM(u + 0.2f, v - 0.1f, 16, 3, 72) * 0.5f;
         }
         std::vector<uint32_t> p(s * s);
         for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
             float hx0 = h[y * s + ((x - 1 + s) % s)], hx1 = h[y * s + ((x + 1) % s)];
             float hy0 = h[((y - 1 + s) % s) * s + x], hy1 = h[((y + 1) % s) * s + x];
-            Vec3 n = Vec3{(hx0 - hx1) * 3.0f, (hy0 - hy1) * 3.0f, 1.0f}.Normalized();
-            p[y * s + x] = RGBA(uint8_t((n.x * 0.5f + 0.5f) * 255), uint8_t((n.y * 0.5f + 0.5f) * 255), uint8_t((n.z * 0.5f + 0.5f) * 255));
+            Vec3 n = Vec3{(hx0 - hx1) * 9.0f, (hy0 - hy1) * 9.0f, 1.0f}.Normalized();
+            p[y * s + x] = RGBA(uint8_t((n.x * 0.5f + 0.5f) * 255),
+                                uint8_t((n.y * 0.5f + 0.5f) * 255),
+                                uint8_t((n.z * 0.5f + 0.5f) * 255));
         }
         return UploadRGBA(p.data(), s, s, true, true);
     }
@@ -290,13 +534,82 @@ private:
         return UploadRGBA(p.data(), s, s, false, false);
     }
 
+    // Crisp horizontal expanding ring matching Three RingGeometry(.4, .5)
     static GLuint BakeSplashRing(int s) {
         std::vector<uint32_t> p(s * s);
         float c = s * 0.5f - 0.5f;
         for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
             float d = std::sqrt((x - c) * (x - c) + (y - c) * (y - c)) / (s * 0.5f);
-            float a = std::exp(-((d - 0.72f) * (d - 0.72f)) / 0.018f);
-            p[y * s + x] = RGBA(255, 255, 255, uint8_t(Clamp01(a) * 255));
+            float a = SmoothStep(0.68f, 0.79f, d) * (1.0f - SmoothStep(0.86f, 0.96f, d));
+            p[y * s + x] = RGBA(230, 247, 255, uint8_t(Clamp01(a) * 255));
+        }
+        return UploadRGBA(p.data(), s, s, false, false);
+    }
+
+    // Elliptical ground/water rain splash crown matching spTx (script.js:1394)
+    static GLuint BakeRainSplash(int s) {
+        std::vector<uint32_t> p(s * s, 0);
+        float c = s * 0.5f;
+        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
+            float dx = (x - c) / (s * 0.34f), dy = (y - c) / (s * 0.22f);
+            float r = std::sqrt(dx * dx + dy * dy);
+            float ring = std::exp(-((r - 1.0f) * (r - 1.0f)) / 0.08f) * 0.9f;
+            float dot = std::sqrt((x - c) * (x - c) + (y - (c - 1.0f)) * (y - (c - 1.0f))) < 2.1f ? 0.7f : 0.0f;
+            uint8_t a = uint8_t(Clamp01(std::max(ring, dot)) * 255);
+            p[y * s + x] = RGBA(220, 238, 255, a);
+        }
+        return UploadRGBA(p.data(), s, s, false, false);
+    }
+
+    // Tapered raindrop streak matching bead/taper tex (script.js:1361-1365)
+    static GLuint BakeRainTex(int w, int h) {
+        std::vector<uint32_t> p(w * h, 0);
+        for (int y = 0; y < h; ++y) {
+            float v = y / float(h - 1);
+            float hw = Lerp(1.5f, 4.5f, v) * (1.0f - SmoothStep(0.86f, 1.0f, v) * 0.6f);
+            for (int x = 0; x < w; ++x) {
+                float d = std::abs(x - w * 0.5f) / std::max(0.5f, hw);
+                if (d < 1.0f) {
+                    float a = SmoothStep(0.0f, 0.72f, v) * (1.0f - d * d) * Lerp(0.55f, 0.96f, v);
+                    p[y * w + x] = RGBA(224, 238, 255, uint8_t(Clamp01(a) * 255));
+                }
+            }
+        }
+        return UploadRGBA(p.data(), w, h, false, false);
+    }
+
+    static GLuint BakeSnowTex(int s) {
+        std::vector<uint32_t> p(s * s);
+        float c = s * 0.5f - 0.5f;
+        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
+            float dx = x - c, dy = y - c;
+            float d = std::sqrt(dx * dx + dy * dy) / (s * 0.48f);
+            float core = 1.0f - SmoothStep(0.0f, 1.0f, d);
+            float ang = std::atan2(dy, dx);
+            float spoke = std::pow(std::abs(std::cos(ang * 3.0f)), 14.0f) * (1.0f - SmoothStep(0.5f, 0.95f, d));
+            p[y * s + x] = RGBA(255, 255, 255, uint8_t(Clamp01(std::max(core, spoke * 0.75f)) * 255));
+        }
+        return UploadRGBA(p.data(), s, s, false, false);
+    }
+
+    static GLuint BakeOvercastTex(int s) {
+        std::vector<uint32_t> p(s * s);
+        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
+            float u = x / float(s), v = y / float(s);
+            float n = PeriodicFBM(u, v, 4, 4, 941);
+            uint8_t c = uint8_t(Clamp(175.0f + n * 75.0f, 0, 255));
+            p[y * s + x] = RGBA(c, c, c, 255);
+        }
+        return UploadRGBA(p.data(), s, s, true, true);
+    }
+
+    static GLuint BakeFireGlow(int s) {
+        std::vector<uint32_t> p(s * s);
+        float c = s * 0.5f - 0.5f;
+        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
+            float d = std::sqrt((x - c) * (x - c) + (y - c) * (y - c)) / (s * 0.5f);
+            float a = Clamp01(1.0f - d); a = a * a * 0.75f;
+            p[y * s + x] = RGBA(255, 130, 35, uint8_t(a * 255));
         }
         return UploadRGBA(p.data(), s, s, false, false);
     }
@@ -355,7 +668,6 @@ private:
                             (y > 0 && (buf[idx - 16] >> 24) > 0) || (y < 15 && (buf[idx + 16] >> 24) > 0);
                 if (edge) out[idx] = ol;
             }
-            // Note: OpenGL UI & billboard quads have v=0 at top for UI screen-space, or flip consistently in shader
             return UploadRGBA(out, 16, 16, false, false, true);
         }
     };

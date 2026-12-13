@@ -8,6 +8,7 @@
 namespace rimba {
 
 constexpr float kPi = 3.14159265358979323846f;
+constexpr float kHalfPi = kPi * 0.5f;
 constexpr float kTau = 6.28318530717958647692f;
 constexpr float kDeg2Rad = kPi / 180.0f;
 constexpr float kRad2Deg = 180.0f / kPi;
@@ -60,6 +61,8 @@ struct Vec4 {
     float x = 0, y = 0, z = 0, w = 1;
     Vec4() = default;
     Vec4(float x, float y, float z, float w) : x(x), y(y), z(z), w(w) {}
+    Vec4 operator+(const Vec4& b) const { return {x + b.x, y + b.y, z + b.z, w + b.w}; }
+    Vec4 operator*(float s) const { return {x * s, y * s, z * s, w * s}; }
 };
 
 inline Vec4 HexColor(uint32_t hex, float a = 1.0f) {

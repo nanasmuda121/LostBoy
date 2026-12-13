@@ -12,7 +12,7 @@ namespace rimba {
 
 struct SettingsData {
     bool music = true, sfx = true, vib = true, cloud = true, fps = false, left = false, autoSave = true, clk = true, dc = true, wc = true;
-    float vol = 0.7f, gfx = 1.0f, res = 1.0f, sens = 1.0f, joy = 1.0f, zoom = 1.0f, dark = 0.85f, view = 1.0f;
+    float vol = 0.7f, gfx = 2.0f, res = 1.0f, sens = 1.0f, joy = 1.0f, zoom = 1.0f, dark = 0.85f, view = 1.0f;
 };
 
 struct WorldEntry {

@@ -302,15 +302,15 @@ public:
         audio.Play("pick");
     }
 
-    void Pose(PlacedObj& b, float dt, bool me) const {
+    void Pose(PlacedObj& b, float dt, bool me, uint32_t seed = 1) const {
         float t = waveTime;
         float sy = std::sin(b.ry), cy = std::cos(b.ry);
         constexpr float L = 3.6f, W = 1.4f;
-        float hb = WaterSystem::WaveHeight(b.x + sy * L, b.z + cy * L, t);
-        float hs = WaterSystem::WaveHeight(b.x - sy * L, b.z - cy * L, t);
-        float hr = WaterSystem::WaveHeight(b.x + cy * W, b.z - sy * W, t);
-        float hl = WaterSystem::WaveHeight(b.x - cy * W, b.z + sy * W, t);
-        float hc = WaterSystem::WaveHeight(b.x, b.z, t);
+        float hb = WaterSystem::WaveHeightWorld(b.x + sy * L, b.z + cy * L, t, seed);
+        float hs = WaterSystem::WaveHeightWorld(b.x - sy * L, b.z - cy * L, t, seed);
+        float hr = WaterSystem::WaveHeightWorld(b.x + cy * W, b.z - sy * W, t, seed);
+        float hl = WaterSystem::WaveHeightWorld(b.x - cy * W, b.z + sy * W, t, seed);
+        float hc = WaterSystem::WaveHeightWorld(b.x, b.z, t, seed);
 
         dt = std::min(dt, 0.05f);
         BoatPhysics& q = b.bs;
@@ -366,7 +366,7 @@ public:
         }
 
         b.x = s.x; b.z = s.z; b.ry = s.ry;
-        Pose(b, dt, true);
+        Pose(b, dt, true, world.seed);
         s.y = b.y + 0.87f;
     }
 
