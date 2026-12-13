@@ -26,7 +26,10 @@ struct PlayerState {
 };
 
 struct SkinnedPlayerModel {
+    enum BodyPart { PART_HEAD = 0, PART_UPPER, PART_HANDS, PART_HIPS, PART_LEGS, PART_FEET, PART_COUNT };
     SkinnedGPUMesh mesh;
+    SkinnedGPUMesh parts[PART_COUNT];
+    bool hasParts = false;
     GLuint tex = 0;
     Vec3 pivs[B_COUNT]{};
     Vec3 handL{0, 0.9f, 0}, handR{0, 0.9f, 0};
@@ -36,6 +39,8 @@ struct SkinnedPlayerModel {
 
     void Destroy() {
         mesh.Destroy();
+        for (int p = 0; p < PART_COUNT; ++p) parts[p].Destroy();
+        hasParts = false;
         if (tex) { glDeleteTextures(1, &tex); tex = 0; }
         valid = false;
     }
@@ -183,6 +188,36 @@ public:
                 pm.doubleSided = (ds != 0);
                 pm.alphaCut = (acut != 0);
                 pm.mesh.Upload(verts.data(), verts.size(), idx.data(), idx.size());
+
+                // Partition base character into 6 modular body slots so equipped 3D armor cleanly REPLACES covered limbs
+                std::vector<uint32_t> partIdx[SkinnedPlayerModel::PART_COUNT];
+                auto domBone = [&](uint32_t vi) {
+                    const SkinnedVertex& v = verts[vi];
+                    int bi = 0;
+                    for (int k = 1; k < 4; ++k) if (v.w[k] > v.w[bi]) bi = k;
+                    return int(v.j[bi]);
+                };
+                float wristY = (gid == 1) ? 0.872f : 0.905f;
+                for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+                    uint32_t i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
+                    int b0 = domBone(i0), b1 = domBone(i1), b2 = domBone(i2);
+                    int b = (b1 == b2) ? b1 : b0;
+                    float cy = (verts[i0].pos.y + verts[i1].pos.y + verts[i2].pos.y) / 3.0f;
+                    int slot = SkinnedPlayerModel::PART_UPPER;
+                    if (b == B_HEAD) slot = SkinnedPlayerModel::PART_HEAD;
+                    else if (b == B_SPINE || b == B_ARM_L || b == B_ARM_R) slot = SkinnedPlayerModel::PART_UPPER;
+                    else if (b == B_FORE_L || b == B_FORE_R) slot = (cy < wristY) ? SkinnedPlayerModel::PART_HANDS : SkinnedPlayerModel::PART_UPPER;
+                    else if (b == B_HIPS) slot = SkinnedPlayerModel::PART_HIPS;
+                    else if (b == B_LEG_L || b == B_KNEE_L || b == B_LEG_R || b == B_KNEE_R) slot = SkinnedPlayerModel::PART_LEGS;
+                    else if (b == B_FOOT_L || b == B_FOOT_R) slot = SkinnedPlayerModel::PART_FEET;
+                    partIdx[slot].push_back(i0);
+                    partIdx[slot].push_back(i1);
+                    partIdx[slot].push_back(i2);
+                }
+                pm.hasParts = true;
+                for (int p = 0; p < SkinnedPlayerModel::PART_COUNT; ++p) {
+                    if (!partIdx[p].empty()) pm.parts[p].Upload(verts.data(), verts.size(), partIdx[p].data(), partIdx[p].size());
+                }
                 pm.valid = true;
             } else if (tex) {
                 glDeleteTextures(1, &tex);

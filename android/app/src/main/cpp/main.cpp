@@ -1565,6 +1565,43 @@ private:
         if (saveTimer > 30.0f) { saveTimer = 0; if (settings.autoSave) SaveCurrentWorld(); }
     }
 
+    template<typename DrawSkinnedFn>
+    void DrawSkinnedCharacterAndArmor(int gIdx, const Mat4* activeSkinMats, bool isFps, DrawSkinnedFn&& drawSkinnedFn) {
+        const UserModelBank::ArmorModel* slotM[4]{};
+        for (int a = 0; a < 4; ++a) {
+            if (!inv.armor[a].empty()) slotM[a] = userModels.GetArmor(gIdx, inv.armor[a].id);
+        }
+        const auto& pm = boy.playerModels[gIdx];
+        if (pm.valid) {
+            if (pm.hasParts) {
+                float ac = pm.alphaCut ? 0.45f : 0.0f;
+                bool hasHelm  = (slotM[0] != nullptr);
+                bool hasVest  = (slotM[1] != nullptr);
+                bool hasPants = (slotM[2] != nullptr);
+                bool hasBoots = (slotM[3] != nullptr);
+                auto drawPart = [&](int partId) {
+                    if (pm.parts[partId].vao && pm.parts[partId].indexCount > 0) {
+                        drawSkinnedFn(pm.parts[partId], boy.rootWorld, activeSkinMats, pm.tex, {1,1,1,1}, pm.doubleSided, ac);
+                    }
+                };
+                if (!isFps && !hasHelm) drawPart(SkinnedPlayerModel::PART_HEAD);
+                if (!hasVest)           drawPart(SkinnedPlayerModel::PART_UPPER);
+                drawPart(SkinnedPlayerModel::PART_HANDS);
+                if (!hasVest)           drawPart(SkinnedPlayerModel::PART_HIPS);
+                if (!hasPants)          drawPart(SkinnedPlayerModel::PART_LEGS);
+                if (!hasBoots)          drawPart(SkinnedPlayerModel::PART_FEET);
+            } else {
+                drawSkinnedFn(pm.mesh, boy.rootWorld, activeSkinMats, pm.tex, {1,1,1,1}, pm.doubleSided, pm.alphaCut ? 0.45f : 0.0f);
+            }
+        }
+        for (int a = 0; a < 4; ++a) {
+            if (isFps && a == 0) continue;
+            if (const auto* am = slotM[a]) {
+                drawSkinnedFn(am->mesh, boy.rootWorld, activeSkinMats, am->tex, {1,1,1,1}, true, 0.0f);
+            }
+        }
+    }
+
     void RenderScene(float dt) {
         int gfx = Clamp(int(std::round(settings.gfx)), 0, 3);
         textures.SetTreeDetail(gfx >= 3);
@@ -1662,18 +1699,11 @@ private:
             auto ensureSkSh = [&]() {
                 if (!skShProgBound) { glUseProgram(shaders.skinnedShadow.prog); skShProgBound = true; }
             };
-            if (hasSkinnedPlayerSh) {
-                ensureSkSh();
-                const auto& pm = boy.playerModels[gShIdx];
-                shSkinnedDraw(pm.mesh, boy.rootWorld, boy.skinMats, 0, {1,1,1,1}, pm.doubleSided);
-            }
-            for (int a = 0; a < 4; ++a) {
-                if (inv.armor[a].empty()) continue;
-                if (const auto* am = userModels.GetArmor(gShIdx, inv.armor[a].id)) {
+            DrawSkinnedCharacterAndArmor(gShIdx, boy.skinMats, false,
+                [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds, float) {
                     ensureSkSh();
-                    shSkinnedDraw(am->mesh, boy.rootWorld, boy.skinMats, 0, {1,1,1,1}, true);
-                }
-            }
+                    shSkinnedDraw(m, M, bones, tex, tint, ds);
+                });
             entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow,
                 [&](const GPUMesh& m, const Mat4& M, GLuint, const Vec4&) {
                     if (skShProgBound) { glUseProgram(shaders.shadow.prog); skShProgBound = false; }
@@ -1961,30 +1991,39 @@ private:
                 int gIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
                 const Mat4* activeSkinMats = isFpsRender ? boy.fpsSkinMats : boy.skinMats;
                 if (boy.playerModels[gIdx].valid) {
-                    const auto& pm = boy.playerModels[gIdx];
-                    drawSkinnedFast(pm.mesh, boy.rootWorld, activeSkinMats, pm.tex, {1,1,1,1}, pm.doubleSided, pm.alphaCut ? 0.45f : 0.0f);
+                    DrawSkinnedCharacterAndArmor(gIdx, activeSkinMats, isFpsRender, drawSkinnedFast);
                 } else {
-                    drawObjFast(boy.hipsM,    boy.boneWorld[B_HIPS]);
-                    drawObjFast(boy.torsoM,   boy.boneWorld[B_SPINE]);
-                    if (!isFpsRender) drawObjFast(boy.headM, boy.boneWorld[B_HEAD]);
-                    drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_L]);
-                    drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_L]);
-                    drawObjFast(boy.handM,    boy.handLWorld);
-                    drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_R]);
-                    drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_R]);
-                    drawObjFast(boy.handM,    boy.handRWorld);
-                    drawObjFast(boy.thighM,   boy.boneWorld[B_LEG_L]);
-                    drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_L]);
-                    drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_L]);
-                    drawObjFast(boy.thighM,   boy.boneWorld[B_LEG_R]);
-                    drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_R]);
-                    drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_R]);
-                }
-                for (int a = 0; a < 4; ++a) {
-                    if (isFpsRender && a == 0) continue;
-                    if (inv.armor[a].empty()) continue;
-                    if (const auto* am = userModels.GetArmor(gIdx, inv.armor[a].id)) {
-                        drawSkinnedFast(am->mesh, boy.rootWorld, activeSkinMats, am->tex, {1,1,1,1}, true, 0.0f);
+                    bool hasHelm  = !inv.armor[0].empty() && userModels.GetArmor(gIdx, inv.armor[0].id);
+                    bool hasVest  = !inv.armor[1].empty() && userModels.GetArmor(gIdx, inv.armor[1].id);
+                    bool hasPants = !inv.armor[2].empty() && userModels.GetArmor(gIdx, inv.armor[2].id);
+                    bool hasBoots = !inv.armor[3].empty() && userModels.GetArmor(gIdx, inv.armor[3].id);
+                    if (!hasVest)               drawObjFast(boy.hipsM,    boy.boneWorld[B_HIPS]);
+                    if (!hasVest)               drawObjFast(boy.torsoM,   boy.boneWorld[B_SPINE]);
+                    if (!isFpsRender && !hasHelm) drawObjFast(boy.headM,  boy.boneWorld[B_HEAD]);
+                    if (!hasVest) {
+                        drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_L]);
+                        drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_L]);
+                        drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_R]);
+                        drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_R]);
+                    }
+                    drawObjFast(boy.handM, boy.handLWorld);
+                    drawObjFast(boy.handM, boy.handRWorld);
+                    if (!hasPants) {
+                        drawObjFast(boy.thighM, boy.boneWorld[B_LEG_L]);
+                        drawObjFast(boy.shinM,  boy.boneWorld[B_KNEE_L]);
+                        drawObjFast(boy.thighM, boy.boneWorld[B_LEG_R]);
+                        drawObjFast(boy.shinM,  boy.boneWorld[B_KNEE_R]);
+                    }
+                    if (!hasBoots) {
+                        drawObjFast(boy.footM, boy.boneWorld[B_FOOT_L]);
+                        drawObjFast(boy.footM, boy.boneWorld[B_FOOT_R]);
+                    }
+                    for (int a = 0; a < 4; ++a) {
+                        if (isFpsRender && a == 0) continue;
+                        if (inv.armor[a].empty()) continue;
+                        if (const auto* am = userModels.GetArmor(gIdx, inv.armor[a].id)) {
+                            drawSkinnedFast(am->mesh, boy.rootWorld, activeSkinMats, am->tex, {1,1,1,1}, true, 0.0f);
+                        }
                     }
                 }
                 ensureObjProg();

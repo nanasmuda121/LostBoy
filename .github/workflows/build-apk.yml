@@ -62,7 +62,7 @@ jobs:
             - Fishing Character Fix: bound VAO properly in dynamic mesh updates (`GPUMesh::UpdateDynamic`) so casting a fishing rod never hides or corrupts the character model
             - Proportional Horizontal Slide-Steer & Moving-Only Rudder: slide left/right for gentle to sharp boat turns (never spins in place when stopped or anchored) paired with the classic vertical GAS throttle lever
             - Realistic Flaming Sword Effect (volumetric blade fire plumes + ember sparks) & Emerald-Green Cutting-Edge Aura on Axe blade (`mata pisau`, High & Ultra)
-            - Re-tailored Per-Bone Knight Armor fit (`helm_besi`, `baju_besi`, `celana_besi`, `sepatu_besi`) fitted cleanly to Boy & Girl proportions + balanced sprint & horseback speeds
+            - True 3D Armor Limb Replacement: equipping Helmet, Vest/Chestplate, Greaves, or Boots replaces that base character body part cleanly with the un-squashed original 3D Knight Armor model (zero clipping, hands & bare slots preserved)
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

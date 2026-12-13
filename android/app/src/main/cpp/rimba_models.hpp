@@ -126,62 +126,29 @@ public:
         return !statics.empty() || !armor[0].empty();
     }
 
-    // Re-tailor imported knight armor shells per bone so they fit Boy (0) & Girl (1) proportions cleanly
+    // Align armor piece centers cleanly onto Boy (0) & Girl (1) bone joints WITHOUT squashing the real 3D armor proportions!
     static void RefitArmorMesh(std::vector<SkinnedVertex>& verts, const std::string& key, int gid) {
         auto domBone = [](const SkinnedVertex& v) {
             int bi = 0;
             for (int k = 1; k < 4; ++k) if (v.w[k] > v.w[bi]) bi = k;
             return int(v.j[bi]);
         };
-        auto fit = [&](SkinnedVertex& v, Vec3 srcC, Vec3 dstC, Vec3 sc) {
-            v.pos.x = dstC.x + (v.pos.x - srcC.x) * sc.x;
-            v.pos.y = dstC.y + (v.pos.y - srcC.y) * sc.y;
-            v.pos.z = dstC.z + (v.pos.z - srcC.z) * sc.z;
-            v.nrm = Vec3{v.nrm.x / std::max(0.1f, sc.x), v.nrm.y / std::max(0.1f, sc.y), v.nrm.z / std::max(0.1f, sc.z)}.Normalized();
+        auto shift = [&](SkinnedVertex& v, Vec3 d) {
+            v.pos.x += d.x; v.pos.y += d.y; v.pos.z += d.z;
         };
         const bool g = (gid == 1);
         for (auto& v : verts) {
             int b = domBone(v);
             if (key == "helm_besi") {
-                fit(v, {0, g ? 1.542f : 1.635f, g ? -0.026f : -0.049f},
-                       {g ? 0.004f : 0.0f, g ? 1.525f : 1.615f, g ? 0.034f : -0.022f},
-                       {g ? 0.70f : 0.72f, 0.88f, g ? 0.80f : 0.82f});
+                shift(v, {0.0f, 0.0f, g ? 0.012f : 0.0f});
             } else if (key == "baju_besi") {
-                if (b == 0 || b == 1) {
-                    fit(v, {0, g ? 1.10f : 1.12f, g ? 0.075f : 0.065f},
-                           {0, g ? 1.10f : 1.12f, g ? 0.034f : -0.028f},
-                           {g ? 0.46f : 0.52f, g ? 0.90f : 0.90f, g ? 0.74f : 0.78f});
-                } else if (b == 3 || b == 5) {
-                    float sd = (b == 3) ? -1.0f : 1.0f;
-                    fit(v, {sd * (g ? 0.102f : 0.150f), g ? 1.24f : 1.31f, g ? 0.002f : -0.037f},
-                           {sd * (g ? 0.118f : 0.135f), g ? 1.25f : 1.31f, g ? 0.005f : -0.024f},
-                           {g ? 0.64f : 0.68f, 0.90f, g ? 0.64f : 0.68f});
-                } else if (b == 4 || b == 6) {
-                    float sd = (b == 4) ? -1.0f : 1.0f;
-                    fit(v, {sd * (g ? 0.152f : 0.206f), g ? 0.98f : 1.03f, g ? 0.024f : -0.011f},
-                           {sd * (g ? 0.158f : 0.180f), g ? 0.96f : 1.01f, g ? 0.016f : -0.024f},
-                           {g ? 0.62f : 0.66f, 0.94f, g ? 0.62f : 0.66f});
-                }
+                if (b == 0) shift(v, {0.0f, 0.01f, g ? -0.055f : -0.068f});
+                else if (b == 1) shift(v, {0.0f, 0.0f, g ? -0.012f : -0.042f});
             } else if (key == "celana_besi") {
-                if (b == 0) {
-                    fit(v, {0, 1.026f, g ? -0.002f : -0.013f}, {0, g ? 1.02f : 1.01f, g ? 0.018f : -0.012f},
-                           {g ? 0.80f : 0.84f, 1.0f, 0.88f});
-                } else if (b == 7 || b == 10) {
-                    float sd = (b == 7) ? -1.0f : 1.0f;
-                    fit(v, {sd * (g ? 0.081f : 0.091f), g ? 0.72f : 0.75f, g ? -0.002f : -0.013f},
-                           {sd * (g ? 0.074f : 0.084f), g ? 0.73f : 0.76f, g ? 0.024f : 0.001f},
-                           {g ? 0.68f : 0.70f, 0.94f, g ? 0.72f : 0.78f});
-                } else if (b == 8 || b == 11) {
-                    float sd = (b == 8) ? -1.0f : 1.0f;
-                    fit(v, {sd * (g ? 0.082f : 0.090f), g ? 0.30f : 0.35f, g ? 0.0f : -0.010f},
-                           {sd * (g ? 0.081f : 0.084f), g ? 0.30f : 0.34f, g ? -0.030f : -0.036f},
-                           {g ? 0.66f : 0.68f, 0.96f, g ? 0.70f : 0.74f});
-                }
+                if (b == 8 || b == 11) shift(v, {0.0f, 0.0f, g ? -0.012f : -0.020f});
             } else if (key == "sepatu_besi") {
                 float sd = (b == 9) ? -1.0f : 1.0f;
-                fit(v, {sd * (g ? 0.106f : 0.108f), g ? 0.043f : 0.048f, g ? -0.011f : 0.015f},
-                       {sd * (g ? 0.082f : 0.084f), g ? 0.042f : 0.060f, g ? 0.032f : 0.024f},
-                       {g ? 0.54f : 0.58f, g ? 0.86f : 0.90f, 0.86f});
+                shift(v, {-sd * 0.015f, 0.0f, g ? 0.022f : 0.0f});
             }
         }
     }
