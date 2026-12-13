@@ -625,7 +625,7 @@ public:
                     Vec3 v = H - S;
                     float d = v.Len();
                     float dc = Clamp(d, std::abs(L1 - L2) + 0.004f, L1 + L2 - 0.004f);
-                    Vec3 fwd = (d > 1e-5f) ? (v / d) : Vec3{0, 0, 1};
+                    Vec3 fwd = (d > 1e-5f) ? (v * (1.0f / d)) : Vec3{0, 0, 1};
                     Vec3 pole = S + Vec3{sideSign * 0.28f, -0.52f, -0.35f};
                     Vec3 pvP = pole - S; pvP = pvP - fwd * Dot(pvP, fwd);
                     if (pvP.LenSq() < 1e-6f) pvP = Vec3{0, -1, 0} - fwd * Dot({0, -1, 0}, fwd);
