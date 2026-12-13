@@ -2492,7 +2492,7 @@ private:
         };
 
         // 1b. Planar Mirror Water Reflection Pass (High & Ultra, while camera above waterline)
-        int targetReflW = (gfx >= 3) ? 512 : 384, targetReflH = (gfx >= 3) ? 288 : 216;
+        int targetReflW = (gfx >= 3) ? 640 : 448, targetReflH = (gfx >= 3) ? 360 : 252;
         if (hasReflFbo && (reflW != targetReflW || reflH != targetReflH)) BuildReflFBO(targetReflW, targetReflH);
         bool reflReady = false;
         if (gfx >= 2 && hasReflFbo && !camUnderwater && camPos.y > -0.34f) {

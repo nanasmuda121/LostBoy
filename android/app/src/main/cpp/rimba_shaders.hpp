@@ -828,13 +828,13 @@ void main() {
 
     // Mirror-like Planar Water Reflection (sky, clouds, islands, trees, boat & character!) on High & Ultra
     vec2 screenUV = gl_FragCoord.xy / max(vec2(1.0), u_screen);
-    float calmMirror = 1.0 - clamp(u_storm * 0.42, 0.0, 0.85);
-    float distScale = mix(0.012, 0.075, clamp(u_storm * 0.45, 0.0, 1.0));
-    vec2 reflUV = clamp(screenUV + vec2(n.x * distScale, n.z * distScale * 0.65 + abs(n.x) * distScale * 0.25), vec2(0.005), vec2(0.995));
+    float calmMirror = 1.0 - clamp(u_storm * 0.36, 0.0, 0.80);
+    float distScale = mix(0.007, 0.068, clamp(u_storm * 0.45, 0.0, 1.0));
+    vec2 reflUV = clamp(screenUV + vec2(n.x * distScale, n.z * distScale * 0.65 + abs(n.x) * distScale * 0.22), vec2(0.005), vec2(0.995));
     vec3 mirrorCol = (u_useRefl > 0.5 && !fromBelow) ? texture(u_reflTex, reflUV).rgb : sky;
-    vec3 reflEnv = mix(sky, mirrorCol, u_useRefl * 0.94);
-    float mirrorF = (u_useRefl > 0.5) ? clamp(max(F, calmMirror * 0.50 * (0.65 + 0.35 * (1.0 - ndv))), 0.10, 0.96) : F;
-    vec3 skyLit = reflEnv * mix(0.68, 1.0, sh);
+    vec3 reflEnv = mix(sky, mirrorCol, u_useRefl * 0.97);
+    float mirrorF = (u_useRefl > 0.5) ? clamp(max(F * 1.15, calmMirror * 0.62 * (0.72 + 0.28 * (1.0 - ndv))), 0.14, 0.92) : F;
+    vec3 skyLit = reflEnv * mix(0.76, 1.0, sh);
 
     vec3 col = fromBelow ? mix(vec3(0.20, 0.62, 0.80) * (0.3 + 0.7 * u_day), sky, 0.45 + 0.35 * ndv)
                          : (mix(body, skyLit, mirrorF) + u_sunCol * sp * mix(0.08, 1.0, sh));

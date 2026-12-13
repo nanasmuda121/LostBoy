@@ -56,6 +56,7 @@ jobs:
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
             - Craftable World & Biome Map (`peta`): crafting or carrying a Map reveals a top-right Map icon button displaying live terrain islands, biome colors, zoom/pan controls, player arrow, boats, tents, workbenches, and spawn markers
+            - Balanced Planar Ocean Reflection Clarity: tuned reflection strength (+12–15%), calmer clear-water ripple distortion, and crisper `640x360` Ultra reflection target so reflected sky, islands, trees, boat & player read clearly while preserving ocean depth
             - Fitted Athletic 3D Armor Fit: scaled and refitted Helmet, Vest/Chestplate, Greaves & Boots symmetrically around Boy/Girl skeletal joints (no more puffy oversized chestplate)
             - Over-the-Shoulder Bow Camera, Fluid Right-Hand Bow Draw Animation, Live Bowstring & Sticky Arrows: smooth right-shoulder zoom camera, left-hand upright bow hold with right-hand cheek draw & flexing bowstring, and arrows that pierce and stick into ground, trees, rocks, and living moving mobs
             - Rich Multi-Layered Foley SFX Upgrade & Handheld Torch Glow: replaced retro beeps with organic Foley SFX across wood chopping, iron mining, bow twang/arrow hits, spyglass/map rustle & UI, plus warm real-time flickering torchlight & stormproof lantern illumination beam while held
