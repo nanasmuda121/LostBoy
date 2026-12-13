@@ -358,7 +358,7 @@ struct ObjectMeshBank {
     GPUMesh trunkTree, trunkBirch, trunkAutumn, trunkPine;
     GPUMesh crownTree, crownBirch, crownAutumn, crownPine;
     GPUMesh cactus[3], rock, ore, bushWood, bushLeaves, bushBerries, grassMesh;
-    GPUMesh boatHull, boatGlass, boatWheel, torchBody, fireLogs, fireGlowDisc, tentMesh, craftTable;
+    GPUMesh boatHull, boatGlass, boatWheel, torchBody, lanternMesh, arrowMesh, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
 
     void BuildAll() {
@@ -845,6 +845,30 @@ struct ObjectMeshBank {
             mb.Upload(torchBody);
         }
 
+        // Stormproof Brass Lantern (placeable frame + warm glass core)
+        {
+            MeshBuilder mb;
+            Vec4 brass = HexColor(0x6e542a), darkFe = HexColor(0x2d2d34), glow = HexColor(0xffbe46);
+            mb.AddBox(Mat4::TRS({0, 0.04f, 0}, Quat::Identity(), {0.28f, 0.08f, 0.28f}), darkFe);
+            mb.AddBox(Mat4::TRS({0, 0.26f, 0}, Quat::Identity(), {0.18f, 0.34f, 0.18f}), glow);
+            for (int sx : {-1, 1}) for (int sz : {-1, 1}) {
+                mb.AddBox(Mat4::TRS({sx * 0.10f, 0.26f, sz * 0.10f}, Quat::Identity(), {0.03f, 0.38f, 0.03f}), darkFe);
+            }
+            mb.AddBox(Mat4::TRS({0, 0.46f, 0}, Quat::Identity(), {0.30f, 0.06f, 0.30f}), brass);
+            mb.AddBox(Mat4::TRS({0, 0.52f, 0}, Quat::Identity(), {0.16f, 0.06f, 0.16f}), darkFe);
+            mb.Upload(lanternMesh);
+        }
+
+        // Flying Arrow Projectile (oriented along +Z forward)
+        {
+            MeshBuilder mb;
+            mb.AddCylinder({0, 0, -0.34f}, {0, 0, 1}, 0.66f, 0.016f, 0.015f, 6, HexColor(0x8a5a2c));
+            mb.AddCylinder({0, 0, 0.30f}, {0, 0, 1}, 0.14f, 0.038f, 0.004f, 4, HexColor(0xb8c0cc));
+            mb.AddBox(Mat4::TRS({0, 0, -0.30f}, Quat::Identity(), {0.09f, 0.012f, 0.14f}), HexColor(0xece6d8));
+            mb.AddBox(Mat4::TRS({0, 0, -0.30f}, Quat::Identity(), {0.012f, 0.09f, 0.14f}), HexColor(0xece6d8));
+            mb.Upload(arrowMesh);
+        }
+
         // Campfire (stone ring + burning crossed logs + embers + ash)
         {
             MeshBuilder mb;
@@ -978,7 +1002,7 @@ struct ObjectMeshBank {
         rock.Destroy(); ore.Destroy();
         bushWood.Destroy(); bushLeaves.Destroy(); bushBerries.Destroy(); grassMesh.Destroy();
         boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy();
-        torchBody.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
+        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();
     }

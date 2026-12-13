@@ -98,6 +98,8 @@ public:
 
     float actionCd = 0, walkAccum = 0, saveTimer = 0, sleepT = 0, simNow = 0, waterDripTimer = 0, drownTimer = 0;
     bool askedFood = false, sleeping = false, cachedHasWorlds = false, paused = false;
+    bool spyglassActive = false, bowDrawing = false;
+    float bowCharge = 0.0f;
     float appliedRes = -1.0f;
     int rawWinW = 0, rawWinH = 0;
     int sleepTentIdx = -1;
@@ -260,7 +262,7 @@ public:
             if (key == AKEYCODE_BACK && act == AKEY_EVENT_ACTION_UP) {
                 if (ui.cfmOpen) { ui.cfmOpen = false; }
                 else if (ui.screen == RimbaUI::Screen::Playing) { ui.screen = RimbaUI::Screen::Pause; }
-                else if (ui.screen == RimbaUI::Screen::Pause || ui.screen == RimbaUI::Screen::Bag) { ui.screen = RimbaUI::Screen::Playing; }
+                else if (ui.screen == RimbaUI::Screen::Pause || ui.screen == RimbaUI::Screen::Bag || ui.screen == RimbaUI::Screen::Map) { ui.screen = RimbaUI::Screen::Playing; }
                 else if (ui.screen == RimbaUI::Screen::Settings || ui.screen == RimbaUI::Screen::Help) { ui.screen = ui.returnFromSub; }
                 else if (ui.screen == RimbaUI::Screen::HudEdit) { SaveSys::SaveSettings(settings); ui.screen = RimbaUI::Screen::Settings; }
                 else if (ui.screen == RimbaUI::Screen::NewWorld || ui.screen == RimbaUI::Screen::WorldList) { ui.screen = RimbaUI::Screen::MainMenu; }
@@ -353,7 +355,7 @@ public:
         }
 
         RenderScene(dt);
-        ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, &weather.screenDrops);
+        ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, world, bedSpawn, hasBedSpawn, &weather.screenDrops);
         eglSwapBuffers(display, surface);
     }
 
@@ -584,7 +586,7 @@ private:
             if (ps.sit) SetSit(false);
             DoAction(true);
         };
-        ui.ev.onActionUp = [&]() {};
+        ui.ev.onActionUp = [&]() { ReleaseHeldToolAction(); };
         ui.ev.onJump = [&]() { Jump(); };
         ui.ev.onInteract = [&]() { DoInteract(); };
         ui.ev.onToggleRun = [&]() {
@@ -691,12 +693,14 @@ private:
         if (ps.creative) {
             inv.Add("pedangB", 1); inv.Add("kapak", 1); inv.Add("beliung", 1);
             inv.Add("pancing3", 1); inv.Add("tenda", 1); inv.Add("perahu", 1); inv.Add("obor", 16);
+            inv.Add("peta", 1); inv.Add("teropong", 1); inv.Add("busur", 1); inv.Add("anak_panah", 32);
+            inv.Add("lentera", 4); inv.Add("kompas", 1); inv.Add("tombak", 1);
         }
         settings.dc = dc; settings.wc = wc; settings.gender = gender; SaveSys::SaveSettings(settings);
         day = 1; gameT = 0.05f;
         spawn = WorldGen::FindSpawn(seed);
         ps.x = spawn.x; ps.z = spawn.y; ps.y = std::max(world.H(ps.x, ps.z), -0.95f);
-        hasBedSpawn = false; sleeping = false; ui.sleepFade = 0;
+        hasBedSpawn = false; sleeping = false; spyglassActive = false; bowDrawing = false; bowCharge = 0.0f; ui.sleepFade = 0;
         boy.ResetAnim();
         weather.Reset(dc, wc);
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
@@ -737,6 +741,7 @@ private:
         auto idx = SaveSys::LoadIndex();
         for (const auto& w : idx) if (w.id == id) { worldName = w.name; break; }
         ps.y = std::max(world.H(ps.x, ps.z), -0.95f);
+        spyglassActive = false; bowDrawing = false; bowCharge = 0.0f;
         boy.ResetAnim();
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
         started = true;
@@ -746,6 +751,7 @@ private:
 
 public:
     bool FirstPersonNow() const {
+        if (spyglassActive) return true;
         int zIdx = int(Clamp(std::round(settings.zoom), 0, 3));
         if (ps.sl > 0.0f || ps.hp <= 0.0f) return false;
         if (fishing.state == FishingSystem::State::Leap || fishing.state == FishingSystem::State::Show) return false;
@@ -916,6 +922,32 @@ private:
         }
         if (fishing.Busy()) return;
 
+        if (it && it->tool == "map") {
+            if (first) ui.OpenMap(ps.x, ps.z);
+            return;
+        }
+        if (it && it->tool == "spyglass") {
+            spyglassActive = true;
+            return;
+        }
+        if (it && it->tool == "bow") {
+            if (first) {
+                if (!ps.creative && inv.Count("anak_panah") < 1) {
+                    ui.ShowFeed("Butuh Anak Panah untuk menembak!");
+                    return;
+                }
+                bowDrawing = true;
+                bowCharge = 0.08f;
+            }
+            return;
+        }
+        if (it && it->tool == "compass") {
+            if (first) {
+                ui.ShowFeed(ui.compassText.empty() ? "Kompas menunjuk ke titik awal" : ("Arah Pulang: " + ui.compassText));
+            }
+            return;
+        }
+
         if (id == "kayu") {
             if (PlacedObj* f = world.NearFire(ps.x, ps.z, 2.8f)) {
                 if (first) {
@@ -1004,7 +1036,8 @@ private:
         boy.TriggerAction(it && it->kind == ItemKind::Tool, false);
 
         // Attack nearby Wildlife / Zombie (interactions moved to dedicated round Hand button)
-        if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, 3.3f)) {
+        float entRange = (it && it->tool == "spear") ? 4.6f : 3.3f;
+        if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
             float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
             float dx = ent->x - ps.x, dz = ent->z - ps.z;
             float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
@@ -1071,6 +1104,31 @@ private:
         }
     }
 
+    void ReleaseHeldToolAction() {
+        spyglassActive = false;
+        if (bowDrawing) {
+            bool validShot = !ui.IsBusy() && !sleeping && ps.hp > 0 && ps.boatIdx < 0 &&
+                             inv.HeldId() == "busur" && bowCharge >= 0.14f &&
+                             (ps.creative || inv.Count("anak_panah") > 0);
+            float charge = bowCharge;
+            bowDrawing = false;
+            bowCharge = 0.0f;
+            if (validShot) {
+                float cp = std::cos(pitch), sp = std::sin(pitch);
+                Vec3 aimDir{std::sin(yaw) * cp, -sp, std::cos(yaw) * cp};
+                float ty = ps.y + 1.50f - 0.55f * Smooth(ps.sitA) - 0.36f * Smooth(ps.sneakA) + (ps.mountIdx >= 0 ? 0.55f : 0.0f);
+                Vec3 start = Vec3{ps.x, ty, ps.z} + aimDir * 0.65f;
+                float spd = Lerp(16.0f, 36.0f, charge);
+                int dmg = int(std::round(Lerp(4.0f, 14.0f, charge)));
+                world.arrows.push_back({start, aimDir * spd, 0.0f, false, dmg});
+                if (!ps.creative) inv.Remove("anak_panah", 1);
+                ps.ry = yaw;
+                audio.Play("place");
+                boy.TriggerAction(false, true);
+            }
+        }
+    }
+
     void Respawn() {
         if (ps.mountIdx >= 0) {
             if (WorldEntity* m = entities.FindById(ps.mountIdx)) m->mounted = false;
@@ -1078,7 +1136,7 @@ private:
         }
         ps.sit = false; ps.sitA = 0; ps.sneak = false; ps.sneakA = 0; ps.boatIdx = -1; boats.Reset();
         ps.hp = 100; ps.hu = 80; ps.th = 80; ps.st = 100; ps.tp = 36.6f; ps.wet = 0;
-        ps.vx = ps.vz = 0; ps.run = false; ps.exh = false; sleeping = false; ps.sl = 0; ui.sleepFade = 0;
+        ps.vx = ps.vz = 0; ps.run = false; ps.exh = false; sleeping = false; spyglassActive = false; bowDrawing = false; bowCharge = 0.0f; ps.sl = 0; ui.sleepFade = 0;
         boy.ResetAnim();
         float rx = hasBedSpawn ? bedSpawn.x : spawn.x;
         float rz = hasBedSpawn ? bedSpawn.y : spawn.y;
@@ -1422,11 +1480,99 @@ private:
         if (fishing.outVib > 0) { Vibrate(fishing.outVib); fishing.outVib = 0; }
         if (!fireMsg.empty()) ui.ShowFeed(fireMsg);
 
+        // Held Spyglass, Bow Draw & Arrow Projectile Physics + Compass Navigation
+        {
+            std::string curHeld = (ps.boatIdx >= 0) ? "" : inv.HeldId();
+            if (busy || ps.hp <= 0.0f || curHeld != "teropong" || !ui.actHeld) spyglassActive = false;
+            if (busy || ps.hp <= 0.0f || curHeld != "busur" || !ui.actHeld) { bowDrawing = false; bowCharge = 0.0f; }
+            if (bowDrawing) {
+                bowCharge = std::min(1.0f, bowCharge + sdt * 1.15f);
+                ps.ry = yaw;
+            }
+            if (spyglassActive) {
+                ps.ry = yaw;
+                fovDeg = 16.0f;
+            } else if (bowDrawing) {
+                fovDeg = Lerp(fovDeg, 48.0f, bowCharge * 0.85f);
+            }
+            ui.hudSpyglass = spyglassActive;
+            ui.hudBowDrawing = bowDrawing;
+            ui.hudBowCharge = bowCharge;
+
+            if (inv.Count("kompas") > 0) {
+                Vec2 tgt = hasBedSpawn ? bedSpawn : spawn;
+                float dx = tgt.x - ps.x, dz = tgt.y - ps.z;
+                float dist = std::hypot(dx, dz);
+                const char* dir = (std::abs(dx) > std::abs(dz) * 1.6f) ? (dx > 0 ? "Timur" : "Barat")
+                                : (std::abs(dz) > std::abs(dx) * 1.6f) ? (dz > 0 ? "Utara" : "Selatan")
+                                : (dz > 0 ? (dx > 0 ? "Timur Laut" : "Barat Laut") : (dx > 0 ? "Tenggara" : "Barat Daya"));
+                char cbuf[64];
+                std::snprintf(cbuf, sizeof(cbuf), "%s %.0fm · %s", dir, dist, hasBedSpawn ? "Tenda" : "Awal");
+                ui.compassText = cbuf;
+            } else {
+                ui.compassText.clear();
+            }
+
+            if (!busy) {
+                for (size_t i = 0; i < world.arrows.size();) {
+                    ArrowProj& a = world.arrows[i];
+                    a.age += sdt;
+                    float maxT = a.stuck ? 22.0f : 12.0f;
+                    if (a.age >= maxT) {
+                        world.arrows.erase(world.arrows.begin() + i);
+                        continue;
+                    }
+                    bool removeNow = false;
+                    if (!a.stuck) {
+                        const int sub = 2;
+                        float hdt = sdt / float(sub);
+                        bool ended = false;
+                        for (int s = 0; s < sub && !ended; ++s) {
+                            a.vel.y -= 13.5f * hdt;
+                            Vec3 next = a.pos + a.vel * hdt;
+                            for (auto& e : entities.list) {
+                                if (e.mounted || e.hp <= 0.0f) continue;
+                                float dx = next.x - e.x, dz = next.z - e.z;
+                                float topH = (e.type == EntityType::Zombie) ? 1.95f : 1.50f;
+                                if (dx * dx + dz * dz < (e.radius + 0.36f) * (e.radius + 0.36f) &&
+                                    next.y >= e.y - 0.12f && next.y <= e.y + topH) {
+                                    float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
+                                    std::string etoast;
+                                    entities.DamageEntity(e, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, world, audio, etoast);
+                                    if (!etoast.empty()) ui.ShowFeed(etoast);
+                                    removeNow = true;
+                                    ended = true;
+                                    break;
+                                }
+                            }
+                            if (!ended) {
+                                float gh = world.H(next.x, next.z);
+                                if (next.y <= gh + 0.05f) {
+                                    a.pos = {next.x, gh + 0.05f, next.z};
+                                    a.stuck = true;
+                                    a.age = 0.0f;
+                                    audio.Play("hit");
+                                    ended = true;
+                                } else {
+                                    a.pos = next;
+                                }
+                            }
+                        }
+                    }
+                    if (removeNow) {
+                        world.arrows.erase(world.arrows.begin() + i);
+                        continue;
+                    }
+                    ++i;
+                }
+            }
+        }
+
         bool isFpsNow = FirstPersonNow();
         boy.UpdateAnimation(ps, world, sdt, simNow, busy, boats.wheelAngle,
                             fishing.hasRodPose, fishing.twoHand, fishing.legPose, fishing.spinePose,
                             fishing.poseSpine, fishing.poseArmR, fishing.poseForeR, fishing.poseArmL, fishing.poseForeL,
-                            fishing.poseKneeDeg, isFpsNow, pitch);
+                            fishing.poseKneeDeg, isFpsNow, pitch, spyglassActive, bowDrawing ? bowCharge : 0.0f);
 
         // Held Weapon Effects Particles: Flaming Sword sparks & High/Ultra Axe emerald blade wisps
         if (ps.boatIdx < 0 && !sleeping && world.embers.size() < 240) {
@@ -1656,6 +1802,7 @@ private:
                 } else if (p.id == "meja_kerja") shDraw(objMeshes.craftTable, M);
                 else if (p.id == "api") shDraw(objMeshes.fireLogs, M);
                 else if (p.id == "obor") shDraw(objMeshes.torchBody, M);
+                else if (p.id == "lentera") shDraw(objMeshes.lanternMesh, M);
             }
             // Full Boy/Girl Skeleton + Held Item + Armor + Entities cast real shadows!
             int gShIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
@@ -1727,7 +1874,10 @@ private:
         Frustum frustum = Frustum::FromVP(vp);
 
         Vec4 ptLights[4]; Vec3 ptCols[4];
-        world.FillPointLights({ps.x, ps.y, ps.z}, ptLights, ptCols);
+        Vec3 heldLightPos = boy.handRWorld.TransformPoint({0, 0.12f, 0.36f});
+        float heldLightPow = (ps.boatIdx < 0 && inv.HeldId() == "lentera") ? 1.85f
+                           : (ps.boatIdx < 0 && inv.HeldId() == "obor" && weather.RainX() < 0.7f) ? 1.25f : 0.0f;
+        world.FillPointLights({ps.x, ps.y, ps.z}, ptLights, ptCols, &heldLightPos, heldLightPow);
         float fogF = camUnderwater ? std::min(GetFogFar(), 26.0f) : GetFogFar();
         float fogN = camUnderwater ? 2.5f : fogF * 0.25f;
         Vec3 fogCol = camUnderwater ? uwCol : weather.horCol;
@@ -1981,8 +2131,21 @@ private:
                     drawObjFast(objMeshes.craftTable, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}), textures.craftTableTop);
                 } else if (p.id == "obor") {
                     drawObjFast(objMeshes.torchBody, Mat4::TRS({p.x, p.y, p.z}, Quat::Identity(), {1,1,1}), textures.barkTree);
+                } else if (p.id == "lentera") {
+                    glDisable(GL_CULL_FACE);
+                    drawObjFast(objMeshes.lanternMesh, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}), 0, {1,1,1,1}, {0.35f, 0.24f, 0.08f});
+                    glEnable(GL_CULL_FACE);
                 } else if (p.id == "api") {
                     drawObjFast(objMeshes.fireLogs, Mat4::TRS({p.x, p.y, p.z}, Quat::Identity(), {1,1,1}), textures.barkTree);
+                }
+            }
+            if (!isRefl) {
+                for (const auto& a : world.arrows) {
+                    float spdH = std::max(0.01f, std::hypot(a.vel.x, a.vel.z));
+                    float ayaw = std::atan2(a.vel.x, a.vel.z);
+                    float apitchUp = std::atan2(a.vel.y, spdH);
+                    Quat aq = Quat::AxisAngle({0, 1, 0}, ayaw) * Quat::AxisAngle({1, 0, 0}, -apitchUp);
+                    drawObjFast(objMeshes.arrowMesh, Mat4::TRS(a.pos, aq, {1,1,1}));
                 }
             }
 
@@ -2259,6 +2422,7 @@ private:
             const GPUMesh& gm = (world.ghostId == "tenda") ? (tmG ? tmG->mesh : objMeshes.tentMesh)
                               : (world.ghostId == "perahu") ? objMeshes.boatHull
                               : (world.ghostId == "meja_kerja") ? objMeshes.craftTable
+                              : (world.ghostId == "lentera") ? objMeshes.lanternMesh
                               : (world.ghostId == "api") ? objMeshes.fireLogs : objMeshes.torchBody;
             shaders.object.SetV4("u_tint", gc);
             shaders.object.SetM4("u_model", GM);
@@ -2307,13 +2471,19 @@ private:
                 shaders.flame.SetF1("u_width", 0.34f); shaders.flame.SetF1("u_height", 0.60f);
                 shaders.flame.SetF1("u_seed", p.z * 0.7f); shaders.flame.SetF1("u_intensity", 1.0f);
                 objMeshes.flameQuad.Draw();
+            } else if (p.id == "lentera") {
+                shaders.flame.SetV3("u_origin", {p.x, p.y + 0.25f, p.z});
+                shaders.flame.SetF1("u_width", 0.16f); shaders.flame.SetF1("u_height", 0.26f);
+                shaders.flame.SetF1("u_seed", p.x * 0.9f); shaders.flame.SetF1("u_intensity", 1.15f);
+                objMeshes.flameQuad.Draw();
             }
         }
         if (boy.heldHasFlame && ps.boatIdx < 0) {
-            Vec3 fp = boy.handRWorld.TransformPoint({0, 0.06f, 0.45f});
+            Vec3 fp = boy.handRWorld.TransformPoint(boy.heldId == "lentera" ? Vec3{0, -0.14f, 0.24f} : Vec3{0, 0.06f, 0.45f});
             shaders.flame.SetV3("u_origin", fp);
-            shaders.flame.SetF1("u_width", 0.24f); shaders.flame.SetF1("u_height", 0.42f);
-            shaders.flame.SetF1("u_seed", 3.1f); shaders.flame.SetF1("u_intensity", 1.0f);
+            shaders.flame.SetF1("u_width", boy.heldId == "lentera" ? 0.15f : 0.24f);
+            shaders.flame.SetF1("u_height", boy.heldId == "lentera" ? 0.24f : 0.42f);
+            shaders.flame.SetF1("u_seed", 3.1f); shaders.flame.SetF1("u_intensity", 1.1f);
             objMeshes.flameQuad.Draw();
         }
         // Realistic Fire Plumes along Held Sword Blade

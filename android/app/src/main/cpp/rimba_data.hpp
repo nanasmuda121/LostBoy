@@ -127,9 +127,9 @@ public:
 
     static bool IsHeavy(const std::string& id) {
         return id == "batu" || id == "besi" || id == "kapak" || id == "beliung" ||
-               id == "pedang" || id == "pedangB" || id == "tenda" || id == "api" ||
-               id == "perahu" || id == "meja_kerja" || id == "helm_besi" ||
-               id == "baju_besi" || id == "celana_besi" || id == "sepatu_besi";
+               id == "pedang" || id == "pedangB" || id == "tombak" || id == "lentera" ||
+               id == "tenda" || id == "api" || id == "perahu" || id == "meja_kerja" ||
+               id == "helm_besi" || id == "baju_besi" || id == "celana_besi" || id == "sepatu_besi";
     }
 
     bool PickSpawn(Biome b, float r, ObjType& out) const {
@@ -163,7 +163,14 @@ private:
         Add("beliung", "Beliung Batu", ItemKind::Tool, 0, 0, "pick", 3);
         Add("pedang", "Pedang Batu", ItemKind::Tool, 0, 0, "sword", 6);
         Add("pedangB", "Pedang Besi", ItemKind::Tool, 0, 0, "sword", 10);
+        Add("tombak",  "Tombak Besi", ItemKind::Tool, 0, 0, "sword", 8);
+        Add("busur",   "Busur Panah", ItemKind::Tool, 0, 0, "bow", 12);
+        Add("anak_panah", "Anak Panah", ItemKind::Material);
+        Add("teropong", "Teropong", ItemKind::Tool, 0, 0, "spyglass", 0);
+        Add("peta",    "Peta Pulau", ItemKind::Tool, 0, 0, "map", 0);
+        Add("kompas",  "Kompas Rimba", ItemKind::Tool, 0, 0, "compass", 0);
         Add("obor", "Obor", ItemKind::Put);
+        Add("lentera", "Lentera Badai", ItemKind::Put);
         Add("api", "Api Unggun", ItemKind::Put);
         Add("tenda", "Tenda", ItemKind::Put);
         Add("perahu", "Kapal Nelayan", ItemKind::Put);
@@ -184,6 +191,13 @@ private:
         AddGrid("beliung",    1, {{"batu","batu","batu"}, {"","kayu",""}, {"","kayu",""}});
         AddGrid("pedang",     1, {{"batu"}, {"batu"}, {"kayu"}});
         AddGrid("pedangB",    1, {{"besi"}, {"besi"}, {"kayu"}});
+        AddGrid("tombak",     1, {{"besi","",""}, {"","kayu",""}, {"","","kayu"}});
+        AddGrid("busur",      1, {{"","kayu","serat"}, {"kayu","","serat"}, {"","kayu","serat"}});
+        AddGrid("anak_panah", 6, {{"batu"}, {"kayu"}, {"serat"}});
+        AddGrid("teropong",   1, {{"besi",""}, {"besi","kayu"}});
+        AddGrid("peta",       1, {{"kayu","serat"}, {"serat","kayu"}});
+        AddGrid("kompas",     1, {{"","besi",""}, {"besi","batu","besi"}, {"","besi",""}});
+        AddGrid("lentera",    1, {{"besi","besi"}, {"besi","obor"}});
         AddGrid("helm_besi",  1, {{"besi","besi","besi"}, {"besi","","besi"}});
         AddGrid("baju_besi",  1, {{"besi","","besi"}, {"besi","besi","besi"}, {"besi","besi","besi"}});
         AddGrid("celana_besi",1, {{"besi","besi","besi"}, {"besi","","besi"}, {"besi","","besi"}});
@@ -237,6 +251,7 @@ private:
         weights["kayu"] = 1.0f; weights["batu"] = 1.6f; weights["besi"] = 2.4f;
         weights["tenda"] = 6.0f; weights["perahu"] = 14.0f; weights["api"] = 3.0f; weights["meja_kerja"] = 3.0f;
         weights["serat"] = 0.2f; weights["beri"] = 0.15f; weights["kaktus"] = 0.4f; weights["obor"] = 0.6f;
+        weights["lentera"] = 0.8f; weights["anak_panah"] = 0.08f; weights["peta"] = 0.15f; weights["kompas"] = 0.35f; weights["teropong"] = 0.6f;
     }
 
     void Add(const std::string& id, const std::string& name, ItemKind k, int h = 0, int th = 0, const std::string& t = "", int p = 0) {

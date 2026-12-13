@@ -5,6 +5,7 @@
 #include "rimba_shaders.hpp"
 #include "rimba_textures.hpp"
 #include "rimba_audio.hpp"
+#include "rimba_world.hpp"
 #include "rimba_fishing.hpp"
 #include <GLES3/gl3.h>
 #include <string>
@@ -109,7 +110,7 @@ struct FontAtlas {
 class RimbaUI {
 public:
     enum HudWidget { HW_JOY = 0, HW_ACT, HW_JMP, HW_RUN, HW_SIT, HW_SNK, HW_HAND, HW_HB, HW_BARS, HW_COUNT };
-    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Playing, Pause, Bag, Death, HudEdit };
+    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Playing, Pause, Bag, Death, HudEdit, Map };
     Screen screen = Screen::MainMenu;
     Screen returnFromSub = Screen::MainMenu;
     int selHudIdx = 0;
@@ -136,6 +137,17 @@ public:
     float feedTimer = 0, dmgAlpha = 0, sleepFade = 0;
     int fpsDisplay = 60, fpsCounter = 0;
     float fpsTimer = 0;
+    bool hudSpyglass = false;
+    bool hudBowDrawing = false;
+    float hudBowCharge = 0.0f;
+    std::string compassText;
+
+    void OpenMap(float px, float pz) {
+        mapCx = px; mapCz = pz;
+        mapZoom = 1.0f;
+        mapDirty = true;
+        screen = Screen::Map;
+    }
 
     // New World form
     std::string nwWorld = "Dunia Baru", nwPlayer = "Boy", nwSeed = "";
@@ -185,6 +197,7 @@ public:
     }
 
     void DestroyGL() {
+        if (mapTex) { glDeleteTextures(1, &mapTex); mapTex = 0; }
         if (quadEbo) { glDeleteBuffers(1, &quadEbo); quadEbo = 0; }
         if (quadVbo) { glDeleteBuffers(1, &quadVbo); quadVbo = 0; }
         if (quadVao) { glDeleteVertexArrays(1, &quadVao); quadVao = 0; }
@@ -230,7 +243,7 @@ public:
     }
 
     // ---- Multi-touch Pointer Router ----------------------------------
-    enum PtrRole { R_NONE, R_CAM, R_JOY, R_ACT, R_JMP, R_STEER, R_THR, R_FISH_L, R_FISH_R, R_FISH_G, R_SCROLL, R_SLIDER, R_HUD_DRAG };
+    enum PtrRole { R_NONE, R_CAM, R_JOY, R_ACT, R_JMP, R_STEER, R_THR, R_FISH_L, R_FISH_R, R_FISH_G, R_SCROLL, R_SLIDER, R_HUD_DRAG, R_MAP_PAN };
     struct ActivePtr {
         PtrRole role = R_NONE;
         float sx = 0, sy = 0, lx = 0, ly = 0;
@@ -289,16 +302,24 @@ public:
         if (ap.role == R_JOY) { UpdateJoystick(x, y, S); }
         else if (ap.role == R_ACT || ap.role == R_JMP) {
             std::string hid = inv.HeldId();
-            bool ok = hid.empty() || hid == "kapak" || hid == "beliung" || hid == "pedang" || hid == "pedangB";
+            bool ok = hid.empty() || hid == "kapak" || hid == "beliung" || hid == "pedang" || hid == "pedangB" ||
+                      hid == "tombak" || hid == "busur" || hid == "teropong";
             if (!ok) return;
             if (!ap.moved && std::hypot(x - ap.sx, y - ap.sy) < 6.0f) return;
             ap.moved = true; aimHeld = true;
             float dx = x - ap.lx, dy = y - ap.ly;
-            yawDelta += dx * 0.006f * S.sens;
-            pitchDelta += dy * 0.004f * S.sens;
+            float sensMul = (hid == "teropong") ? 0.35f : 1.0f;
+            yawDelta += dx * 0.006f * S.sens * sensMul;
+            pitchDelta += dy * 0.004f * S.sens * sensMul;
             Vec2 off{x - ap.sx, y - ap.sy};
             if (off.Len() > 54.0f) off = off * (54.0f / off.Len());
             if (ap.role == R_ACT) actBtnOff = off; else jmpBtnOff = off;
+        } else if (ap.role == R_MAP_PAN) {
+            float span = 320.0f / std::max(0.25f, mapZoom);
+            float mpp = span / std::max(64.0f, mapRectSz);
+            mapCx -= (x - ap.lx) * mpp;
+            mapCz += (y - ap.ly) * mpp;
+            mapDirty = true;
         } else if (ap.role == R_STEER && onBoat) {
             SetSteerAtX(x, boats);
             boats.wheelDown = true;
@@ -352,7 +373,8 @@ public:
     void Render(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps, const SettingsData& S,
                 const Inventory& inv, const Boats& boats, const FishingSystem& fishing,
                 float gameT, int day, const std::string& wxWord, bool hasWorldContinue,
-                const std::string& curWorldName, const std::vector<WeatherSystem::ScreenDrop>* screenDrops = nullptr) {
+                const std::string& curWorldName, const World& world, const Vec2& bedSpawn, bool hasBed,
+                const std::vector<WeatherSystem::ScreenDrop>* screenDrops = nullptr) {
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -388,7 +410,7 @@ public:
 
         hitboxes.clear();
 
-        if (screen == Screen::Playing || screen == Screen::Pause || screen == Screen::Bag || screen == Screen::Death || screen == Screen::HudEdit) {
+        if (screen == Screen::Playing || screen == Screen::Pause || screen == Screen::Bag || screen == Screen::Death || screen == Screen::HudEdit || screen == Screen::Map) {
             RenderHUD(sh, tx, ps, S, inv, boats, fishing, gameT, day, wxWord, screen == Screen::HudEdit);
         }
         if (screen != Screen::Playing || cfmOpen) hitboxes.clear();
@@ -402,6 +424,7 @@ public:
         else if (screen == Screen::Bag) RenderBagModal(sh, tx, inv, ps);
         else if (screen == Screen::Death) RenderDeath(sh, tx, ps.gender);
         else if (screen == Screen::HudEdit) RenderHudEditor(sh, tx, S);
+        else if (screen == Screen::Map) RenderMap(sh, tx, ps, world, bedSpawn, hasBed);
 
         if (cfmOpen) RenderConfirm(sh, tx);
 
@@ -413,6 +436,12 @@ public:
 private:
     GLuint quadVao = 0, quadVbo = 0, quadEbo = 0;
     Vec2 actBtnOff{0, 0}, jmpBtnOff{0, 0};
+    GLuint mapTex = 0;
+    bool mapDirty = true;
+    float mapCx = 0.0f, mapCz = 0.0f, mapZoom = 1.0f;
+    float mapRectX = 0.0f, mapRectY = 0.0f, mapRectSz = 260.0f;
+    uint32_t mapBakedSeed = 0;
+    float mapBakedCx = 0.0f, mapBakedCz = 0.0f, mapBakedZoom = 0.0f;
 
     struct HitBox { float x, y, w, h; std::function<void()> onClick; bool inScroll = false; };
     std::vector<HitBox> hitboxes;
@@ -716,6 +745,15 @@ private:
             drawUtil(ux - 150.0f, "eye", is1pNow ? CAmber() : glassBg, is1pNow ? CGold() : CPanel(), [&]() {
                 if (ev.onToggleFps) ev.onToggleFps();
             });
+            if (ps.creative || inv.Count("peta") > 0) {
+                drawUtil(ux - 200.0f, "peta", glassBg, CGold(), [&]() { OpenMap(ps.x, ps.z); });
+            }
+        }
+        if (!hudPreview && !compassText.empty()) {
+            float cw = 188.0f, cx = virtW - safeR - 10.0f - cw, cy = safeT + 58.0f;
+            DrawBox(sh, tx, cx, cy, cw, 24.0f, glassBg, goldBd);
+            DrawRect(sh, tx.GetUIIcon("kompas"), cx + 4.0f, cy + 3.0f, 18.0f, 18.0f, {1,1,1,1});
+            DrawText(sh, tx, compassText, cx + 26.0f, cy + 5.5f, 10.0f, CCream());
         }
 
         // 4. Bottom Floating Warm Brown & Gold Hotbar Dock (#hb)
@@ -900,6 +938,47 @@ private:
 
             DrawBtn(sh, tx, safeL + 22, virtH - safeB - 86, 104, 56, "BALIK", fishing.grillFlipHint ? CGold() : CAmber(), CDark(), 14, ev.onGrillFlip);
             DrawBtn(sh, tx, virtW - safeR - 126, virtH - safeB - 86, 106, 56, "ANGKAT", fishing.grillLiftHint ? CGreen() : CPanel(), CCream(), 14, ev.onGrillLift);
+        }
+
+        // Spyglass Scope Aperture & Bow Aiming Reticle Overlays
+        if (!hudPreview && hudSpyglass) {
+            float cx = virtW * 0.5f, cy = virtH * 0.5f, R = virtH * 0.43f;
+            const int kStrips = 36;
+            float dyStrip = virtH / float(kStrips);
+            Vec4 maskCol{0.02f, 0.015f, 0.01f, 0.92f};
+            Vec4 rimCol{0.85f, 0.65f, 0.25f, 0.78f};
+            for (int s = 0; s < kStrips; ++s) {
+                float y0 = s * dyStrip, ym = y0 + dyStrip * 0.5f - cy;
+                float r2 = R * R - ym * ym;
+                if (r2 <= 0.0f) {
+                    DrawRect(sh, tx.white, 0.0f, y0, virtW, dyStrip + 0.6f, maskCol);
+                } else {
+                    float hw = std::sqrt(r2);
+                    if (cx - hw > 0.0f) DrawRect(sh, tx.white, 0.0f, y0, cx - hw, dyStrip + 0.6f, maskCol);
+                    if (cx + hw < virtW) DrawRect(sh, tx.white, cx + hw, y0, virtW - (cx + hw), dyStrip + 0.6f, maskCol);
+                    DrawRect(sh, tx.white, cx - hw - 3.0f, y0, 3.0f, dyStrip + 0.6f, rimCol);
+                    DrawRect(sh, tx.white, cx + hw, y0, 3.0f, dyStrip + 0.6f, rimCol);
+                }
+            }
+            DrawRect(sh, tx.white, cx - 20.0f, cy - 1.0f, 12.0f, 2.0f, {0.98f, 0.85f, 0.45f, 0.85f});
+            DrawRect(sh, tx.white, cx + 8.0f, cy - 1.0f, 12.0f, 2.0f, {0.98f, 0.85f, 0.45f, 0.85f});
+            DrawRect(sh, tx.white, cx - 1.0f, cy - 20.0f, 2.0f, 12.0f, {0.98f, 0.85f, 0.45f, 0.85f});
+            DrawRect(sh, tx.white, cx - 1.0f, cy + 8.0f, 2.0f, 12.0f, {0.98f, 0.85f, 0.45f, 0.85f});
+            DrawText(sh, tx, "TEROPONG 4.0x · GESER BIDIK", cx, cy + R - 20.0f, 11.5f, CGold(), 1);
+        } else if (!hudPreview && (hudBowDrawing || inv.HeldId() == "busur" || inv.HeldId() == "teropong") && !fishing.fightActive && !fishing.grillActive) {
+            float cx = virtW * 0.5f, cy = virtH * 0.5f;
+            float gap = hudBowDrawing ? Lerp(22.0f, 4.0f, hudBowCharge) : 14.0f;
+            Vec4 rc = (hudBowDrawing && hudBowCharge > 0.72f) ? CGreen() : CGold();
+            DrawRect(sh, tx.white, cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, CCream());
+            DrawRect(sh, tx.white, cx - gap - 9.0f, cy - 1.0f, 9.0f, 2.0f, rc);
+            DrawRect(sh, tx.white, cx + gap, cy - 1.0f, 9.0f, 2.0f, rc);
+            DrawRect(sh, tx.white, cx - 1.0f, cy - gap - 9.0f, 2.0f, 9.0f, rc);
+            DrawRect(sh, tx.white, cx - 1.0f, cy + gap, 2.0f, 9.0f, rc);
+            if (hudBowDrawing) {
+                float bw = 88.0f;
+                DrawBox(sh, tx, cx - bw * 0.5f, cy + 32.0f, bw, 8.0f, CSlot(), CPanel());
+                DrawRect(sh, tx.rounded, cx - bw * 0.5f, cy + 32.0f, bw * Clamp01(hudBowCharge), 8.0f, hudBowCharge > 0.72f ? CGreen() : CGold());
+            }
         }
     }
 
@@ -1177,7 +1256,13 @@ private:
             "· Ketuk TARIK! tepat saat jarum berada di zona HIJAU.",
             "· Ketuk tombol Mata di kanan atas untuk mode 1P (Orang Pertama).",
             "· Pegang ikan dekat api unggun untuk memanggang.",
-            "· Letakkan Kapal Cruiser di laut lalu naiki; geser GAS & geser kemudi kiri/kanan."
+            "· Letakkan Kapal Cruiser di laut lalu naiki; geser GAS & geser kemudi kiri/kanan.",
+            "",
+            "— PETA, TEROPONG & ITEM BARU —",
+            "· Buat Peta Dunia untuk memunculkan tombol Peta di kanan atas.",
+            "· Tahan Teropong untuk memperbesar jarak pandang dan mengintip pulau.",
+            "· Tahan Busur Panah untuk membidik, lalu lepas untuk menembak Anak Panah.",
+            "· Buat Lentera Badai (tahan hujan), Tombak Besi, & Kompas arah pulang."
         };
         float bodyY = y + 52, bodyH = h - 66;
         BeginScroll(x + 12, bodyY, w - 24, bodyH);
@@ -1907,6 +1992,182 @@ private:
         });
     }
 
+    static const char* BiomeNameId(Biome b) {
+        switch (b) {
+            case Biome::Air: return "Laut Dalam";
+            case Biome::Beach: return "Pantai";
+            case Biome::Grassland: return "Padang Rumput";
+            case Biome::Forest: return "Hutan Rimba";
+            case Biome::Autumn: return "Musim Gugur";
+            case Biome::Desert: return "Gurun Pasir";
+            case Biome::Snow: return "Salju Tundra";
+            case Biome::Mountain: return "Pegunungan";
+        }
+        return "Laut";
+    }
+
+    void RebuildMapTexture(uint32_t seed) {
+        const int S = 160;
+        std::vector<uint8_t> px(S * S * 4);
+        float span = 320.0f / std::max(0.25f, mapZoom);
+        float dStep = span / float(S);
+        for (int py = 0; py < S; ++py) {
+            float v = (py + 0.5f) / float(S);
+            float wz = mapCz - (v - 0.5f) * span;
+            for (int pxIdx = 0; pxIdx < S; ++pxIdx) {
+                float u = (pxIdx + 0.5f) / float(S);
+                float wx = mapCx + (u - 0.5f) * span;
+                TerrainInfo inf = WorldGen::Info(wx, wz, seed);
+                TerrainInfo nw = WorldGen::Info(wx - dStep, wz + dStep, seed);
+                float shade = Clamp(1.0f + (inf.h - nw.h) * 0.14f, 0.70f, 1.24f);
+                uint8_t r = 30, g = 90, b = 140;
+                if (inf.h < -0.35f) {
+                    float depth = Clamp01((-0.35f - inf.h) / 9.0f);
+                    r = uint8_t(Lerp(58.0f, 18.0f, depth));
+                    g = uint8_t(Lerp(178.0f, 64.0f, depth));
+                    b = uint8_t(Lerp(198.0f, 118.0f, depth));
+                    if (inf.h > -0.62f) { r = std::min(255, r + 42); g = std::min(255, g + 35); b = std::min(255, b + 20); }
+                } else {
+                    float cr = 100, cg = 170, cb = 75;
+                    switch (inf.biome) {
+                        case Biome::Beach:     cr = 236; cg = 216; cb = 152; break;
+                        case Biome::Grassland: cr = 102; cg = 175; cb = 72;  break;
+                        case Biome::Forest:    cr = 46;  cg = 126; cb = 60;  break;
+                        case Biome::Autumn:    cr = 212; cg = 124; cb = 46;  break;
+                        case Biome::Desert:    cr = 226; cg = 190; cb = 100; break;
+                        case Biome::Snow:      cr = 226; cg = 238; cb = 248; break;
+                        case Biome::Mountain:
+                            if (inf.h > 19.5f) { cr = 240; cg = 244; cb = 248; }
+                            else { cr = 144; cg = 140; cb = 136; }
+                            break;
+                        default: break;
+                    }
+                    r = uint8_t(Clamp(cr * shade, 0.0f, 255.0f));
+                    g = uint8_t(Clamp(cg * shade, 0.0f, 255.0f));
+                    b = uint8_t(Clamp(cb * shade, 0.0f, 255.0f));
+                }
+                if (((int(std::floor(wx)) & 63) == 0) || ((int(std::floor(wz)) & 63) == 0)) {
+                    r = uint8_t(r * 0.88f); g = uint8_t(g * 0.88f); b = uint8_t(b * 0.88f);
+                }
+                int idx = (py * S + pxIdx) * 4;
+                px[idx + 0] = r; px[idx + 1] = g; px[idx + 2] = b; px[idx + 3] = 255;
+            }
+        }
+        if (!mapTex) glGenTextures(1, &mapTex);
+        glBindTexture(GL_TEXTURE_2D, mapTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, S, S, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        mapDirty = false;
+        mapBakedSeed = seed; mapBakedCx = mapCx; mapBakedCz = mapCz; mapBakedZoom = mapZoom;
+    }
+
+    void RenderMap(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps,
+                   const World& world, const Vec2& bedSpawn, bool hasBed) {
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0, 0, 0, 0.65f});
+        float w = std::min(680.0f, virtW - 22.0f), h = std::min(406.0f, virtH - 18.0f);
+        float x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
+        RenderHeader(sh, tx, x, y, w, "PETA DUNIA & BIOMA", [&]() { screen = Screen::Playing; });
+
+        float mx = x + 16.0f, my = y + 54.0f, msz = h - 72.0f;
+        mapRectX = mx; mapRectY = my; mapRectSz = msz;
+        if (mapTex == 0 || mapDirty || mapBakedSeed != world.seed ||
+            std::abs(mapBakedCx - mapCx) > 0.5f || std::abs(mapBakedCz - mapCz) > 0.5f || std::abs(mapBakedZoom - mapZoom) > 0.01f) {
+            RebuildMapTexture(world.seed);
+        }
+        DrawBox(sh, tx, mx, my, msz, msz, CSlot(), CGold());
+        DrawRect(sh, mapTex, mx + 2.0f, my + 2.0f, msz - 4.0f, msz - 4.0f, {1, 1, 1, 1});
+
+        // Compass cardinals around map edge
+        DrawText(sh, tx, "U", mx + msz * 0.5f, my + 4.0f, 11.0f, CGold(), 1);
+        DrawText(sh, tx, "S", mx + msz * 0.5f, my + msz - 16.0f, 11.0f, CGold(), 1);
+        DrawText(sh, tx, "B", mx + 6.0f, my + msz * 0.5f - 6.0f, 11.0f, CGold(), 0);
+        DrawText(sh, tx, "T", mx + msz - 6.0f, my + msz * 0.5f - 6.0f, 11.0f, CGold(), 2);
+
+        float span = 320.0f / std::max(0.25f, mapZoom);
+        auto toMap = [&](float wx, float wz, float& sx, float& sy) {
+            sx = mx + ((wx - mapCx) / span + 0.5f) * msz;
+            sy = my + (0.5f - (wz - mapCz) / span) * msz;
+            return sx >= mx + 4.0f && sx <= mx + msz - 4.0f && sy >= my + 4.0f && sy <= my + msz - 4.0f;
+        };
+
+        for (const auto& p : world.placed) {
+            float sx, sy;
+            if (!toMap(p.x, p.z, sx, sy)) continue;
+            if (p.id == "perahu") {
+                DrawBox(sh, tx, sx - 4.5f, sy - 4.5f, 9.0f, 9.0f, HexColor(0x4be3ff), CDark());
+            } else if (p.id == "tenda") {
+                DrawBox(sh, tx, sx - 4.5f, sy - 4.5f, 9.0f, 9.0f, HexColor(0xff9f2e), CDark());
+            } else if (p.id == "meja_kerja") {
+                DrawBox(sh, tx, sx - 3.5f, sy - 3.5f, 7.0f, 7.0f, HexColor(0xd18a49), CDark());
+            } else if (p.id == "api" || p.id == "lentera") {
+                DrawRect(sh, tx.circle, sx - 3.0f, sy - 3.0f, 6.0f, 6.0f, HexColor(0xffe066));
+            }
+        }
+        if (hasBed) {
+            float bx, by;
+            if (toMap(bedSpawn.x, bedSpawn.y, bx, by)) {
+                DrawBox(sh, tx, bx - 5.0f, by - 5.0f, 10.0f, 10.0f, CGold(), CDark(), true);
+            }
+        }
+        float px, py;
+        if (toMap(ps.x, ps.z, px, py)) {
+            float dx = std::sin(ps.ry), dy = -std::cos(ps.ry);
+            for (int k = 1; k <= 3; ++k) {
+                float txp = px + dx * (k * 4.5f), typ = py + dy * (k * 4.5f);
+                DrawRect(sh, tx.circle, txp - 2.0f, typ - 2.0f, 4.0f, 4.0f, CGold());
+            }
+            DrawBox(sh, tx, px - 5.5f, py - 5.5f, 11.0f, 11.0f, CRed(), CCream(), true);
+        }
+
+        // Right-Hand Cartography Readout, Zoom & Biome Legend
+        float rx = mx + msz + 14.0f, rw = x + w - 14.0f - rx;
+        DrawBox(sh, tx, rx, my, rw, 78.0f, CSlot(), CPanel());
+        TerrainInfo pInf = WorldGen::Info(ps.x, ps.z, world.seed);
+        char posBuf[64];
+        std::snprintf(posBuf, sizeof(posBuf), "POSISI: X %d  Z %d", int(std::round(ps.x)), int(std::round(ps.z)));
+        DrawText(sh, tx, posBuf, rx + 10.0f, my + 8.0f, 12.0f, CGold());
+        DrawText(sh, tx, std::string("Bioma: ") + BiomeNameId(pInf.biome), rx + 10.0f, my + 28.0f, 11.5f, CCream());
+        char zBuf[40];
+        std::snprintf(zBuf, sizeof(zBuf), "Zoom: %.1fx (%.0fm)", mapZoom, span);
+        DrawText(sh, tx, zBuf, rx + 10.0f, my + 48.0f, 10.5f, CAmber());
+
+        float bY = my + 86.0f, bw3 = (rw - 12.0f) / 3.0f;
+        DrawBtn(sh, tx, rx, bY, bw3, 30.0f, "Jauh -", CPanel(), CCream(), 11.5f, [&]() {
+            mapZoom = Clamp(mapZoom * 0.68f, 0.35f, 3.2f); mapDirty = true;
+        });
+        DrawBtn(sh, tx, rx + bw3 + 6.0f, bY, bw3, 30.0f, "Pusat", CAmber(), CDark(), 11.5f, [&, ps]() {
+            mapCx = ps.x; mapCz = ps.z; mapDirty = true;
+        });
+        DrawBtn(sh, tx, rx + (bw3 + 6.0f) * 2.0f, bY, bw3, 30.0f, "Dekat +", CGreen(), CDark(), 11.5f, [&]() {
+            mapZoom = Clamp(mapZoom * 1.45f, 0.35f, 3.2f); mapDirty = true;
+        });
+
+        float ly = bY + 38.0f;
+        DrawBox(sh, tx, rx, ly, rw, my + msz - ly, HexColor(0x281307), CPanel());
+        DrawText(sh, tx, "WARNA BIOMA & PENANDA", rx + 10.0f, ly + 8.0f, 11.0f, CGold());
+        struct Leg { const char* nm; Vec4 c; };
+        static const Leg kLegs[10] = {
+            {"Laut", HexColor(0x22789e)}, {"Pantai", HexColor(0xecd898)},
+            {"Rumput", HexColor(0x66af48)}, {"Hutan", HexColor(0x2e7e3c)},
+            {"Gugur", HexColor(0xd47c2e)}, {"Gurun", HexColor(0xe2be64)},
+            {"Salju", HexColor(0xe2eef8)}, {"Gunung", HexColor(0x908c88)},
+            {"Kamu", CRed()}, {"Tenda/Kapal", HexColor(0x4be3ff)}
+        };
+        float colW = (rw - 16.0f) * 0.5f;
+        for (int i = 0; i < 10; ++i) {
+            int col = i & 1, row = i >> 1;
+            float lx0 = rx + 10.0f + col * colW, ly0 = ly + 30.0f + row * 22.0f;
+            DrawBox(sh, tx, lx0, ly0 + 2.0f, 12.0f, 12.0f, kLegs[i].c, CDark());
+            DrawText(sh, tx, kLegs[i].nm, lx0 + 18.0f, ly0 + 1.0f, 10.5f, CCream());
+        }
+        DrawText(sh, tx, "Geser peta ke segala arah untuk eksplorasi.", rx + 10.0f, my + msz - 22.0f, 9.8f, HexColor(0xd2bfa0));
+    }
+
     void RenderConfirm(const ShaderBank& sh, const TextureBank& tx) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.65f});
         float w = 390, h = 180, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
@@ -1964,6 +2225,10 @@ private:
         }
         if (screen == Screen::WorldList || screen == Screen::Settings || screen == Screen::Help || screen == Screen::Bag) {
             ptrs[pid] = {R_SCROLL, x, y, x, y, 0, 0, hitIdx, false};
+            return;
+        }
+        if (screen == Screen::Map && x >= mapRectX && x <= mapRectX + mapRectSz && y >= mapRectY && y <= mapRectY + mapRectSz) {
+            ptrs[pid] = {R_MAP_PAN, x, y, x, y};
             return;
         }
         if (hitIdx >= 0) {

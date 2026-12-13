@@ -54,6 +54,13 @@ struct Chunk {
     std::vector<WorldObject> objs;
 };
 
+struct ArrowProj {
+    Vec3 pos{}, vel{};
+    float age = 0.0f;
+    bool stuck = false;
+    int damage = 8;
+};
+
 class World {
 public:
     static constexpr int ChunkSize = 16;
@@ -62,6 +69,7 @@ public:
     std::vector<PlacedObj> placed;
     std::vector<WorldDrop> drops;
     std::vector<FallingTree> falling;
+    std::vector<ArrowProj> arrows;
     std::vector<Particle> embers, smoke;
 
     std::string ghostId;
@@ -81,6 +89,7 @@ public:
         placed.clear();
         drops.clear();
         falling.clear();
+        arrows.clear();
         embers.clear();
         smoke.clear();
         ghostId.clear();
@@ -267,9 +276,11 @@ public:
             float d = std::sqrt((p.x - pos.x)*(p.x - pos.x) + (p.z - pos.z)*(p.z - pos.z));
             if (p.id == "api" && !p.isOut && d < 7.0f) h += 16.0f * std::pow(1.0f - d / 7.0f, 1.2f);
             else if (p.id == "obor" && !p.isOut && d < 3.0f) h += 3.0f * (1.0f - d / 3.0f);
+            else if (p.id == "lentera" && d < 3.5f) h += 3.5f * (1.0f - d / 3.5f);
             else if (p.id == "tenda" && d < 3.6f) h += 4.0f;
         }
         if (heldId == "obor") h += 1.5f;
+        else if (heldId == "lentera") h += 1.8f;
         return h;
     }
 
@@ -317,6 +328,8 @@ public:
                 if ((nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.72f * 0.72f && y < p.y + 0.75f) return false;
             } else if (p.id == "obor") {
                 if ((nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.30f * 0.30f && y < p.y + 1.35f) return false;
+            } else if (p.id == "lentera") {
+                if ((nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.28f * 0.28f && y < p.y + 0.60f) return false;
             } else if (p.id == "meja_kerja") {
                 float sy = std::sin(p.ry), cy = std::cos(p.ry);
                 float dx = nx - p.x, dz = nz - p.z;
@@ -385,9 +398,9 @@ public:
                 }
             }
             for (const auto& p : placed) {
-                if (p.id == "api" || p.id == "obor" || p.id == "meja_kerja") {
-                    float minR = (p.id == "api") ? 0.75f : (p.id == "obor" ? 0.33f : 0.86f);
-                    float maxH = (p.id == "api") ? 0.75f : (p.id == "obor" ? 1.35f : 0.82f);
+                if (p.id == "api" || p.id == "obor" || p.id == "lentera" || p.id == "meja_kerja") {
+                    float minR = (p.id == "api") ? 0.75f : (p.id == "obor" ? 0.33f : (p.id == "lentera" ? 0.28f : 0.86f));
+                    float maxH = (p.id == "api") ? 0.75f : (p.id == "obor" ? 1.35f : (p.id == "lentera" ? 0.60f : 0.82f));
                     if (y >= p.y + maxH) continue;
                     float ox = x - p.x, oz = z - p.z;
                     float d2 = ox * ox + oz * oz;
@@ -670,18 +683,22 @@ public:
         stepP(smoke);
     }
 
-    void FillPointLights(const Vec3& refPos, Vec4 outPts[4], Vec3 outCols[4]) const {
+    void FillPointLights(const Vec3& refPos, Vec4 outPts[4], Vec3 outCols[4], const Vec3* heldLightPos = nullptr, float heldLightPower = 0.0f) const {
         for (int i = 0; i < 4; ++i) { outPts[i] = {0,0,0,0}; outCols[i] = {0,0,0}; }
         struct Cand { float d2; Vec4 pt; Vec3 col; };
         std::vector<Cand> cands;
+        if (heldLightPos && heldLightPower > 0.05f) {
+            cands.push_back({0.0f, {heldLightPos->x, heldLightPos->y, heldLightPos->z, heldLightPower}, {1.0f, 0.76f, 0.34f}});
+        }
         for (const auto& p : placed) {
-            if (p.isOut) continue;
-            if (p.id != "api" && p.id != "obor") continue;
+            bool isLantern = (p.id == "lentera");
+            if (!isLantern && p.isOut) continue;
+            if (p.id != "api" && p.id != "obor" && !isLantern) continue;
             float d2 = (p.x - refPos.x)*(p.x - refPos.x) + (p.z - refPos.z)*(p.z - refPos.z);
             if (d2 > 400.0f) continue;
-            float I = (p.id == "api") ? 2.4f * (0.4f + 0.6f * p.fuel) : 1.3f;
-            Vec3 col = (p.id == "api") ? Vec3{1.0f, 0.58f, 0.22f} : Vec3{1.0f, 0.70f, 0.32f};
-            cands.push_back({d2, {p.x, p.y + (p.id == "api" ? 0.9f : 1.45f), p.z, I}, col});
+            float I = isLantern ? 1.9f : ((p.id == "api") ? 2.4f * (0.4f + 0.6f * p.fuel) : 1.3f);
+            Vec3 col = (p.id == "api") ? Vec3{1.0f, 0.58f, 0.22f} : (isLantern ? Vec3{1.0f, 0.80f, 0.38f} : Vec3{1.0f, 0.70f, 0.32f});
+            cands.push_back({d2, {p.x, p.y + (p.id == "api" ? 0.9f : isLantern ? 0.35f : 1.45f), p.z, I}, col});
         }
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
         for (int i = 0; i < 4 && i < int(cands.size()); ++i) { outPts[i] = cands[i].pt; outCols[i] = cands[i].col; }

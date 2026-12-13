@@ -250,6 +250,38 @@ public:
             mb.AddCylinder({0,-0.02f,-0.05f}, {0,0,1}, 0.18f, 0.024f, 0.024f, 7, leather);
             mb.AddBox(Mat4::TRS({0,0,0.12f}, Quat::Identity(), {0.22f,0.04f,0.04f}), gold);
             mb.AddBox(Mat4::TRS({0,0,0.42f}, Quat::Identity(), {0.025f,0.07f,0.54f}), steel);
+        } else if (id == "tombak") {
+            mb.AddCylinder({0,-0.02f,-0.25f}, {0,0,1}, 1.18f, 0.022f, 0.020f, 7, wood);
+            mb.AddCylinder({0,-0.02f,0.92f}, {0,0,1}, 0.24f, 0.045f, 0.004f, 4, HexColor(0xb8c0cc));
+            mb.AddBox(Mat4::TRS({0,-0.02f,0.88f}, Quat::Identity(), {0.055f,0.055f,0.04f}), gold);
+        } else if (id == "busur") {
+            for (int k = -4; k <= 4; ++k) {
+                float u = float(k) / 4.0f;
+                float zOff = 0.08f + (1.0f - u * u) * 0.16f;
+                mb.AddBox(Mat4::TRS({0, u * 0.42f, zOff}, Quat::EulerDeg(-u * 26.0f, 0, 0), {0.032f, 0.12f, 0.045f}), wood);
+            }
+            mb.AddCylinder({0,-0.42f,0.08f}, {0,1,0}, 0.84f, 0.007f, 0.007f, 5, HexColor(0xf0ece0));
+        } else if (id == "anak_panah") {
+            mb.AddCylinder({0,0,-0.10f}, {0,0,1}, 0.56f, 0.014f, 0.014f, 6, wood);
+            mb.AddCylinder({0,0,0.45f}, {0,0,1}, 0.12f, 0.032f, 0.004f, 4, HexColor(0xb8c2d0));
+            mb.AddBox(Mat4::TRS({0,0,-0.08f}, Quat::Identity(), {0.07f,0.012f,0.12f}), HexColor(0xeee8d8));
+        } else if (id == "teropong") {
+            mb.AddCylinder({0,0,0.02f}, {0,0,1}, 0.24f, 0.036f, 0.042f, 10, HexColor(0x9c5a2c));
+            mb.AddCylinder({0,0,0.24f}, {0,0,1}, 0.18f, 0.045f, 0.052f, 10, HexColor(0xc88836));
+            mb.AddCylinder({0,0,0.41f}, {0,0,1}, 0.04f, 0.056f, 0.056f, 10, gold);
+            mb.AddCylinder({0,0,0.44f}, {0,0,1}, 0.015f, 0.044f, 0.044f, 10, HexColor(0x52d8f0));
+        } else if (id == "peta") {
+            mb.AddBox(Mat4::TRS({0,0.01f,0.12f}, Quat::EulerDeg(25,0,0), {0.26f,0.02f,0.22f}), HexColor(0xdcc696));
+            mb.AddCylinder({-0.14f,0.02f,0.12f}, {0,0,1}, 0.22f, 0.020f, 0.020f, 7, wood);
+            mb.AddCylinder({ 0.14f,0.02f,0.12f}, {0,0,1}, 0.22f, 0.020f, 0.020f, 7, wood);
+        } else if (id == "kompas") {
+            mb.AddCylinder({0,0,0.08f}, {0,1,0}, 0.035f, 0.095f, 0.095f, 12, gold);
+            mb.AddCylinder({0,0.02f,0.08f}, {0,1,0}, 0.025f, 0.078f, 0.078f, 12, HexColor(0xf4eee0));
+            mb.AddBox(Mat4::TRS({0,0.04f,0.10f}, Quat::Identity(), {0.016f,0.01f,0.07f}), HexColor(0xd8322a));
+        } else if (id == "lentera") {
+            mb.AddBox(Mat4::TRS({0,-0.04f,0.10f}, Quat::Identity(), {0.14f,0.04f,0.14f}), HexColor(0x2d2d34));
+            mb.AddBox(Mat4::TRS({0,0.06f,0.10f}, Quat::Identity(), {0.10f,0.16f,0.10f}), HexColor(0xffbe46));
+            mb.AddBox(Mat4::TRS({0,0.16f,0.10f}, Quat::Identity(), {0.15f,0.035f,0.15f}), gold);
         } else if (id == "gelas" || id == "gelasA") {
             mb.AddCylinder({0,-0.05f,0.06f}, {0,1,0}, 0.10f, 0.044f, 0.048f, 10, HexColor(id == "gelas" ? 0xf4f3ef : 0xbfe3f5));
             if (id == "gelasA") mb.AddCylinder({0,-0.03f,0.06f}, {0,1,0}, 0.07f, 0.04f, 0.043f, 10, HexColor(0x4aa3f0));
@@ -279,7 +311,8 @@ public:
                          float boatWheelAngle, bool rodOverride, bool rodTwoHand, bool rodLegs, bool rodSpinePose,
                          const Quat& olSpine, const Quat& olArmR, const Quat& olForeR,
                          const Quat& olArmL, const Quat& olForeL, float olKneeDeg,
-                         bool firstPerson = false, float camPitch = 0.0f) {
+                         bool firstPerson = false, float camPitch = 0.0f,
+                         bool spyglass = false, float bowCharge = 0.0f) {
         if (swingT > 0) swingT = std::max(0.0f, swingT - dt);
         if (hitT > 0) hitT = std::max(0.0f, hitT - dt);
         if (jumpT > 0) jumpT = std::max(0.0f, jumpT - dt);
@@ -295,7 +328,7 @@ public:
         std::string target = "Idle_Loop";
         float speed = 1.0f, fade = 0.14f;
         float sp = s.sl > 0.0f ? s.slsp : (busy || s.sit) ? 0.0f : s.mv;
-        bool isTool = heldId == "kapak" || heldId == "beliung" || heldId == "pedang" || heldId == "pedangB";
+        bool isTool = heldId == "kapak" || heldId == "beliung" || heldId == "pedang" || heldId == "pedangB" || heldId == "tombak";
         bool hasHeld = !heldId.empty() && heldId.rfind("pancing", 0) != 0;
 
         if (s.hp <= 0.0f) { target = "Death01"; speed = 1.0f; fade = 0.12f; }
@@ -456,6 +489,18 @@ public:
             curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(ax, 0, -4.0f), ly);
             curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(ex, 0, 0), ly);
             curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(ex, 0, 0), ly);
+        }
+
+        // Spyglass & Bow draw aim poses
+        if (spyglass && s.sl <= 0.0f && s.hp > 0.0f) {
+            curPose.rot[B_ARM_R]  = Quat::EulerDeg(-98.0f + Clamp(camPitch * kRad2Deg * 0.55f, -24.0f, 24.0f), 14.0f, 16.0f);
+            curPose.rot[B_FORE_R] = Quat::EulerDeg(-92.0f, -10.0f, 0);
+        } else if (bowCharge > 0.001f && s.sl <= 0.0f && s.hp > 0.0f) {
+            float pt = Clamp(camPitch * kRad2Deg * 0.6f, -32.0f, 32.0f);
+            curPose.rot[B_ARM_L]  = Quat::EulerDeg(-88.0f + pt, -10.0f, 4.0f);
+            curPose.rot[B_FORE_L] = Quat::EulerDeg(-14.0f, 0, 0);
+            curPose.rot[B_ARM_R]  = Quat::EulerDeg(-82.0f + pt, 14.0f, -18.0f);
+            curPose.rot[B_FORE_R] = Quat::EulerDeg(-64.0f - 52.0f * bowCharge, -22.0f, 0);
         }
 
         // Fishing rod / Leap / Show bone overlay

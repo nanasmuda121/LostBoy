@@ -55,14 +55,14 @@ jobs:
           name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Smooth Boat Deck Boarding & Rock Walk-Off Fix: jumping from water/shore lands cleanly onto the boat deck (stand & fish freely on the boat) and walking down off boulders/ore/bushes never snags
-            - Dedicated Round Hand Interact Button: floating circular hand action button (`NAIK KAPAL`, `MEJA 3x3`, `TIDUR`, `NAIK KUDA`) cleanly separates object interactions from the attack/tool button
-            - Real Mirror-Like Planar Ocean Reflection (`u_reflTex`, High & Ultra): calm water reflects sky, clouds, mountains, trees, remodeled cruiser boat, animals, & player like crystal glass while storm ripples break the reflection naturally
-            - Authentic Warm Wood & Gold UI/UX + Custom HUD Layout Editor: restored classic golden-yellow & warm brown colors across the redesigned UI, plus draggable/resizable Custom HUD controls in Settings
-            - Fishing Character Fix: bound VAO properly in dynamic mesh updates (`GPUMesh::UpdateDynamic`) so casting a fishing rod never hides or corrupts the character model
-            - Proportional Horizontal Slide-Steer & Moving-Only Rudder: slide left/right for gentle to sharp boat turns (never spins in place when stopped or anchored) paired with the classic vertical GAS throttle lever
-            - Realistic Flaming Sword Effect (volumetric blade fire plumes + ember sparks) & Emerald-Green Cutting-Edge Aura on Axe blade (`mata pisau`, High & Ultra)
-            - True 3D Armor Limb Replacement: equipping Helmet, Vest/Chestplate, Greaves, or Boots replaces that base character body part cleanly with the un-squashed original 3D Knight Armor model (zero clipping, hands & bare slots preserved)
+            - Craftable World & Biome Map (`peta`): crafting or carrying a Map reveals a top-right Map icon button displaying live terrain islands, biome colors, zoom/pan controls, player arrow, boats, tents, workbenches, and spawn markers
+            - New Exploration & Combat Gear (Minecraft-inspired):
+              · Spyglass (`teropong`): hold Action for smooth 4x telescopic zoom with brass aperture vignette & pan-aiming
+              · Bow & Arrows (`busur` + `anak_panah`): hold to draw & charge, release to fire gravity-arc 3D arrows at wildlife or zombies
+              · Storm Lantern (`lentera`): rainproof placeable & handheld light source + warmth
+              · Iron Spear (`tombak`): long-reach melee spear (`4.6m` reach)
+              · Rimba Compass (`kompas`): live distance & cardinal direction back to tent spawn
+            - Smooth Boat Deck Boarding & Rock Walk-Off, Warm Wood & Gold UI + Custom HUD Layout Editor, Fishing VAO Fix, Planar Water Reflections, & True 3D Armor Limb Replacement
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

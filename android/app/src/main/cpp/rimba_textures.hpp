@@ -939,6 +939,58 @@ private:
             r.Rect(0x523117, 15, 14, 2, 12);
             r.Rect(0xc8cbd6, 9, 17, 4, 6); r.Rect(0xc8cbd6, 20, 16, 4, 4);
         });
+        MakeIcon("teropong", [](PixelCanvas& r) {
+            r.Line(6, 26, 23, 9, 0x9c5a2c, 5);
+            r.Line(12, 20, 26, 6, 0xc88836, 4);
+            r.Rect(0xf2c648, 8, 22, 4, 4); r.Rect(0xf2c648, 16, 14, 4, 4);
+            r.Disc(25, 7, 3.6f, 3.6f, 0x62d6e8);
+            r.Rect(0xd8f8ff, 24, 5, 2, 2);
+        });
+        MakeIcon("busur", [](PixelCanvas& r) {
+            for (int i = -10; i <= 10; ++i) {
+                float u = float(i) / 10.0f;
+                int x = int(8 + (1.0f - u * u) * 14.0f);
+                int y = 16 + i;
+                r.Rect(0x6e3a1c, x, y, 3, 2);
+            }
+            r.Line(9, 6, 9, 26, 0xe8e0d0, 1);
+            r.Rect(0xc89a56, 20, 14, 4, 4);
+        });
+        MakeIcon("anak_panah", [](PixelCanvas& r) {
+            r.Line(6, 26, 23, 9, 0x8b5a2b, 2);
+            r.Disc(24, 8, 3.2f, 3.2f, 0xa8b2be);
+            r.Rect(0xd0d8e2, 24, 6, 4, 3);
+            r.Rect(0xeae4d6, 4, 23, 5, 5); r.Rect(0xd05848, 5, 24, 3, 3);
+        });
+        MakeIcon("tombak", [](PixelCanvas& r) {
+            r.Line(5, 27, 22, 10, 0x7c4b22, 2);
+            r.Line(21, 11, 27, 5, 0xa2aab8, 4);
+            r.Rect(0xdce2ec, 25, 4, 3, 3);
+            r.Rect(0xd99b38, 19, 11, 3, 3);
+        });
+        MakeIcon("lentera", [](PixelCanvas& r) {
+            r.Rect(0x2d2d34, 10, 4, 12, 3);
+            r.Rect(0x7c5c2e, 8, 7, 16, 4);
+            r.Rect(0xffb838, 10, 11, 12, 12);
+            r.Rect(0xfff09a, 12, 13, 8, 7);
+            r.Rect(0x2d2d34, 8, 11, 2, 12); r.Rect(0x2d2d34, 22, 11, 2, 12);
+            r.Rect(0x2d2d34, 8, 23, 16, 5);
+        });
+        MakeIcon("peta", [](PixelCanvas& r) {
+            r.Rect(0xdcc696, 5, 5, 22, 22);
+            r.Rect(0x5292b8, 7, 7, 18, 18);
+            r.Disc(16, 15, 6.2f, 5.5f, 0x5ca642);
+            r.Disc(15, 16, 4.0f, 3.5f, 0x2f7536);
+            r.Rect(0xe24238, 14, 14, 3, 3);
+            r.Rect(0x8c5a2b, 5, 4, 22, 2); r.Rect(0x8c5a2b, 5, 26, 22, 2);
+        });
+        MakeIcon("kompas", [](PixelCanvas& r) {
+            r.Disc(16, 16, 10.5f, 10.5f, 0x8b6a2c);
+            r.Disc(16, 16, 8.2f, 8.2f, 0xf2ead6);
+            r.Line(16, 16, 21, 10, 0xd8322a, 2);
+            r.Line(16, 16, 11, 22, 0x3a4858, 2);
+            r.Rect(0xf6cf63, 15, 15, 2, 2);
+        });
         // knight_armor -> blackened forged iron plate & steel highlights!
         MakeIcon("helm_besi", [](PixelCanvas& r) {
             r.Disc(16, 15, 9, 10, 0x3a383a);
