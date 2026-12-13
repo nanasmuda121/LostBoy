@@ -211,6 +211,12 @@ struct Mat4 {
         r.m[14] = -(zf + zn) / (zf - zn);
         return r;
     }
+    static Mat4 ReflectY(float y0) {
+        Mat4 r = Identity();
+        r.m[5] = -1.0f;
+        r.m[13] = 2.0f * y0;
+        return r;
+    }
 };
 
 struct Frustum {

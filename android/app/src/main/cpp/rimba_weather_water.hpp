@@ -322,7 +322,8 @@ public:
                 const Vec3& playerPos, const Vec3& sunDir, const Vec3& sunCol, const Vec3& hor, const Vec3& zen,
                 const Vec3& fogCol, float fogN, float fogF, float dayL, int gfx, float waveTime,
                 const BoatShaderInfo* boats4, int boatCount,
-                const Mat4& lightVP = Mat4::Identity(), GLuint shadowTex = 0, int shadowRes = 1024, bool useShadows = false) {
+                const Mat4& lightVP = Mat4::Identity(), GLuint shadowTex = 0, int shadowRes = 1024, bool useShadows = false,
+                GLuint reflTex = 0, int viewW = 1280, int viewH = 720, bool useRefl = false) {
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
@@ -342,6 +343,8 @@ public:
         sh.water.SetF1("u_quality", float(gfx));
         sh.water.SetF1("u_aces", gfx >= 3 ? 1.0f : 0.0f);
         sh.water.SetF1("u_useShadow", (useShadows && gfx >= 2 && shadowTex != 0) ? 1.0f : 0.0f);
+        sh.water.SetF1("u_useRefl", (useRefl && gfx >= 2 && reflTex != 0) ? 1.0f : 0.0f);
+        sh.water.SetV2("u_screen", float(std::max(1, viewW)), float(std::max(1, viewH)));
         sh.water.SetF1("u_shSize", float(shadowRes));
         sh.water.SetV3("u_plPos", playerPos);
         sh.water.SetV3("u_camPos", camPos);
@@ -373,6 +376,9 @@ public:
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, (useShadows && gfx >= 2 && shadowTex != 0) ? shadowTex : tx.white);
         sh.water.SetI1("u_shadowMap", 2);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, (useRefl && gfx >= 2 && reflTex != 0) ? reflTex : tx.white);
+        sh.water.SetI1("u_reflTex", 3);
         glDisable(GL_CULL_FACE);
         waterMesh.Draw();
         glEnable(GL_CULL_FACE);

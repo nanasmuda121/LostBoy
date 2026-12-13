@@ -55,10 +55,11 @@ jobs:
           name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Total Original Visual & Physics Overhaul: retextured terrain (grass, rock strata, desert sand, alpine snow), 3 distinct bark styles (oak, birch, puzzle-pine), remade leaf/needle cards & HD 32x32 model-matched icons
-            - Remodeled 3D World Assets: sculpted multi-boulder granite rocks, crystal copper ore veins, reworked oak/birch/autumn/spruce trees, and sport-cruiser fishing trawler boat
-            - Dynamic Water Physics & Coastal Surf: calm glassy water in clear weather transitioning smoothly to heavy rolling ocean swells during storms, undulating breaking beach surf waves (`ombak pesisir`), and real PCF character/world shadows cast onto water (High & Ultra)
-            - Creative vs Survival Mode: choose Survival or Kreatif (Kebal + full `SEMUA ITEM` catalog) on new world creation, faster sprint speed, balanced Zombies (`14 HP`), & fixed open-stern boat dismount/hull jump-out collision
+            - Real Mirror-Like Planar Ocean Reflection (`u_reflTex`, High & Ultra): calm water reflects sky, clouds, mountains, trees, remodeled cruiser boat, animals, & player like crystal glass while storm ripples break the reflection naturally
+            - Original Obsidian-Slate & Coastal Teal UI/UX Overhaul: side-docked panoramic menu, sleek top-left vital capsule, top-center telemetry pill, dark-glass hotbar/modals — 100% distinct from the web version
+            - Easy Arrow-Click Boat Steering (`◀ KIRI` / `▶ KANAN` & `+ MAJU` / `STOP` / `- MUNDUR`) with smooth responsive heading response at all speeds
+            - Realistic Flaming Sword Effect (volumetric blade fire plumes + ember sparks) & Emerald-Green Cutting-Edge Aura on Axe blade (`mata pisau`, High & Ultra)
+            - Re-tailored Per-Bone Knight Armor fit (`helm_besi`, `baju_besi`, `celana_besi`, `sepatu_besi`) fitted cleanly to Boy & Girl proportions + balanced sprint & horseback speeds
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -340,9 +340,9 @@ public:
                 e.y = ps.y;
                 e.z = ps.z;
                 e.ry = ps.ry;
-                e.speed = ps.mv * (ps.runNow ? 9.5f : 5.2f);
+                e.speed = ps.mv * (ps.runNow ? 7.6f : 4.6f);
                 e.moving = ps.mv > 0.12f;
-                e.walkPhase += dt * (e.moving ? (4.5f + ps.mv * (ps.runNow ? 7.5f : 4.2f)) : 1.5f);
+                e.walkPhase += dt * (e.moving ? (4.0f + ps.mv * (ps.runNow ? 6.2f : 3.8f)) : 1.5f);
                 e.grazeAmt = 0.0f;
                 continue;
             }
@@ -419,7 +419,7 @@ public:
                 if (e.fleeing) {
                     e.stateTimer -= dt;
                     wantMove = true;
-                    targetSpd = (e.type == EntityType::Horse) ? 6.4f : (e.type == EntityType::Chicken ? 3.8f : 4.2f);
+                    targetSpd = (e.type == EntityType::Horse) ? 5.0f : (e.type == EntityType::Chicken ? 3.8f : 4.2f);
                     if (e.stateTimer <= 0.0f) e.fleeing = false;
                 } else if (e.type == EntityType::Chicken && pd < 5.5f * sneakFactor && ps.mv > 0.3f) {
                     e.fleeing = true;
@@ -439,7 +439,7 @@ public:
                         }
                     }
                     wantMove = e.moving;
-                    targetSpd = wantMove ? (e.type == EntityType::Horse ? 2.4f : 1.35f) : 0.0f;
+                    targetSpd = wantMove ? (e.type == EntityType::Horse ? 1.95f : 1.35f) : 0.0f;
                     e.grazeAmt = Lerp(e.grazeAmt, wantMove ? 0.0f : 1.0f, std::min(1.0f, dt * 4.0f));
                 }
             }

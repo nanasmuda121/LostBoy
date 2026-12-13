@@ -202,6 +202,7 @@ uniform float u_useTex;
 uniform float u_useShadow;
 uniform float u_shSize;
 uniform float u_aces;
+uniform float u_reflClip;
 uniform float u_time;
 uniform float u_day;
 uniform float u_wetDark;
@@ -236,6 +237,7 @@ float SampleShadow(vec3 sc, vec3 nrm) {
 }
 
 void main() {
+    if (u_reflClip > 0.5 && v_wp.y < -0.37) discard;
     vec3 n = normalize(v_nrm);
     vec3 baseCol = v_col.rgb * u_wetDark;
 
@@ -345,6 +347,7 @@ uniform float u_hasTex;
 uniform float u_useShadow;
 uniform float u_shSize;
 uniform float u_aces;
+uniform float u_reflClip;
 uniform vec4 u_tint;
 uniform vec3 u_emissive;
 uniform vec3 u_sunDir;
@@ -378,6 +381,7 @@ float SampleShadow(vec3 sc, vec3 nrm) {
 }
 
 void main() {
+    if (u_reflClip > 0.5 && v_wp.y < -0.37) discard;
     vec3 n = normalize(v_nrm);
     vec4 base = v_col * u_tint;
     if (u_hasTex > 0.5) base *= texture(u_tex, v_uv);
@@ -463,6 +467,7 @@ uniform float u_alphaCut;
 uniform float u_useShadow;
 uniform float u_shSize;
 uniform float u_aces;
+uniform float u_reflClip;
 uniform vec4 u_tint;
 uniform vec3 u_emissive;
 uniform vec3 u_sunDir;
@@ -496,6 +501,7 @@ float SampleShadow(vec3 sc, vec3 nrm) {
 }
 
 void main() {
+    if (u_reflClip > 0.5 && v_wp.y < -0.37) discard;
     vec3 n = normalize(v_nrm);
     if (!gl_FrontFacing) n = -n;
     vec4 base = v_col * u_tint;
@@ -592,6 +598,7 @@ uniform float u_hasTex;
 uniform float u_useShadow;
 uniform float u_shSize;
 uniform float u_aces;
+uniform float u_reflClip;
 uniform vec3 u_sunDir;
 uniform vec3 u_sunCol;
 uniform vec3 u_ambCol;
@@ -615,6 +622,7 @@ float SampleFoliageShadow(vec3 sc) {
 }
 
 void main() {
+    if (u_reflClip > 0.5 && v_wp.y < -0.37) discard;
     vec4 base = v_col;
     if (u_hasTex > 0.5) base *= texture(u_tex, v_uv);
     if (base.a < 0.34) discard;
@@ -704,12 +712,15 @@ in float v_dist;
 
 uniform sampler2D u_normalTex;
 uniform sampler2D u_shadowMap;
+uniform sampler2D u_reflTex;
 uniform float u_time;
 uniform float u_storm;
 uniform float u_day;
 uniform float u_quality;
 uniform float u_aces;
 uniform float u_useShadow;
+uniform float u_useRefl;
+uniform vec2 u_screen;
 uniform float u_shSize;
 uniform vec3 u_plPos;
 uniform vec3 u_camPos;
@@ -814,11 +825,20 @@ void main() {
     vec3 shal = vec3(0.11, 0.56, 0.60) * (0.20 + 0.80 * u_day);
     vec3 body = mix(shal, deep, clamp((1.0 - ndv) * 0.65 + depK * 0.55, 0.0, 1.0));
     body *= mix(0.38, 1.0, sh);
-    vec3 skyLit = sky * mix(0.62, 1.0, sh);
+
+    // Mirror-like Planar Water Reflection (sky, clouds, islands, trees, boat & character!) on High & Ultra
+    vec2 screenUV = gl_FragCoord.xy / max(vec2(1.0), u_screen);
+    float calmMirror = 1.0 - clamp(u_storm * 0.42, 0.0, 0.85);
+    float distScale = mix(0.012, 0.075, clamp(u_storm * 0.45, 0.0, 1.0));
+    vec2 reflUV = clamp(screenUV + vec2(n.x * distScale, n.z * distScale * 0.65 + abs(n.x) * distScale * 0.25), vec2(0.005), vec2(0.995));
+    vec3 mirrorCol = (u_useRefl > 0.5 && !fromBelow) ? texture(u_reflTex, reflUV).rgb : sky;
+    vec3 reflEnv = mix(sky, mirrorCol, u_useRefl * 0.94);
+    float mirrorF = (u_useRefl > 0.5) ? clamp(max(F, calmMirror * 0.50 * (0.65 + 0.35 * (1.0 - ndv))), 0.10, 0.96) : F;
+    vec3 skyLit = reflEnv * mix(0.68, 1.0, sh);
 
     vec3 col = fromBelow ? mix(vec3(0.20, 0.62, 0.80) * (0.3 + 0.7 * u_day), sky, 0.45 + 0.35 * ndv)
-                         : (mix(body, skyLit, F) + u_sunCol * sp * mix(0.08, 1.0, sh));
-    float baseAl = mix(0.32, 0.94, max(depK * 0.72, F));
+                         : (mix(body, skyLit, mirrorF) + u_sunCol * sp * mix(0.08, 1.0, sh));
+    float baseAl = mix(0.32, 0.94, max(depK * 0.72, mirrorF));
     float al = fromBelow ? mix(0.32, 0.78, F) : clamp(baseAl + sp * 0.18 * sh, 0.0, 1.0);
 
     // Coastal breaking shore waves (ombak pesisir) + lace surf foam
@@ -941,25 +961,28 @@ uniform float u_width;
 uniform float u_height;
 uniform float u_seed;
 uniform float u_time;
+uniform vec3 u_up;
 out vec2 v_uv;
 void main() {
     float s = clamp(a_uv.y, 0.0, 1.0);
     float taper = mix(1.0, 0.45, s);
     float sw = sin(u_time * 2.7 + u_seed + s * 3.1) * 0.16 + sin(u_time * 5.1 + u_seed * 1.7 + s * 5.3) * 0.09;
+    vec3 upAx = (dot(u_up, u_up) > 0.01) ? normalize(u_up) : vec3(0.0, 1.0, 0.0);
     vec3 wp = u_origin + u_camRight * ((a_pos.x * taper + sw * s * s) * u_width)
-                       + vec3(0.0, s * u_height * (1.0 + 0.06 * sin(u_time * 9.0 + u_seed)), 0.0);
+                       + upAx * (s * u_height * (1.0 + 0.06 * sin(u_time * 9.0 + u_seed)));
     v_uv = a_uv;
     gl_Position = u_vp * vec4(wp, 1.0);
 }
 )";
 
-    // Volumetric 2-octave FBM billowing flame matching FF (script.js:863-865)
+    // Volumetric 2-octave FBM billowing flame + Emerald Weapon Blade Aura mode
     static constexpr const char* kFlameFS = R"(#version 300 es
 precision highp float;
 in vec2 v_uv;
 uniform float u_seed;
 uniform float u_time;
 uniform float u_intensity;
+uniform float u_style; // 0 = fire/flame, 1 = emerald green blade aura
 out vec4 fragColor;
 float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float n2(vec2 p) {
@@ -983,9 +1006,16 @@ void main() {
     float base = smoothstep(0.0, 0.1, y);
     float I = body * tip * base * (0.55 + 0.9 * n1);
     if (I < 0.02) discard;
-    vec3 c = mix(vec3(0.75, 0.08, 0.0), vec3(1.0, 0.42, 0.05), smoothstep(0.0, 0.35, I));
-    c = mix(c, vec3(1.0, 0.78, 0.25), smoothstep(0.3, 0.75, I));
-    c = mix(c, vec3(1.0, 0.97, 0.75), smoothstep(0.75, 1.15, I) * (1.0 - y));
+    vec3 c;
+    if (u_style > 0.5) {
+        c = mix(vec3(0.03, 0.42, 0.12), vec3(0.14, 0.92, 0.36), smoothstep(0.0, 0.35, I));
+        c = mix(c, vec3(0.45, 1.0, 0.68), smoothstep(0.3, 0.75, I));
+        c = mix(c, vec3(0.84, 1.0, 0.92), smoothstep(0.75, 1.15, I) * (1.0 - y));
+    } else {
+        c = mix(vec3(0.75, 0.08, 0.0), vec3(1.0, 0.42, 0.05), smoothstep(0.0, 0.35, I));
+        c = mix(c, vec3(1.0, 0.78, 0.25), smoothstep(0.3, 0.75, I));
+        c = mix(c, vec3(1.0, 0.97, 0.75), smoothstep(0.75, 1.15, I) * (1.0 - y));
+    }
     fragColor = vec4(c * u_intensity, clamp(I * 1.35, 0.0, 1.0));
 }
 )";

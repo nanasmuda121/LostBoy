@@ -529,9 +529,32 @@ class Boats {
 public:
     float wheelAngle = 0, throttle = 0, speed = 0, waveTime = 0;
     bool anchored = false, wheelDown = false;
-    float bsT = 0, chugT = 0;
+    int steerDir = 0; // -1 = Left arrow, 0 = Center, +1 = Right arrow
+    float steerPulseT = 0, bsT = 0, chugT = 0;
 
-    void Reset() { wheelAngle = throttle = speed = 0; anchored = wheelDown = false; }
+    void Reset() { wheelAngle = throttle = speed = 0; anchored = wheelDown = false; steerDir = 0; steerPulseT = 0; }
+
+    void NudgeSteer(int dir) {
+        steerDir = (dir > 0) ? 1 : (dir < 0 ? -1 : 0);
+        if (steerDir != 0) {
+            steerPulseT = 0.24f;
+            wheelAngle = Clamp(wheelAngle + float(steerDir) * 0.95f, -2.4f, 2.4f);
+        }
+    }
+
+    void StepThrottle(int delta) {
+        if (delta == 0) { throttle = 0.0f; return; }
+        anchored = false;
+        if (delta > 0) {
+            if (throttle < -0.1f) throttle = 0.0f;
+            else if (throttle < 0.25f) throttle = 0.55f;
+            else throttle = 1.0f;
+        } else {
+            if (throttle > 0.7f) throttle = 0.55f;
+            else if (throttle > 0.1f) throttle = 0.0f;
+            else throttle = -0.4f;
+        }
+    }
 
     void Board(PlacedObj& b, int idx, PlayerState& s, RimbaAudio& audio, std::string& toast) {
         s.sit = false; s.sitA = 0;
@@ -540,7 +563,7 @@ public:
         s.sw = false; s.air = false; s.vy = 0;
         Reset();
         audio.Play("place");
-        toast = "Naik kapal. Putar kemudi, tarik tuas gas.";
+        toast = "Naik kapal! Klik panah ◀ / ▶ untuk belok & ▲ Maju.";
     }
 
     void Dismount(World& world, PlayerState& s, RimbaAudio& audio, std::string& toast) {
@@ -585,9 +608,15 @@ public:
         if (s.boatIdx < 0 || s.boatIdx >= int(world.placed.size())) return;
         PlacedObj& b = world.placed[s.boatIdx];
         constexpr float MV = 11.0f;
+        if (steerPulseT > 0.0f) steerPulseT = std::max(0.0f, steerPulseT - dt);
+        int effSteer = (steerDir != 0) ? steerDir : (steerPulseT > 0.0f ? (wheelAngle > 0.05f ? 1 : wheelAngle < -0.05f ? -1 : 0) : 0);
+        if (effSteer != 0) {
+            wheelAngle = Clamp(wheelAngle + float(effSteer) * 7.8f * dt, -2.4f, 2.4f);
+        }
+
         float steer = wheelAngle / 2.4f;
         float target = anchored ? 0.0f : (throttle >= 0.0f ? throttle * MV : throttle * MV * 0.5f);
-        float rate = anchored ? 2.5f : (std::abs(target) < std::abs(speed) ? 0.9f : 0.6f);
+        float rate = anchored ? 2.5f : (std::abs(target) < std::abs(speed) ? 0.9f : 0.65f);
         speed += (target - speed) * std::min(1.0f, dt * rate);
 
         speed -= b.bs.sl * 5.0f * dt;
@@ -599,7 +628,10 @@ public:
             outVib = 15;
         }
 
-        float nextRy = s.ry - steer * 1.05f * Clamp01(std::abs(speed) / 3.5f) * (speed < 0.0f ? -1.0f : 1.0f) * dt;
+        // Intuitive Left (-1) -> -X, Right (+1) -> +X heading response even from low speed!
+        float speedTurn = std::max(0.42f, Clamp01(std::abs(speed) / 2.2f));
+        float anchTurn = anchored ? 0.15f : 1.0f;
+        float nextRy = s.ry + steer * 1.45f * speedTurn * anchTurn * (speed < -0.25f ? -1.0f : 1.0f) * dt;
         std::string hitWhy;
         if (world.IsBoatClear(s.boatIdx, b.x, b.z, nextRy, b.y, hitWhy)) {
             s.ry = nextRy;
@@ -618,7 +650,7 @@ public:
         }
 
         s.mv = std::abs(speed) / MV;
-        if (!wheelDown) wheelAngle *= std::exp(-dt * 5.0f);
+        if (!wheelDown && steerDir == 0 && steerPulseT <= 0.0f) wheelAngle *= std::exp(-dt * 6.5f);
         if (!camDragging && std::abs(speed) > 1.0f) yaw += WrapAngle(s.ry - yaw) * std::min(1.0f, dt * 1.4f);
 
         water.EmitWake(dt, s.x, s.z, sy, cy, speed, MV, waveTime);
