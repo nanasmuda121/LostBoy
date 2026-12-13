@@ -262,6 +262,7 @@ public:
                 else if (ui.screen == RimbaUI::Screen::Playing) { ui.screen = RimbaUI::Screen::Pause; }
                 else if (ui.screen == RimbaUI::Screen::Pause || ui.screen == RimbaUI::Screen::Bag) { ui.screen = RimbaUI::Screen::Playing; }
                 else if (ui.screen == RimbaUI::Screen::Settings || ui.screen == RimbaUI::Screen::Help) { ui.screen = ui.returnFromSub; }
+                else if (ui.screen == RimbaUI::Screen::HudEdit) { SaveSys::SaveSettings(settings); ui.screen = RimbaUI::Screen::Settings; }
                 else if (ui.screen == RimbaUI::Screen::NewWorld || ui.screen == RimbaUI::Screen::WorldList) { ui.screen = RimbaUI::Screen::MainMenu; }
                 return 1;
             }

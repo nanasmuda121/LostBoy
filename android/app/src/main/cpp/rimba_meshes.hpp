@@ -88,10 +88,13 @@ struct GPUMesh {
     void UpdateDynamic(const std::vector<Vertex>& verts, const std::vector<uint32_t>& idx) {
         if (!vao) { Upload(verts, idx, true); return; }
         if (verts.empty() || idx.empty()) { indexCount = 0; return; }
+        // Bind our own VAO first so GL_ELEMENT_ARRAY_BUFFER never overwrites the previously bound mesh's VAO (e.g. player character!)
+        glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
         glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(Vertex), verts.data(), GL_DYNAMIC_DRAW);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * sizeof(uint32_t), idx.data(), GL_DYNAMIC_DRAW);
+        glBindVertexArray(0);
         indexCount = static_cast<GLsizei>(idx.size());
     }
 

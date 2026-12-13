@@ -108,9 +108,11 @@ struct FontAtlas {
 
 class RimbaUI {
 public:
-    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Playing, Pause, Bag, Death };
+    enum HudWidget { HW_JOY = 0, HW_ACT, HW_JMP, HW_RUN, HW_SIT, HW_SNK, HW_HAND, HW_HB, HW_BARS, HW_COUNT };
+    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Playing, Pause, Bag, Death, HudEdit };
     Screen screen = Screen::MainMenu;
     Screen returnFromSub = Screen::MainMenu;
+    int selHudIdx = 0;
 
     // Web-proportioned virtual space (~440p landscape mobile CSS scale)
     float virtW = 780.0f, virtH = 440.0f, uiScale = 1.0f;
@@ -228,7 +230,7 @@ public:
     }
 
     // ---- Multi-touch Pointer Router ----------------------------------
-    enum PtrRole { R_NONE, R_CAM, R_JOY, R_ACT, R_JMP, R_STEER_L, R_STEER_R, R_FISH_L, R_FISH_R, R_FISH_G, R_SCROLL, R_SLIDER };
+    enum PtrRole { R_NONE, R_CAM, R_JOY, R_ACT, R_JMP, R_STEER, R_THR, R_FISH_L, R_FISH_R, R_FISH_G, R_SCROLL, R_SLIDER, R_HUD_DRAG };
     struct ActivePtr {
         PtrRole role = R_NONE;
         float sx = 0, sy = 0, lx = 0, ly = 0;
@@ -297,10 +299,20 @@ public:
             Vec2 off{x - ap.sx, y - ap.sy};
             if (off.Len() > 54.0f) off = off * (54.0f / off.Len());
             if (ap.role == R_ACT) actBtnOff = off; else jmpBtnOff = off;
-        } else if (ap.role == R_STEER_L || ap.role == R_STEER_R) {
-            if (onBoat) { boats.steerDir = (ap.role == R_STEER_L) ? -1 : 1; boats.wheelDown = true; }
+        } else if (ap.role == R_STEER && onBoat) {
+            SetSteerAtX(x, boats);
+            boats.wheelDown = true;
+        } else if (ap.role == R_THR && onBoat) {
+            SetThrottleAtY(y, boats);
         } else if (ap.role == R_SLIDER && ap.sliderId >= 0) {
             UpdateSliderDrag(ap.sliderId, x, S);
+        } else if (ap.role == R_HUD_DRAG && ap.sliderId >= 0 && ap.sliderId < HW_COUNT) {
+            float wx, wy, ww, wh;
+            HudWidgetRect(S, ap.sliderId, wx, wy, ww, wh);
+            float minX = safeL + 4.0f, maxX = std::max(minX, virtW - safeR - ww - 4.0f);
+            float minY = safeT + 4.0f, maxY = std::max(minY, virtH - safeB - wh - 4.0f);
+            S.hudDx[ap.sliderId] += Clamp(wx + (x - ap.lx), minX, maxX) - wx;
+            S.hudDy[ap.sliderId] += Clamp(wy + (y - ap.ly), minY, maxY) - wy;
         } else if (ap.role == R_SCROLL) {
             if (!ap.moved && std::hypot(x - ap.sx, y - ap.sy) > 6.5f) ap.moved = true;
             scrollY = Clamp(scrollY - (y - ap.ly), 0.0f, std::max(0.0f, maxScroll));
@@ -317,10 +329,10 @@ public:
         if (r == R_JOY) { joyActive = false; joyX = joyY = 0; }
         else if (r == R_ACT) { actHeld = false; aimHeld = false; actBtnOff = {0,0}; if (ev.onActionUp) ev.onActionUp(); }
         else if (r == R_JMP) { jmpHeld = false; aimHeld = false; jmpBtnOff = {0,0}; }
-        else if (r == R_STEER_L || r == R_STEER_R) {
+        else if (r == R_STEER) {
             bool anySteer = false;
-            for (const auto& kv : ptrs) if (kv.second.role == R_STEER_L || kv.second.role == R_STEER_R) { anySteer = true; boats.steerDir = (kv.second.role == R_STEER_L) ? -1 : 1; }
-            if (!anySteer) { boats.steerDir = 0; boats.wheelDown = false; }
+            for (const auto& kv : ptrs) if (kv.second.role == R_STEER) anySteer = true;
+            if (!anySteer) boats.wheelDown = false;
         }
         else if (r == R_FISH_L) leftHeld = false;
         else if (r == R_FISH_R) rightHeld = false;
@@ -332,6 +344,7 @@ public:
                 if (fn) fn();
             }
         }
+        else if (r == R_HUD_DRAG) { if (ev.onSaveSettings) ev.onSaveSettings(); }
         else if (r == R_CAM) RefreshCamPointers();
     }
 
@@ -375,8 +388,8 @@ public:
 
         hitboxes.clear();
 
-        if (screen == Screen::Playing || screen == Screen::Pause || screen == Screen::Bag || screen == Screen::Death) {
-            RenderHUD(sh, tx, ps, S, inv, boats, fishing, gameT, day, wxWord);
+        if (screen == Screen::Playing || screen == Screen::Pause || screen == Screen::Bag || screen == Screen::Death || screen == Screen::HudEdit) {
+            RenderHUD(sh, tx, ps, S, inv, boats, fishing, gameT, day, wxWord, screen == Screen::HudEdit);
         }
         if (screen != Screen::Playing || cfmOpen) hitboxes.clear();
 
@@ -388,6 +401,7 @@ public:
         else if (screen == Screen::Pause) RenderPause(sh, tx, curWorldName);
         else if (screen == Screen::Bag) RenderBagModal(sh, tx, inv, ps);
         else if (screen == Screen::Death) RenderDeath(sh, tx, ps.gender);
+        else if (screen == Screen::HudEdit) RenderHudEditor(sh, tx, S);
 
         if (cfmOpen) RenderConfirm(sh, tx);
 
@@ -417,17 +431,17 @@ private:
     struct SliderHit { int id; float x, y, w, h, minV, maxV; };
     std::vector<SliderHit> sliders;
 
-    // LostBoy Original Obsidian-Slate & Coastal Teal Palette (distinct from web!)
-    static Vec4 CWood()  { return HexColor(0x131d28); }
-    static Vec4 CPanel() { return HexColor(0x1f2f40); }
-    static Vec4 CSlot()  { return HexColor(0x0c131c); }
-    static Vec4 CDark()  { return HexColor(0x080d14); }
-    static Vec4 CGold()  { return HexColor(0xf2bc54); }
-    static Vec4 CTeal()  { return HexColor(0x2fd9bc); }
-    static Vec4 CAmber() { return HexColor(0x2ea8cf); }
-    static Vec4 CRed()   { return HexColor(0xe24d58); }
-    static Vec4 CGreen() { return HexColor(0x3dd482); }
-    static Vec4 CCream() { return HexColor(0xf0f6fc); }
+    // LostBoy Authentic Warm Wood Brown & Golden Yellow Palette
+    static Vec4 CWood()  { return HexColor(0x4a220c); }
+    static Vec4 CPanel() { return HexColor(0x6b3415); }
+    static Vec4 CSlot()  { return HexColor(0x3a1a09); }
+    static Vec4 CDark()  { return HexColor(0x281307); }
+    static Vec4 CGold()  { return HexColor(0xf6cf63); }
+    static Vec4 CTeal()  { return HexColor(0xf6cf63); }
+    static Vec4 CAmber() { return HexColor(0xd9893a); }
+    static Vec4 CRed()   { return HexColor(0xe2553e); }
+    static Vec4 CGreen() { return HexColor(0x8fcf4a); }
+    static Vec4 CCream() { return HexColor(0xfff7df); }
 
     void RefreshCamPointers() {
         camDragging = false;
@@ -490,103 +504,160 @@ private:
         PushHit(x, y, w, h, std::move(onClick));
     }
 
-    // ---- Shared HUD Geometry (1:1 matching web style.css in 440p space!) ----
+    // ---- Customizable HUD Geometry (Single Source of Truth!) ----
+    static float HudSc(const SettingsData& S, int id) {
+        return Clamp(S.hudSc[id], 0.65f, 1.55f);
+    }
     Vec2 JoyCenter(const SettingsData& S) const {
-        float rad = 58.0f * Clamp(S.joy, 0.7f, 1.5f);
-        float x = S.left ? (virtW - safeR - 22.0f - rad) : (safeL + 22.0f + rad);
-        float y = virtH - safeB - 18.0f - rad;
+        float rad = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
+        float x = (S.left ? (virtW - safeR - 22.0f - rad) : (safeL + 22.0f + rad)) + S.hudDx[HW_JOY];
+        float y = (virtH - safeB - 18.0f - rad) + S.hudDy[HW_JOY];
         return {x, y};
     }
     void JoyTouchRect(const SettingsData& S, float& x0, float& y0, float& x1, float& y1) const {
         float hx, hy, hw, hh;
-        HotbarRect(hx, hy, hw, hh);
-        y0 = virtH * 0.42f;
-        y1 = virtH - safeB;
-        if (S.left) {
-            x0 = hx + hw + 6.0f;
-            x1 = virtW - safeR;
+        HotbarRect(S, hx, hy, hw, hh);
+        Vec2 jc = JoyCenter(S);
+        float rad = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
+        if (std::abs(S.hudDx[HW_JOY]) < 2.0f && std::abs(S.hudDy[HW_JOY]) < 2.0f) {
+            y0 = virtH * 0.42f;
+            y1 = virtH - safeB;
+            if (S.left) {
+                x0 = hx + hw + 6.0f;
+                x1 = virtW - safeR;
+            } else {
+                x0 = safeL;
+                x1 = hx - 6.0f;
+            }
         } else {
-            x0 = safeL;
-            x1 = hx - 6.0f;
+            x0 = std::max(safeL, jc.x - rad * 1.65f);
+            x1 = std::min(virtW - safeR, jc.x + rad * 1.65f);
+            y0 = std::max(safeT, jc.y - rad * 1.65f);
+            y1 = std::min(virtH - safeB, jc.y + rad * 1.65f);
         }
     }
     Vec2 ActCenter(const SettingsData& S) const {
-        float x = S.left ? (safeL + 66.0f) : (virtW - safeR - 66.0f);
-        return {x, virtH - safeB - 60.0f};
+        float x = (S.left ? (safeL + 66.0f) : (virtW - safeR - 66.0f)) + S.hudDx[HW_ACT];
+        return {x, virtH - safeB - 60.0f + S.hudDy[HW_ACT]};
     }
     Vec2 JmpCenter(const SettingsData& S) const {
-        float x = S.left ? (safeL + 156.0f) : (virtW - safeR - 156.0f);
-        return {x, virtH - safeB - 50.0f};
+        float x = (S.left ? (safeL + 156.0f) : (virtW - safeR - 156.0f)) + S.hudDx[HW_JMP];
+        return {x, virtH - safeB - 50.0f + S.hudDy[HW_JMP]};
     }
     void RunPos(const SettingsData& S, float& rx, float& ry) const {
-        rx = S.left ? (safeL + 122.0f) : (virtW - safeR - 122.0f - 52.0f);
-        ry = virtH - safeB - 108.0f - 52.0f;
+        float sz = 52.0f * HudSc(S, HW_RUN);
+        float cx = (S.left ? (safeL + 148.0f) : (virtW - safeR - 148.0f)) + S.hudDx[HW_RUN];
+        float cy = (virtH - safeB - 134.0f) + S.hudDy[HW_RUN];
+        rx = cx - sz * 0.5f; ry = cy - sz * 0.5f;
     }
     void SitPos(const SettingsData& S, float& sx, float& sy) const {
-        sx = S.left ? (safeL + 42.0f) : (virtW - safeR - 42.0f - 52.0f);
-        sy = virtH - safeB - 118.0f - 52.0f;
+        float sz = 52.0f * HudSc(S, HW_SIT);
+        float cx = (S.left ? (safeL + 68.0f) : (virtW - safeR - 68.0f)) + S.hudDx[HW_SIT];
+        float cy = (virtH - safeB - 144.0f) + S.hudDy[HW_SIT];
+        sx = cx - sz * 0.5f; sy = cy - sz * 0.5f;
     }
     void SneakPos(const SettingsData& S, float& nx, float& ny) const {
-        nx = S.left ? (safeL + 190.0f) : (virtW - safeR - 190.0f - 48.0f);
-        ny = virtH - safeB - 94.0f - 48.0f;
+        float sz = 48.0f * HudSc(S, HW_SNK);
+        float cx = (S.left ? (safeL + 214.0f) : (virtW - safeR - 214.0f)) + S.hudDx[HW_SNK];
+        float cy = (virtH - safeB - 118.0f) + S.hudDy[HW_SNK];
+        nx = cx - sz * 0.5f; ny = cy - sz * 0.5f;
     }
     Vec2 InteractCenter(const SettingsData& S) const {
-        float x = S.left ? (safeL + 224.0f) : (virtW - safeR - 224.0f);
-        return {x, virtH - safeB - 186.0f};
+        float x = (S.left ? (safeL + 224.0f) : (virtW - safeR - 224.0f)) + S.hudDx[HW_HAND];
+        return {x, virtH - safeB - 186.0f + S.hudDy[HW_HAND]};
     }
-    void HotbarRect(float& hx, float& hy, float& hw, float& hh) const {
-        hw = 414.0f; hh = 50.0f; hx = (virtW - hw) * 0.5f; hy = virtH - safeB - hh - 8.0f;
+    void HotbarRect(const SettingsData& S, float& hx, float& hy, float& hw, float& hh) const {
+        float sc = HudSc(S, HW_HB);
+        hw = 414.0f * sc; hh = 50.0f * sc;
+        hx = (virtW - hw) * 0.5f + S.hudDx[HW_HB];
+        hy = virtH - safeB - hh - 8.0f + S.hudDy[HW_HB];
     }
-    void BoatSteerRect(int dir, float& x, float& y, float& w, float& h) const {
-        w = 84.0f; h = 68.0f;
+    void BarsRect(const SettingsData& S, float& bx, float& by, float& bw, float& bh) const {
+        float sc = HudSc(S, HW_BARS);
+        bw = 186.0f * sc; bh = 64.0f * sc;
+        bx = safeL + 10.0f + S.hudDx[HW_BARS];
+        by = safeT + 8.0f + S.hudDy[HW_BARS];
+    }
+    void HudWidgetRect(const SettingsData& S, int id, float& x, float& y, float& w, float& h) const {
+        switch (id) {
+            case HW_JOY: {
+                float r = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
+                Vec2 c = JoyCenter(S); x = c.x - r; y = c.y - r; w = h = r * 2.0f; break;
+            }
+            case HW_ACT: {
+                float r = 44.0f * HudSc(S, HW_ACT);
+                Vec2 c = ActCenter(S); x = c.x - r; y = c.y - r; w = h = r * 2.0f; break;
+            }
+            case HW_JMP: {
+                float r = 32.0f * HudSc(S, HW_JMP);
+                Vec2 c = JmpCenter(S); x = c.x - r; y = c.y - r; w = h = r * 2.0f; break;
+            }
+            case HW_RUN: w = h = 52.0f * HudSc(S, HW_RUN); RunPos(S, x, y); break;
+            case HW_SIT: w = h = 52.0f * HudSc(S, HW_SIT); SitPos(S, x, y); break;
+            case HW_SNK: w = h = 48.0f * HudSc(S, HW_SNK); SneakPos(S, x, y); break;
+            case HW_HAND: {
+                float r = 30.0f * HudSc(S, HW_HAND);
+                Vec2 c = InteractCenter(S); x = c.x - r; y = c.y - r; w = h = r * 2.0f; break;
+            }
+            case HW_HB: HotbarRect(S, x, y, w, h); break;
+            case HW_BARS: default: BarsRect(S, x, y, w, h); break;
+        }
+    }
+    void BoatSteerBarRect(float& x, float& y, float& w, float& h) const {
+        w = 158.0f; h = 60.0f;
+        x = safeL + 14.0f;
         y = virtH - safeB - h - 18.0f;
-        x = (dir < 0) ? (safeL + 16.0f) : (safeL + 110.0f);
+    }
+    void ThrRect(float& x, float& y, float& w, float& h) const {
+        w = 56.0f; h = 158.0f; x = virtW - safeR - 18.0f - w; y = virtH - safeB - 14.0f - h;
     }
 
     void RenderHUD(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps, const SettingsData& S,
                    const Inventory& inv, const Boats& boats, const FishingSystem& fishing,
-                   float gameT, int day, const std::string& wxWord) {
-        Vec4 glassBg = {0.06f, 0.10f, 0.14f, 0.80f};
-        Vec4 tealBd  = CTeal(); tealBd.w = 0.72f;
+                   float gameT, int day, const std::string& wxWord, bool hudPreview = false) {
+        Vec4 glassBg = {0.17f, 0.08f, 0.03f, 0.84f};
+        Vec4 goldBd  = {0.96f, 0.81f, 0.39f, 0.84f};
 
-        // 1. Top-Left Sleek Tactical Survivor Status Capsule (original LostBoy UX)
-        float bx = safeL + 10.0f, by = safeT + 8.0f;
-        DrawBox(sh, tx, bx, by, 186.0f, 64.0f, glassBg, tealBd);
+        // 1. Top-Left Warm Wood & Gold Tactical Survivor Status Capsule (#bars)
+        float bx, by, bw, bh;
+        BarsRect(S, bx, by, bw, bh);
+        float bsc = HudSc(S, HW_BARS);
+        DrawBox(sh, tx, bx, by, bw, bh, glassBg, goldBd);
 
         // Primary HP Health Strip + numeric HP
-        DrawRect(sh, tx.GetUIIcon("heart"), bx + 7.0f, by + 6.0f, 16.0f, 16.0f, {1,1,1,1});
-        DrawBox(sh, tx, bx + 27.0f, by + 8.0f, 122.0f, 11.0f, CSlot(), CPanel());
-        float hpw = 122.0f * Clamp01(ps.hp / 100.0f);
-        if (hpw > 1.0f) DrawRect(sh, tx.rounded, bx + 27.0f, by + 8.0f, hpw, 11.0f, CRed());
-        DrawText(sh, tx, std::to_string(int(std::ceil(ps.hp))), bx + 178.0f, by + 6.0f, 11.5f, CCream(), 2);
+        DrawRect(sh, tx.GetUIIcon("heart"), bx + 7.0f * bsc, by + 6.0f * bsc, 16.0f * bsc, 16.0f * bsc, {1,1,1,1});
+        DrawBox(sh, tx, bx + 27.0f * bsc, by + 8.0f * bsc, 122.0f * bsc, 11.0f * bsc, CSlot(), CPanel());
+        float hpw = 122.0f * bsc * Clamp01(ps.hp / 100.0f);
+        if (hpw > 1.0f) DrawRect(sh, tx.rounded, bx + 27.0f * bsc, by + 8.0f * bsc, hpw, 11.0f * bsc, CRed());
+        DrawText(sh, tx, std::to_string(int(std::ceil(ps.hp))), bx + 178.0f * bsc, by + 6.0f * bsc, 11.5f * bsc, CCream(), 2);
 
         // Stamina Bar + Dual Side-by-Side Vitals (Hunger & Thirst%)
-        DrawRect(sh, tx.GetUIIcon("bolt"), bx + 7.0f, by + 26.0f, 14.0f, 14.0f, {1,1,1,1});
-        DrawBox(sh, tx, bx + 27.0f, by + 28.0f, 150.0f, 9.0f, CSlot(), CPanel());
-        float stw = 150.0f * Clamp01(ps.st / 100.0f);
-        if (stw > 1.0f) DrawRect(sh, tx.rounded, bx + 27.0f, by + 28.0f, stw, 9.0f, ps.exh ? CRed() : CGreen());
+        DrawRect(sh, tx.GetUIIcon("bolt"), bx + 7.0f * bsc, by + 26.0f * bsc, 14.0f * bsc, 14.0f * bsc, {1,1,1,1});
+        DrawBox(sh, tx, bx + 27.0f * bsc, by + 28.0f * bsc, 150.0f * bsc, 9.0f * bsc, CSlot(), CPanel());
+        float stw = 150.0f * bsc * Clamp01(ps.st / 100.0f);
+        if (stw > 1.0f) DrawRect(sh, tx.rounded, bx + 27.0f * bsc, by + 28.0f * bsc, stw, 9.0f * bsc, ps.exh ? CRed() : CGreen());
 
-        DrawRect(sh, tx.GetUIIcon("hunger"), bx + 8.0f, by + 43.0f, 14.0f, 14.0f, {1,1,1,1});
-        DrawText(sh, tx, std::to_string(int(std::ceil(ps.hu))) + "%", bx + 25.0f, by + 44.0f, 11.0f, CGold());
-        DrawRect(sh, tx.GetUIIcon("drop"), bx + 68.0f, by + 43.0f, 14.0f, 14.0f, {1,1,1,1});
-        DrawText(sh, tx, std::to_string(int(std::ceil(ps.th))) + "%", bx + 84.0f, by + 44.0f, 11.0f, CAmber());
+        DrawRect(sh, tx.GetUIIcon("hunger"), bx + 8.0f * bsc, by + 43.0f * bsc, 14.0f * bsc, 14.0f * bsc, {1,1,1,1});
+        DrawText(sh, tx, std::to_string(int(std::ceil(ps.hu))) + "%", bx + 25.0f * bsc, by + 44.0f * bsc, 11.0f * bsc, CGold());
+        DrawRect(sh, tx.GetUIIcon("drop"), bx + 68.0f * bsc, by + 43.0f * bsc, 14.0f * bsc, 14.0f * bsc, {1,1,1,1});
+        DrawText(sh, tx, std::to_string(int(std::ceil(ps.th))) + "%", bx + 84.0f * bsc, by + 44.0f * bsc, 11.0f * bsc, HexColor(0x6ec3ff));
         char tbuf[20]; std::snprintf(tbuf, sizeof(tbuf), "%.0f°C", ps.tp);
-        Vec4 tcol = ps.tp < 35.2f ? HexColor(0x7ec8ff) : ps.tp > 38.2f ? HexColor(0xff9a6a) : CTeal();
-        DrawText(sh, tx, tbuf, bx + 178.0f, by + 44.0f, 10.8f, tcol, 2);
+        Vec4 tcol = ps.tp < 35.2f ? HexColor(0x7ec8ff) : ps.tp > 38.2f ? HexColor(0xff9a6a) : CCream();
+        DrawText(sh, tx, tbuf, bx + 178.0f * bsc, by + 44.0f * bsc, 10.8f * bsc, tcol, 2);
 
-        float nextSubY = by + 70.0f;
+        float nextSubY = by + bh + 6.0f;
         int armorDef = inv.TotalDefense();
         if (armorDef > 0 || ps.creative) {
             float pillX = bx;
             if (armorDef > 0) {
-                DrawBox(sh, tx, pillX, nextSubY, 68.0f, 22.0f, glassBg, HexColor(0x9fb8dc));
+                DrawBox(sh, tx, pillX, nextSubY, 68.0f, 22.0f, glassBg, HexColor(0xcfb88a));
                 DrawRect(sh, tx.GetUIIcon("shield"), pillX + 5.0f, nextSubY + 3.0f, 16.0f, 16.0f, {1,1,1,1});
                 DrawText(sh, tx, "DEF +" + std::to_string(armorDef), pillX + 24.0f, nextSubY + 5.0f, 10.5f, CCream());
                 pillX += 74.0f;
             }
             if (ps.creative) {
-                DrawBox(sh, tx, pillX, nextSubY, 108.0f, 22.0f, HexColor(0x112b26), CTeal());
-                DrawText(sh, tx, "KREATIF · KEBAL", pillX + 54.0f, nextSubY + 5.0f, 10.2f, CTeal(), 1);
+                DrawBox(sh, tx, pillX, nextSubY, 108.0f, 22.0f, HexColor(0x3a2a0a), CGold());
+                DrawText(sh, tx, "KREATIF · KEBAL", pillX + 54.0f, nextSubY + 5.0f, 10.2f, CGold(), 1);
             }
             nextSubY += 27.0f;
         }
@@ -606,171 +677,181 @@ private:
             char cbuf[96];
             std::snprintf(cbuf, sizeof(cbuf), "HARI %d · %02d:%02d · %s", day, hh, mm, wxWord.c_str());
             float cw = 216.0f, cx = (virtW - cw) * 0.5f, cy = safeT + 8.0f;
-            DrawBox(sh, tx, cx, cy, cw, 26.0f, glassBg, tealBd);
+            DrawBox(sh, tx, cx, cy, cw, 26.0f, glassBg, goldBd);
             DrawText(sh, tx, cbuf, cx + cw * 0.5f - 10.0f, cy + 5.5f, 11.5f, CCream(), 1);
-            DrawBtn(sh, tx, cx + cw - 24.0f, cy + 2.0f, 22.0f, 22.0f, "-", CPanel(), CTeal(), 13.0f, [&, pS]() {
+            DrawBtn(sh, tx, cx + cw - 24.0f, cy + 2.0f, 22.0f, 22.0f, "-", CPanel(), CGold(), 13.0f, [&, pS]() {
                 if (pS) { pS->clk = false; ev.onSaveSettings(); }
             });
-            if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, cy + 30.0f, 10.5f, CTeal(), 1);
+            if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, cy + 30.0f, 10.5f, CGold(), 1);
         } else {
-            DrawBtn(sh, tx, virtW * 0.5f - 18.0f, safeT + 8.0f, 36.0f, 24.0f, "+", glassBg, CTeal(), 13.5f, [&, pS]() {
+            DrawBtn(sh, tx, virtW * 0.5f - 18.0f, safeT + 8.0f, 36.0f, 24.0f, "+", glassBg, CGold(), 13.5f, [&, pS]() {
                 if (pS) { pS->clk = true; ev.onSaveSettings(); }
             });
-            if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, safeT + 35.0f, 10.5f, CTeal(), 1);
+            if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, safeT + 35.0f, 10.5f, CGold(), 1);
         }
 
         // Feed toast cleanly below top strip
-        if (feedTimer > 0.0f && !feedMsg.empty()) {
+        if (feedTimer > 0.0f && !feedMsg.empty() && !hudPreview) {
             DrawText(sh, tx, feedMsg, virtW * 0.5f, safeT + 50.0f, 14.0f, CGold(), 1);
         }
 
-        // 3. Top-Right Glass Action Dock (1P/3P, Bag, Craft, Pause)
-        float ux = virtW - safeR - 10.0f - 44.0f, uy = safeT + 8.0f;
-        auto drawUtil = [&](float x, const char* ic, const Vec4& bg, const Vec4& bd, std::function<void()> cb) {
-            DrawBox(sh, tx, x, uy, 44.0f, 44.0f, bg, bd);
-            DrawRect(sh, tx.GetUIIcon(ic), x + 8.0f, uy + 8.0f, 28.0f, 28.0f, {1,1,1,1});
-            PushHit(x, uy, 44.0f, 44.0f, std::move(cb));
-        };
-        bool is1pNow = int(std::round(S.zoom)) >= 3;
-        drawUtil(ux, "gear", glassBg, CPanel(), [&]() { screen = Screen::Pause; });
-        drawUtil(ux - 50.0f, "craft", glassBg, CGold(), [&]() {
-            craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
-            uiCraftView = true; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
-        });
-        drawUtil(ux - 100.0f, "bag", glassBg, tealBd, [&]() {
-            craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
-            uiCraftView = false; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
-        });
-        drawUtil(ux - 150.0f, "eye", is1pNow ? HexColor(0x164c56) : glassBg, is1pNow ? CTeal() : CPanel(), [&]() {
-            if (ev.onToggleFps) ev.onToggleFps();
-        });
-
-        // 4. Bottom Floating Obsidian Hotbar Dock (#hb)
-        float hx, hy, hw, hh; HotbarRect(hx, hy, hw, hh);
-        DrawBox(sh, tx, hx, hy, hw, hh, glassBg, tealBd);
-        for (int i = 0; i < Inventory::Hotbar; ++i) {
-            float sx = hx + 7.0f + i * 45.0f, sy = hy + 4.5f;
-            bool act = (i == inv.held);
-            DrawBox(sh, tx, sx, sy, 41.0f, 41.0f, act ? HexColor(0x174b3e) : CSlot(), act ? CTeal() : CPanel());
-            const Slot& sl = inv.slots[i];
-            if (!sl.empty()) {
-                DrawRect(sh, tx.GetIcon(sl.id), sx + 5.0f, sy + 5.0f, 31.0f, 31.0f, {1,1,1,1});
-                if (sl.n > 1) DrawText(sh, tx, std::to_string(sl.n), sx + 39.0f, sy + 26.0f, 11.0f, CCream(), 2);
-            }
-            if (act) DrawRect(sh, tx.rounded, sx + 10.0f, sy + 37.5f, 21.0f, 2.5f, CTeal());
+        // 3. Top-Right Wood & Gold Action Dock (1P/3P, Bag, Craft, Pause)
+        if (!hudPreview) {
+            float ux = virtW - safeR - 10.0f - 44.0f, uy = safeT + 8.0f;
+            auto drawUtil = [&](float x, const char* ic, const Vec4& bg, const Vec4& bd, std::function<void()> cb) {
+                DrawBox(sh, tx, x, uy, 44.0f, 44.0f, bg, bd);
+                DrawRect(sh, tx.GetUIIcon(ic), x + 8.0f, uy + 8.0f, 28.0f, 28.0f, {1,1,1,1});
+                PushHit(x, uy, 44.0f, 44.0f, std::move(cb));
+            };
+            bool is1pNow = int(std::round(S.zoom)) >= 3;
+            drawUtil(ux, "gear", glassBg, CPanel(), [&]() { screen = Screen::Pause; });
+            drawUtil(ux - 50.0f, "craft", glassBg, CGold(), [&]() {
+                craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
+                uiCraftView = true; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+            });
+            drawUtil(ux - 100.0f, "bag", glassBg, goldBd, [&]() {
+                craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
+                uiCraftView = false; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+            });
+            drawUtil(ux - 150.0f, "eye", is1pNow ? CAmber() : glassBg, is1pNow ? CGold() : CPanel(), [&]() {
+                if (ev.onToggleFps) ev.onToggleFps();
+            });
         }
 
-        // 5. Boat Arrow-Click Steering vs On-Foot HUD Controls
-        if (ps.boatIdx >= 0) {
-            // Left: Large Arrow-Click Left/Right Rudder Pads + Live Deflection Bar
-            float lx, ly, lw, lh, rx0, ry0, rw, rh;
-            BoatSteerRect(-1, lx, ly, lw, lh);
-            BoatSteerRect( 1, rx0, ry0, rw, rh);
-            bool lAct = (boats.steerDir < 0 || boats.wheelAngle < -0.25f);
-            bool rAct = (boats.steerDir > 0 || boats.wheelAngle >  0.25f);
-            DrawBox(sh, tx, lx,  ly,  lw, lh, lAct ? HexColor(0x165e54) : glassBg, lAct ? CTeal() : tealBd);
-            DrawText(sh, tx, "◀", lx + lw * 0.5f, ly + 12.0f, 24.0f, lAct ? CCream() : CTeal(), 1);
-            DrawText(sh, tx, "KIRI", lx + lw * 0.5f, ly + 44.0f, 10.5f, CCream(), 1);
+        // 4. Bottom Floating Warm Brown & Gold Hotbar Dock (#hb)
+        float hx, hy, hw, hh; HotbarRect(S, hx, hy, hw, hh);
+        float hsc = HudSc(S, HW_HB);
+        DrawBox(sh, tx, hx, hy, hw, hh, glassBg, goldBd);
+        for (int i = 0; i < Inventory::Hotbar; ++i) {
+            float sx = hx + (7.0f + i * 45.0f) * hsc, sy = hy + 4.5f * hsc, ssz = 41.0f * hsc;
+            bool act = (i == inv.held);
+            DrawBox(sh, tx, sx, sy, ssz, ssz, act ? HexColor(0x5c3614) : CSlot(), act ? CGold() : CPanel());
+            const Slot& sl = inv.slots[i];
+            if (!sl.empty()) {
+                DrawRect(sh, tx.GetIcon(sl.id), sx + 5.0f * hsc, sy + 5.0f * hsc, 31.0f * hsc, 31.0f * hsc, {1,1,1,1});
+                if (sl.n > 1) DrawText(sh, tx, std::to_string(sl.n), sx + 39.0f * hsc, sy + 26.0f * hsc, 11.0f * hsc, CCream(), 2);
+            }
+            if (act) DrawRect(sh, tx.rounded, sx + 10.0f * hsc, sy + 37.5f * hsc, 21.0f * hsc, 2.5f * hsc, CGold());
+        }
 
-            DrawBox(sh, tx, rx0, ry0, rw, rh, rAct ? HexColor(0x165e54) : glassBg, rAct ? CTeal() : tealBd);
-            DrawText(sh, tx, "▶", rx0 + rw * 0.5f, ry0 + 12.0f, 24.0f, rAct ? CCream() : CTeal(), 1);
-            DrawText(sh, tx, "KANAN", rx0 + rw * 0.5f, ry0 + 44.0f, 10.5f, CCream(), 1);
+        // 5. Boat Proportional Horizontal Slide-Steer & Vertical GAS Lever
+        if (ps.boatIdx >= 0 && !hudPreview) {
+            // Left: Horizontal proportional Slide-Steer track (geser kiri/kanan = belok pelan -> tajam)
+            float bx0, by0, bw0, bh0;
+            BoatSteerBarRect(bx0, by0, bw0, bh0);
+            float steerN = Clamp(boats.wheelAngle / 2.4f, -1.0f, 1.0f);
+            float absS = std::abs(steerN);
+            DrawBox(sh, tx, bx0, by0, bw0, bh0, glassBg, absS > 0.08f ? CGold() : goldBd);
+            DrawBox(sh, tx, bx0 + 10.0f, by0 + bh0 * 0.5f - 6.0f, bw0 - 20.0f, 12.0f, CSlot(), CPanel());
+            DrawRect(sh, tx.rounded, bx0 + bw0 * 0.5f - 1.5f, by0 + 12.0f, 3.0f, bh0 - 24.0f, {CCream().x, CCream().y, CCream().z, 0.45f});
+            for (int k : {-2, -1, 1, 2}) {
+                float txTick = bx0 + bw0 * 0.5f + float(k) * ((bw0 - 36.0f) * 0.25f);
+                DrawRect(sh, tx.rounded, txTick - 1.0f, by0 + 18.0f, 2.0f, bh0 - 36.0f, {CGold().x, CGold().y, CGold().z, 0.45f});
+            }
+            float pad = 18.0f;
+            float thumbX = bx0 + pad + ((steerN + 1.0f) * 0.5f) * (bw0 - pad * 2.0f);
+            Vec4 kCol = (absS > 0.65f) ? CGold() : (absS > 0.08f ? CAmber() : CPanel());
+            DrawBox(sh, tx, thumbX - 16.0f, by0 + 7.0f, 32.0f, bh0 - 14.0f, kCol, CCream());
+            DrawText(sh, tx, "◀", bx0 + 9.0f, by0 + bh0 * 0.5f - 9.0f, 15.0f, steerN < -0.08f ? CCream() : CGold(), 1);
+            DrawText(sh, tx, "▶", bx0 + bw0 - 9.0f, by0 + bh0 * 0.5f - 9.0f, 15.0f, steerN > 0.08f ? CCream() : CGold(), 1);
+            DrawText(sh, tx, "<->", thumbX, by0 + bh0 * 0.5f - 6.0f, 10.5f, absS > 0.08f ? CDark() : CCream(), 1);
 
-            float indW = 178.0f, indX = lx, indY = ly - 24.0f;
-            DrawBox(sh, tx, indX, indY, indW, 18.0f, glassBg, CPanel());
-            float steerN = boats.wheelAngle / 2.4f;
-            DrawRect(sh, tx.rounded, indX + indW * 0.5f - 8.0f + steerN * (indW * 0.40f), indY + 3.0f, 16.0f, 12.0f, CTeal());
-            DrawText(sh, tx, boats.steerDir < 0 ? "BELOK KIRI" : boats.steerDir > 0 ? "BELOK KANAN" : "KEMUDI PANAH",
-                     indX + indW * 0.5f, indY + 2.5f, 9.5f, CCream(), 1);
+            const char* sTxt = (absS < 0.08f) ? "GESER KIRI / KANAN"
+                : (steerN < -0.65f ? "KIRI TAJAM" : steerN < 0.0f ? "KIRI PELAN" : steerN > 0.65f ? "KANAN TAJAM" : "KANAN PELAN");
+            DrawBox(sh, tx, bx0, by0 - 24.0f, bw0, 19.0f, glassBg, CPanel());
+            DrawText(sh, tx, std::abs(boats.speed) < 0.28f && !boats.anchored ? "JALAN DULU U/ BELOK" : sTxt,
+                     bx0 + bw0 * 0.5f, by0 - 21.0f, 9.2f, std::abs(boats.speed) < 0.28f ? CGold() : CCream(), 1);
 
-            // Right: Easy Arrow-Click Throttle (Maju / Stop / Mundur) + Anchor / Horn / Dismount
-            auto* pB = editBoatsPtr;
-            float pxR = virtW - safeR - 98.0f, pyR = virtH - safeB - 178.0f;
+            // Right: Classic Vertical Sliding GAS Throttle Lever + Anchor / Horn / Dismount
+            float tx0, ty0, tw0, th0; ThrRect(tx0, ty0, tw0, th0);
+            DrawBox(sh, tx, tx0, ty0, tw0, th0, glassBg, goldBd);
+            float thrNorm = Clamp01((boats.throttle + 0.4f) / 1.4f);
+            float ky = ty0 + th0 - 20.0f - thrNorm * (th0 - 40.0f);
+            float neutY = ty0 + th0 - 20.0f - (0.4f / 1.4f) * (th0 - 40.0f);
+            DrawRect(sh, tx.rounded, tx0 + 6.0f, neutY - 1.0f, tw0 - 12.0f, 2.0f, {CGold().x, CGold().y, CGold().z, 0.55f});
+            DrawBox(sh, tx, tx0 + 4.0f, ky - 14.0f, tw0 - 8.0f, 28.0f, CAmber(), CCream());
+            DrawText(sh, tx, "GAS", tx0 + tw0 * 0.5f, ky - 6.0f, 11.0f, CDark(), 1);
+
             char binfo[64]; std::snprintf(binfo, sizeof(binfo), "%s · %d kt", boats.ThrottleText().c_str(), boats.Knots());
-            DrawBox(sh, tx, pxR - 98.0f, pyR - 26.0f, 184.0f, 22.0f, glassBg, tealBd);
-            DrawText(sh, tx, binfo, pxR - 6.0f, pyR - 21.0f, 11.5f, CGold(), 1);
-
-            DrawBtn(sh, tx, pxR, pyR,        84.0f, 50.0f, "+ MAJU", boats.throttle > 0.1f ? CGreen() : CPanel(), boats.throttle > 0.1f ? CDark() : CCream(), 13.0f, [pB]() {
-                if (pB) pB->StepThrottle(1);
-            });
-            DrawBtn(sh, tx, pxR, pyR + 56.0f, 84.0f, 34.0f, "STOP", std::abs(boats.throttle) < 0.05f ? CAmber() : CSlot(), CCream(), 12.0f, [pB]() {
-                if (pB) pB->StepThrottle(0);
-            });
-            DrawBtn(sh, tx, pxR, pyR + 96.0f, 84.0f, 50.0f, "- MUNDUR", boats.throttle < -0.1f ? CGold() : CPanel(), boats.throttle < -0.1f ? CDark() : CCream(), 12.5f, [pB]() {
-                if (pB) pB->StepThrottle(-1);
-            });
-
-            DrawBtn(sh, tx, pxR - 102.0f, pyR + 6.0f,  92.0f, 36.0f, "Jangkar", boats.anchored ? CGreen() : CPanel(), boats.anchored ? CDark() : CCream(), 12.5f, ev.onToggleAnchor);
-            DrawBtn(sh, tx, pxR - 102.0f, pyR + 50.0f, 92.0f, 36.0f, "Klakson", CAmber(), CDark(), 12.5f, ev.onHorn);
-            DrawBtn(sh, tx, pxR - 102.0f, pyR + 94.0f, 92.0f, 36.0f, "Turun", CRed(), CCream(), 12.5f, ev.onDismount);
+            DrawBox(sh, tx, tx0 - 114.0f, ty0, 104.0f, 22.0f, glassBg, goldBd);
+            DrawText(sh, tx, binfo, tx0 - 62.0f, ty0 + 4.0f, 11.5f, CGold(), 1);
+            DrawBtn(sh, tx, tx0 - 106.0f, ty0 + 30.0f,  94.0f, 36.0f, "Jangkar", boats.anchored ? CGreen() : CPanel(), boats.anchored ? CDark() : CCream(), 12.5f, ev.onToggleAnchor);
+            DrawBtn(sh, tx, tx0 - 106.0f, ty0 + 74.0f,  94.0f, 36.0f, "Klakson", CAmber(), CDark(), 12.5f, ev.onHorn);
+            DrawBtn(sh, tx, tx0 - 106.0f, ty0 + 118.0f, 94.0f, 36.0f, "Turun", CRed(), CCream(), 12.5f, ev.onDismount);
         } else {
             // Floating dynamic Analog (#joy) - centers wherever the player taps inside its area
-            Vec2 jc = joyActive ? joyAnchor : JoyCenter(S);
-            float jRad = 58.0f * Clamp(S.joy, 0.7f, 1.5f);
-            DrawBox(sh, tx, jc.x - jRad, jc.y - jRad, jRad * 2, jRad * 2, {0.06f, 0.12f, 0.18f, joyActive ? 0.44f : 0.22f}, tealBd, true);
+            Vec2 jc = (joyActive && !hudPreview) ? joyAnchor : JoyCenter(S);
+            float jRad = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
+            DrawBox(sh, tx, jc.x - jRad, jc.y - jRad, jRad * 2, jRad * 2, {0.20f, 0.11f, 0.04f, joyActive ? 0.48f : 0.26f}, goldBd, true);
             float kRad = jRad * 0.44f;
-            DrawRect(sh, tx.circle, jc.x + joyX * jRad * 0.5f - kRad, jc.y + joyY * jRad * 0.5f - kRad, kRad * 2, kRad * 2, {CTeal().x, CTeal().y, CTeal().z, 0.90f});
+            DrawRect(sh, tx.circle, jc.x + joyX * jRad * 0.5f - kRad, jc.y + joyY * jRad * 0.5f - kRad, kRad * 2, kRad * 2, {CGold().x, CGold().y, CGold().z, 0.90f});
 
-            // Action (#act), Jump (#jmp), Run (#runB), Sit (#sitB), Sneak/Dive
-            Vec2 ac = ActCenter(S) + actBtnOff;
-            DrawBox(sh, tx, ac.x - 44, ac.y - 44, 88, 88, glassBg, CRed(), true);
-            DrawBox(sh, tx, ac.x - 40, ac.y - 40, 80, 80, CRed(), CRed(), true);
+            // Action (#act), Jump (#jmp), Run (#runB), Sit (#sitB), Sneak/Dive (#snk), Hand (#hand)
+            Vec2 ac = ActCenter(S) + (hudPreview ? Vec2{0, 0} : actBtnOff);
+            float asc = HudSc(S, HW_ACT);
+            DrawBox(sh, tx, ac.x - 44 * asc, ac.y - 44 * asc, 88 * asc, 88 * asc, glassBg, CGold(), true);
+            DrawBox(sh, tx, ac.x - 40 * asc, ac.y - 40 * asc, 80 * asc, 80 * asc, CRed(), CRed(), true);
             std::string hid = inv.HeldId();
             GLuint actTex = hid.empty() ? tx.GetUIIcon("hand")
                           : (hid == "kapak") ? tx.GetUIIcon("axe_btn")
                           : (hid == "beliung") ? tx.GetUIIcon("pick_btn")
                           : (hid == "pedang" || hid == "pedangB") ? tx.GetUIIcon("sword_btn")
                           : tx.GetIcon(hid);
-            DrawRect(sh, actTex, ac.x - 26, ac.y - 26, 52, 52, {1,1,1,1});
+            DrawRect(sh, actTex, ac.x - 26 * asc, ac.y - 26 * asc, 52 * asc, 52 * asc, {1,1,1,1});
 
-            Vec2 jpc = JmpCenter(S) + jmpBtnOff;
-            DrawBox(sh, tx, jpc.x - 32, jpc.y - 32, 64, 64, HexColor(0x1b4e78), CTeal(), true);
-            DrawRect(sh, tx.GetUIIcon("up"), jpc.x - 18, jpc.y - 18, 36, 36, {1,1,1,1});
+            Vec2 jpc = JmpCenter(S) + (hudPreview ? Vec2{0, 0} : jmpBtnOff);
+            float jsc = HudSc(S, HW_JMP);
+            DrawBox(sh, tx, jpc.x - 32 * jsc, jpc.y - 32 * jsc, 64 * jsc, 64 * jsc, HexColor(0xc4822b), CGold(), true);
+            DrawRect(sh, tx.GetUIIcon("up"), jpc.x - 18 * jsc, jpc.y - 18 * jsc, 36 * jsc, 36 * jsc, {1,1,1,1});
 
             float rx, ry; RunPos(S, rx, ry);
-            DrawBox(sh, tx, rx, ry, 52, 52, ps.run ? CGreen() : glassBg, ps.run ? CGreen() : tealBd, true);
-            DrawRect(sh, tx.GetUIIcon("run"), rx + 10, ry + 10, 32, 32, {1,1,1,1});
+            float rsc = HudSc(S, HW_RUN);
+            DrawBox(sh, tx, rx, ry, 52 * rsc, 52 * rsc, ps.run ? CGreen() : glassBg, ps.run ? CGreen() : goldBd, true);
+            DrawRect(sh, tx.GetUIIcon("run"), rx + 10 * rsc, ry + 10 * rsc, 32 * rsc, 32 * rsc, {1,1,1,1});
 
             float sx, sy; SitPos(S, sx, sy);
-            DrawBox(sh, tx, sx, sy, 52, 52, ps.sit ? CGold() : (ps.mountIdx >= 0 ? CRed() : glassBg), tealBd, true);
-            DrawRect(sh, tx.GetUIIcon(ps.sit || ps.mountIdx >= 0 ? "stand" : "sit"), sx + 10, sy + 10, 32, 32, {1,1,1,1});
+            float ssc = HudSc(S, HW_SIT);
+            DrawBox(sh, tx, sx, sy, 52 * ssc, 52 * ssc, ps.sit ? CGold() : (ps.mountIdx >= 0 ? CRed() : glassBg), goldBd, true);
+            DrawRect(sh, tx.GetUIIcon(ps.sit || ps.mountIdx >= 0 ? "stand" : "sit"), sx + 10 * ssc, sy + 10 * ssc, 32 * ssc, 32 * ssc, {1,1,1,1});
 
-            if (ps.mountIdx < 0) {
+            if (ps.mountIdx < 0 || hudPreview) {
                 float snx, sny; SneakPos(S, snx, sny);
+                float nsc = HudSc(S, HW_SNK);
                 bool activeS = ps.sw ? ps.diving : ps.sneak;
-                Vec4 sCol = ps.sw ? (activeS ? HexColor(0x147a9e) : glassBg)
-                                  : (activeS ? HexColor(0x186b5e) : glassBg);
-                DrawBox(sh, tx, snx, sny, 48, 48, sCol, activeS ? CTeal() : CPanel(), true);
-                DrawRect(sh, tx.GetUIIcon(ps.sw ? "dive" : "sneak"), snx + 9, sny + 9, 30, 30, {1,1,1,1});
+                Vec4 sCol = ps.sw ? (activeS ? HexColor(0x1fa3d6) : glassBg)
+                                  : (activeS ? CAmber() : glassBg);
+                DrawBox(sh, tx, snx, sny, 48 * nsc, 48 * nsc, sCol, activeS ? CGold() : CPanel(), true);
+                DrawRect(sh, tx.GetUIIcon(ps.sw ? "dive" : "sneak"), snx + 9 * nsc, sny + 9 * nsc, 30 * nsc, 30 * nsc, {1,1,1,1});
             }
             // Dedicated Round Floating Hand Interact Button (Board Boat, Sleep Tent, Open 3x3 Workbench, Ride Horse!)
-            if (!interactLabel.empty()) {
+            if (!interactLabel.empty() || hudPreview) {
                 Vec2 ic = InteractCenter(S);
-                DrawBox(sh, tx, ic.x - 30.0f, ic.y - 30.0f, 60.0f, 60.0f, HexColor(0x124e46), CTeal(), true);
-                DrawRect(sh, tx.GetUIIcon("hand"), ic.x - 19.0f, ic.y - 21.0f, 38.0f, 38.0f, {1,1,1,1});
-                DrawBox(sh, tx, ic.x - 44.0f, ic.y + 30.0f, 88.0f, 18.0f, glassBg, CTeal());
-                DrawText(sh, tx, interactLabel, ic.x, ic.y + 32.5f, 9.8f, CCream(), 1);
+                float hndSc = HudSc(S, HW_HAND);
+                DrawBox(sh, tx, ic.x - 30.0f * hndSc, ic.y - 30.0f * hndSc, 60.0f * hndSc, 60.0f * hndSc, HexColor(0x6b3d14), CGold(), true);
+                DrawRect(sh, tx.GetUIIcon("hand"), ic.x - 19.0f * hndSc, ic.y - 21.0f * hndSc, 38.0f * hndSc, 38.0f * hndSc, {1,1,1,1});
+                DrawBox(sh, tx, ic.x - 44.0f * hndSc, ic.y + 30.0f * hndSc, 88.0f * hndSc, 18.0f * hndSc, glassBg, CGold());
+                DrawText(sh, tx, hudPreview ? "AKSI" : interactLabel, ic.x, ic.y + 32.5f * hndSc, 9.8f * hndSc, CCream(), 1);
             }
         }
 
         // Fishing & Grill HUD ("99 Nights" Oscillating Needle-Tap Bar!)
-        if (fishing.state != FishingSystem::State::Idle && !fishing.infoText.empty() && !fishing.fightActive) {
+        if (!hudPreview && fishing.state != FishingSystem::State::Idle && !fishing.infoText.empty() && !fishing.fightActive) {
             float iw = 320.0f, ix = (virtW - iw) * 0.5f, iy = safeT + 56.0f;
-            DrawBox(sh, tx, ix, iy, iw, 28.0f, {0.04f,0.09f,0.15f,0.85f}, CGold());
+            DrawBox(sh, tx, ix, iy, iw, 28.0f, {0.14f,0.07f,0.03f,0.88f}, CGold());
             DrawText(sh, tx, fishing.infoText, virtW * 0.5f, iy + 6.0f, 12.5f, CCream(), 1);
         }
-        if (fishing.fightActive) {
+        if (!hudPreview && fishing.fightActive) {
             float pw = 360.0f, px = (virtW - pw) * 0.5f, py = safeT + 56.0f;
             Vec4 flashBorder = fishing.feedbackT > 0.0f
                 ? (fishing.hitFeedback > 0 ? CGreen() : CRed()) : CGold();
-            DrawBox(sh, tx, px, py, pw, 102.0f, {0.04f,0.09f,0.15f,0.92f}, flashBorder);
+            DrawBox(sh, tx, px, py, pw, 102.0f, {0.14f,0.07f,0.03f,0.92f}, flashBorder);
             DrawText(sh, tx, fishing.fishName, px + 12.0f, py + 7.0f, 13.0f, CGold());
             char db[24]; std::snprintf(db, sizeof(db), "%.1fm", fishing.distance);
             DrawText(sh, tx, db, px + pw - 12.0f, py + 7.0f, 12.0f, CCream(), 2);
 
             // Oscillating Needle Track Bar
             float bx0 = px + 14.0f, bw = pw - 28.0f, by0 = py + 29.0f, bh = 24.0f;
-            DrawBox(sh, tx, bx0, by0, bw, bh, HexColor(0x161f29), CSlot());
+            DrawBox(sh, tx, bx0, by0, bw, bh, HexColor(0x281307), CSlot());
             float z0 = bx0 + bw * Clamp01(fishing.zoneStart);
             float z1 = bx0 + bw * Clamp01(fishing.zoneEnd);
             DrawRect(sh, tx.white, z0, by0 + 2.0f, std::max(4.0f, z1 - z0), bh - 4.0f, HexColor(0x289948));
@@ -779,26 +860,26 @@ private:
             bool inZone = (fishing.needlePos >= fishing.zoneStart - 0.028f && fishing.needlePos <= fishing.zoneEnd + 0.028f);
             float nx = bx0 + bw * Clamp01(fishing.needlePos);
             DrawRect(sh, tx.white, nx - 4.0f, by0 - 3.0f, 8.0f, bh + 6.0f, inZone ? HexColor(0xaaff88) : CCream());
-            DrawRect(sh, tx.white, nx - 1.5f, by0 - 4.0f, 3.0f, bh + 8.0f, HexColor(0x101418));
+            DrawRect(sh, tx.white, nx - 1.5f, by0 - 4.0f, 3.0f, bh + 8.0f, HexColor(0x180b04));
 
             // Dual Bottom Gauges: Catch Progress + Tension
             float gw = (bw - 12.0f) * 0.5f;
             DrawText(sh, tx, "TARIKAN", bx0, py + 58.0f, 10.0f, CGreen());
-            DrawBox(sh, tx, bx0, py + 71.0f, gw, 10.0f, HexColor(0x1b242e), CSlot());
+            DrawBox(sh, tx, bx0, py + 71.0f, gw, 10.0f, HexColor(0x281307), CSlot());
             DrawRect(sh, tx.white, bx0, py + 71.0f, gw * Clamp01(fishing.catchProgress), 10.0f, HexColor(0x52d669));
 
             DrawText(sh, tx, "TEGANG", bx0 + gw + 12.0f, py + 58.0f, 10.0f, fishing.tension > 0.72f ? CRed() : CAmber());
-            DrawBox(sh, tx, bx0 + gw + 12.0f, py + 71.0f, gw, 10.0f, HexColor(0x1b242e), CSlot());
+            DrawBox(sh, tx, bx0 + gw + 12.0f, py + 71.0f, gw, 10.0f, HexColor(0x281307), CSlot());
             DrawRect(sh, tx.white, bx0 + gw + 12.0f, py + 71.0f, gw * Clamp01(fishing.tension), 10.0f, fishing.tension > 0.72f ? CRed() : CAmber());
 
             DrawText(sh, tx, fishing.feedbackT > 0.0f ? fishing.infoText : fishing.directionText,
                      virtW * 0.5f, py + 84.0f, 11.2f, inZone ? CGreen() : CCream(), 1);
 
-            // Big Right-Hand 99-Nights "TARIK!" Tap Button (pulses when needle is inside zone)
+            // Big Right-Hand 99-Nights "TARIK!" Tap Button
             float tapX = virtW - safeR - 126.0f, tapY = virtH - safeB - 126.0f;
-            DrawBox(sh, tx, tapX, tapY, 102.0f, 102.0f, inZone ? CGreen() : HexColor(0x286aa8), inZone ? CGold() : CCream(), true);
+            DrawBox(sh, tx, tapX, tapY, 102.0f, 102.0f, inZone ? CGreen() : CAmber(), CGold(), true);
             DrawRect(sh, tx.GetUIIcon("fish_btn"), tapX + 29.0f, tapY + 14.0f, 44.0f, 44.0f, {1,1,1,1});
-            DrawText(sh, tx, "TARIK!", tapX + 51.0f, tapY + 64.0f, 15.0f, inZone ? CDark() : CCream(), 1);
+            DrawText(sh, tx, "TARIK!", tapX + 51.0f, tapY + 64.0f, 15.0f, CDark(), 1);
         }
         if (fishing.grillActive) {
             float pw = 330.0f, px = (virtW - pw) * 0.5f, py = safeT + 96.0f;
@@ -823,14 +904,14 @@ private:
     }
 
     void RenderMainMenu(const ShaderBank& sh, const TextureBank& tx, bool hasCont, const SettingsData& S) {
-        // Side-Docked Obsidian Glass Menu so the 3D mirrored ocean & island breathe across the screen!
+        // Side-Docked Warm Wood & Gold Menu so the 3D ocean & island vista shine across the screen
         float railW = 282.0f, rx = safeL + 16.0f, ry = safeT + 14.0f, rh = virtH - safeT - safeB - 28.0f;
-        Vec4 railBg = {0.05f, 0.08f, 0.12f, 0.86f};
-        DrawBox(sh, tx, rx, ry, railW, rh, railBg, CTeal());
-        DrawBox(sh, tx, rx + 12.0f, ry + 12.0f, railW - 24.0f, 66.0f, HexColor(0x102833), CTeal());
-        DrawRect(sh, tx.rounded, rx + 16.0f, ry + 68.0f, railW - 32.0f, 3.0f, CTeal());
+        Vec4 railBg = {0.16f, 0.08f, 0.03f, 0.88f};
+        DrawBox(sh, tx, rx, ry, railW, rh, railBg, CGold());
+        DrawBox(sh, tx, rx + 12.0f, ry + 12.0f, railW - 24.0f, 66.0f, CSlot(), CGold());
+        DrawRect(sh, tx.rounded, rx + 16.0f, ry + 68.0f, railW - 32.0f, 3.0f, CGold());
         DrawText(sh, tx, "LOSTBOY", rx + railW * 0.5f, ry + 16.0f, 25.0f, CCream(), 1);
-        DrawText(sh, tx, "SURVIVAL · EKSPLORASI LAUT", rx + railW * 0.5f, ry + 48.0f, 10.5f, CTeal(), 1);
+        DrawText(sh, tx, "SURVIVAL · EKSPLORASI LAUT", rx + railW * 0.5f, ry + 48.0f, 10.5f, CGold(), 1);
 
         float by = ry + 92.0f, stepY = std::min(48.0f, (rh - 104.0f) / 6.0f), bh = std::max(36.0f, stepY - 8.0f);
         DrawBtn(sh, tx, rx + 16.0f, by + stepY * 0, railW - 32.0f, bh, "Lanjutkan Terakhir", hasCont ? CGreen() : CSlot(), hasCont ? CDark() : CPanel(), 14.0f, [&]() {
@@ -838,7 +919,7 @@ private:
             auto list = SaveSys::LoadIndex();
             if (!list.empty() && ev.onContinueWorld) ev.onContinueWorld(list[0].id);
         });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 1, railW - 32.0f, bh, "+ Buat Dunia Baru", CTeal(), CDark(), 14.0f, [&]() {
+        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 1, railW - 32.0f, bh, "+ Buat Dunia Baru", CGold(), CDark(), 14.0f, [&]() {
             nwGender = S.gender;
             if (nwPlayer == "Boy" || nwPlayer == "Girl") nwPlayer = (nwGender == 1) ? "Girl" : "Boy";
             screen = Screen::NewWorld;
@@ -850,13 +931,13 @@ private:
 
         // Top-right floating Survivor Profile Chip on open vista
         float cx = virtW - safeR - 178.0f, cy = safeT + 14.0f;
-        DrawBox(sh, tx, cx, cy, 162.0f, 34.0f, railBg, CPanel());
+        DrawBox(sh, tx, cx, cy, 162.0f, 34.0f, railBg, CGold());
         DrawText(sh, tx, S.gender == 1 ? "KARAKTER: GIRL" : "KARAKTER: BOY", cx + 81.0f, cy + 9.0f, 11.5f, CGold(), 1);
     }
 
     void RenderHeader(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, const std::string& title, std::function<void()> onClose) {
-        DrawBox(sh, tx, x + 10, y + 8, w - 20, 36, HexColor(0x162b38), CTeal());
-        DrawText(sh, tx, title, x + w * 0.5f, y + 16, 15.5f, CTeal(), 1);
+        DrawBox(sh, tx, x + 10, y + 8, w - 20, 36, CSlot(), CGold());
+        DrawText(sh, tx, title, x + w * 0.5f, y + 16, 15.5f, CGold(), 1);
         DrawBtn(sh, tx, x + w - 42, y + 11, 30, 30, "X", CRed(), CCream(), 14, std::move(onClose));
     }
 
@@ -1056,6 +1137,7 @@ private:
         sld(4, "Kepekaan Kamera", S.sens, 0.5f, 2.0f);
         const char* zooms[4] = {"Jauh", "Normal", "Dekat", "Orang Pertama"};
         chc("Mode / Zoom Kamera", zooms[int(Clamp(std::round(S.zoom), 0, 3))], [&, pS]() { pS->zoom = float((int(std::round(pS->zoom)) + 1) % 4); ev.onSaveSettings(); });
+        chc("Tata Letak HUD", "Atur HUD", [&]() { selHudIdx = 0; screen = Screen::HudEdit; });
 
         sec("— UMUM —");
         tog("Simpan Otomatis", S.autoSave, [&, pS]() { pS->autoSave = !pS->autoSave; ev.onSaveSettings(); });
@@ -1095,7 +1177,7 @@ private:
             "· Ketuk TARIK! tepat saat jarum berada di zona HIJAU.",
             "· Ketuk tombol Mata di kanan atas untuk mode 1P (Orang Pertama).",
             "· Pegang ikan dekat api unggun untuk memanggang.",
-            "· Letakkan Kapal Cruiser di laut lalu naiki; klik panah ◀/▶ & + MAJU."
+            "· Letakkan Kapal Cruiser di laut lalu naiki; geser GAS & geser kemudi kiri/kanan."
         };
         float bodyY = y + 52, bodyH = h - 66;
         BeginScroll(x + 12, bodyY, w - 24, bodyH);
@@ -1150,7 +1232,7 @@ private:
 
     void DrawPaperDoll(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, float h,
                        const PlayerState& ps, const Inventory& inv) const {
-        DrawBox(sh, tx, x, y, w, h, HexColor(0x0d151f), CPanel());
+        DrawBox(sh, tx, x, y, w, h, HexColor(0x221208), CPanel());
         float cx = x + 42.0f, baseY = y + 26.0f;
         Vec4 skin = HexColor(0xd5a486);
         Vec4 hair = HexColor(ps.gender == 1 ? 0x3b2116 : 0x1e1612);
@@ -1268,8 +1350,8 @@ private:
                     uiCreativeView ? CGold() : HexColor(0x2a6a38), uiCreativeView ? CDark() : CCream(), 12.2f, [&]() {
                 uiCreativeView = true; uiCraftView = false; scrollY = 0;
             });
-            DrawBox(sh, tx, x + 372.0f, y + 8.0f, 88.0f, 27.0f, HexColor(0x112b26), CTeal());
-            DrawText(sh, tx, "KEBAL MAX", x + 416.0f, y + 14.0f, 11.0f, CTeal(), 1);
+            DrawBox(sh, tx, x + 372.0f, y + 8.0f, 88.0f, 27.0f, HexColor(0x3a2a0a), CGold());
+            DrawText(sh, tx, "KEBAL MAX", x + 416.0f, y + 14.0f, 11.0f, CGold(), 1);
         }
 
         const char* spLbls[3] = {"Semua", "1/2", "x1"};
@@ -1287,7 +1369,7 @@ private:
             // === TAB 3: KREATIF SEMUA ITEM KATALOG ===
             const auto& allOrder = GameData::Get().itemOrder;
             float cx0 = x + 14.0f, cw0 = 454.0f, ch0 = 278.0f;
-            DrawBox(sh, tx, cx0, topY, cw0, ch0, HexColor(0x0d151f), CTeal());
+            DrawBox(sh, tx, cx0, topY, cw0, ch0, HexColor(0x221208), CGold());
             BeginScroll(cx0 + 4.0f, topY + 4.0f, cw0 - 12.0f, ch0 - 8.0f);
             float pitch = 53.0f;
             int cols = 8;
@@ -1319,7 +1401,7 @@ private:
 
             // Right Action Card for Selected Creative Item
             float ix0 = x + 476.0f, iw0 = 214.0f;
-            DrawBox(sh, tx, ix0, topY, iw0, ch0, HexColor(0x111c28), CPanel());
+            DrawBox(sh, tx, ix0, topY, iw0, ch0, HexColor(0x26150a), CPanel());
             const ItemDef* selDef = GameData::Get().FindItem(selCreativeId);
             DrawBox(sh, tx, ix0 + 12.0f, topY + 10.0f, 52.0f, 52.0f, CSlot(), CGold());
             DrawRect(sh, tx.GetIcon(selCreativeId), ix0 + 17.0f, topY + 15.0f, 42.0f, 42.0f, {1, 1, 1, 1});
@@ -1586,7 +1668,7 @@ private:
 
             // Bottom Right: Craft & Mode Quick Panel
             float rx = x + 462.0f, ry = y + 216.0f, rw = 228.0f, rh = 180.0f;
-            DrawBox(sh, tx, rx, ry, rw, rh, HexColor(0x111c28), CPanel());
+            DrawBox(sh, tx, rx, ry, rw, rh, HexColor(0x26150a), CPanel());
             DrawText(sh, tx, "KERAJINAN & INFO", rx + rw * 0.5f, ry + 10.0f, 12.5f, CGold(), 1);
             DrawText(sh, tx, craft3x3 ? "Meja Kerja 3x3 aktif!" : "Mode grid saku 2x2", rx + 12.0f, ry + 34.0f, 11.2f, craft3x3 ? CGreen() : CCream());
             DrawText(sh, tx, "Pasang Zirah Besi di kiri atas", rx + 12.0f, ry + 54.0f, 10.5f, HexColor(0xc5b89e));
@@ -1623,7 +1705,7 @@ private:
 
             // Scrollable Buku Resep
             float bodyY = topY + 32.0f, bodyH = 216.0f;
-            DrawBox(sh, tx, lx, bodyY, lw, bodyH, HexColor(0x0d151f), CPanel());
+            DrawBox(sh, tx, lx, bodyY, lw, bodyH, HexColor(0x221208), CPanel());
             BeginScroll(lx + 4.0f, bodyY + 2.0f, lw - 12.0f, bodyH - 4.0f);
             float ry = bodyY + 5.0f - scrollY;
             if (list.empty()) {
@@ -1780,6 +1862,51 @@ private:
         });
     }
 
+    void RenderHudEditor(const ShaderBank& sh, const TextureBank& tx, const SettingsData& S) {
+        static const char* kNames[HW_COUNT] = {
+            "Joystick", "Tombol Pukul", "Lompat", "Lari", "Duduk", "Endap/Selam", "Tangan/Aksi", "Hotbar", "Status HP"
+        };
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.06f, 0.03f, 0.01f, 0.42f});
+        int cur = Clamp(float(selHudIdx), 0, HW_COUNT - 1) > 0.5f ? std::min(HW_COUNT - 1, std::max(0, selHudIdx)) : 0;
+        for (int i = 0; i < HW_COUNT; ++i) {
+            float wx, wy, ww, wh;
+            HudWidgetRect(S, i, wx, wy, ww, wh);
+            bool sel = (i == cur);
+            Vec4 bd = sel ? CGold() : HexColor(0xd9893a);
+            float t = sel ? 2.5f : 1.5f;
+            DrawRect(sh, tx.white, wx - t, wy - t, ww + t * 2, t, bd);
+            DrawRect(sh, tx.white, wx - t, wy + wh, ww + t * 2, t, bd);
+            DrawRect(sh, tx.white, wx - t, wy, t, wh, bd);
+            DrawRect(sh, tx.white, wx + ww, wy, t, wh, bd);
+            DrawText(sh, tx, kNames[i], wx + ww * 0.5f, wy - 14.0f, 9.5f, sel ? CGold() : CCream(), 1);
+        }
+
+        auto* pS = editSettingsPtr;
+        float tw = 344.0f, th = 68.0f, tx0 = (virtW - tw) * 0.5f, ty0 = safeT + 38.0f;
+        DrawBox(sh, tx, tx0, ty0, tw, th, CWood(), CGold());
+        char hdr[64];
+        std::snprintf(hdr, sizeof(hdr), "ATUR HUD: %s (%.2fx)", kNames[cur], HudSc(S, cur));
+        DrawText(sh, tx, hdr, tx0 + tw * 0.5f, ty0 + 7.0f, 12.0f, CGold(), 1);
+        DrawBtn(sh, tx, tx0 + 10.0f, ty0 + 30.0f, 70.0f, 28.0f, "Kecil -", CPanel(), CCream(), 11.5f, [&, pS, cur]() {
+            if (pS) { pS->hudSc[cur] = Clamp(pS->hudSc[cur] - 0.10f, 0.65f, 1.55f); ev.onSaveSettings(); }
+        });
+        DrawBtn(sh, tx, tx0 + 86.0f, ty0 + 30.0f, 70.0f, 28.0f, "Besar +", CPanel(), CCream(), 11.5f, [&, pS, cur]() {
+            if (pS) { pS->hudSc[cur] = Clamp(pS->hudSc[cur] + 0.10f, 0.65f, 1.55f); ev.onSaveSettings(); }
+        });
+        DrawBtn(sh, tx, tx0 + 166.0f, ty0 + 30.0f, 76.0f, 28.0f, "Reset", CAmber(), CDark(), 12.0f, [&, pS]() {
+            if (pS) {
+                for (int k = 0; k < SettingsData::kHudCount; ++k) { pS->hudDx[k] = 0.0f; pS->hudDy[k] = 0.0f; pS->hudSc[k] = 1.0f; }
+                ev.onSaveSettings();
+                ShowFeed("Tata letak HUD di-reset!");
+            }
+        });
+        DrawBtn(sh, tx, tx0 + 250.0f, ty0 + 30.0f, 84.0f, 28.0f, "Simpan", CGreen(), CDark(), 12.5f, [&]() {
+            if (ev.onSaveSettings) ev.onSaveSettings();
+            ShowFeed("Tata letak HUD disimpan!");
+            screen = Screen::Settings;
+        });
+    }
+
     void RenderConfirm(const ShaderBank& sh, const TextureBank& tx) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.65f});
         float w = 390, h = 180, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
@@ -1795,7 +1922,6 @@ private:
 
     // ---- Hit Tests ---------------------------------------------------
     void HandleModalDown(int pid, float x, float y, const SettingsData& S) {
-        (void)S;
         lastPtrPos = {x, y};
         if (screen == Screen::Settings) {
             for (const auto& s : sliders) {
@@ -1818,6 +1944,22 @@ private:
             if (audioPtr) audioPtr->Play("ui");
             auto fn = hitboxes[hitIdx].onClick;
             if (fn) fn();
+            return;
+        }
+        if (screen == Screen::HudEdit && !cfmOpen) {
+            int best = -1; float bestArea = 1e9f;
+            for (int i = 0; i < HW_COUNT; ++i) {
+                float wx, wy, ww, wh;
+                HudWidgetRect(S, i, wx, wy, ww, wh);
+                if (x >= wx - 8.0f && x <= wx + ww + 8.0f && y >= wy - 8.0f && y <= wy + wh + 8.0f) {
+                    float area = ww * wh;
+                    if (area < bestArea) { bestArea = area; best = i; }
+                }
+            }
+            if (best >= 0) {
+                selHudIdx = best;
+                ptrs[pid] = {R_HUD_DRAG, x, y, x, y, 0, 0, best, false};
+            }
             return;
         }
         if (screen == Screen::WorldList || screen == Screen::Settings || screen == Screen::Help || screen == Screen::Bag) {
@@ -1850,9 +1992,10 @@ private:
                 return true;
             }
         }
-        float hx, hy, hw, hh; HotbarRect(hx, hy, hw, hh);
+        float hx, hy, hw, hh; HotbarRect(S, hx, hy, hw, hh);
         if (x >= hx && x <= hx + hw && y >= hy && y <= hy + hh) {
-            int idx = int((x - hx - 7.0f) / 45.0f);
+            float hsc = HudSc(S, HW_HB);
+            int idx = int((x - hx - 7.0f * hsc) / (45.0f * hsc));
             if (idx >= 0 && idx < Inventory::Hotbar && editInvPtr) {
                 if (audioPtr) audioPtr->Play("ui");
                 if (!editInvPtr->slots[idx].empty()) editInvPtr->held = (editInvPtr->held == idx) ? -1 : idx;
@@ -1860,59 +2003,59 @@ private:
             return true;
         }
         if (onBoat) {
-            float lx, ly, lw, lh, rx0, ry0, rw, rh;
-            BoatSteerRect(-1, lx, ly, lw, lh);
-            BoatSteerRect( 1, rx0, ry0, rw, rh);
-            if (x >= lx && x <= lx + lw && y >= ly && y <= ly + lh && editBoatsPtr) {
-                if (audioPtr) audioPtr->Play("ui");
-                ptrs[pid] = {R_STEER_L, x, y, x, y};
-                editBoatsPtr->NudgeSteer(-1);
+            float bx0, by0, bw0, bh0;
+            BoatSteerBarRect(bx0, by0, bw0, bh0);
+            if (x >= bx0 && x <= bx0 + bw0 && y >= by0 && y <= by0 + bh0 && editBoatsPtr) {
+                ptrs[pid] = {R_STEER, x, y, x, y};
+                SetSteerAtX(x, *editBoatsPtr);
                 editBoatsPtr->wheelDown = true;
                 return true;
             }
-            if (x >= rx0 && x <= rx0 + rw && y >= ry0 && y <= ry0 + rh && editBoatsPtr) {
-                if (audioPtr) audioPtr->Play("ui");
-                ptrs[pid] = {R_STEER_R, x, y, x, y};
-                editBoatsPtr->NudgeSteer(1);
-                editBoatsPtr->wheelDown = true;
+            float tx0, ty0, tw0, th0; ThrRect(tx0, ty0, tw0, th0);
+            if (x >= tx0 && x <= tx0 + tw0 && y >= ty0 && y <= ty0 + th0 && editBoatsPtr) {
+                ptrs[pid] = {R_THR, x, y, x, y};
+                SetThrottleAtY(y, *editBoatsPtr);
                 return true;
             }
             return false;
         }
         Vec2 ac = ActCenter(S);
-        if (std::hypot(x - ac.x, y - ac.y) < 48.0f) {
+        if (std::hypot(x - ac.x, y - ac.y) < 48.0f * HudSc(S, HW_ACT)) {
             actHeld = true; ptrs[pid] = {R_ACT, x, y, x, y};
             if (ev.onActionDown) ev.onActionDown();
             return true;
         }
         Vec2 jpc = JmpCenter(S);
-        if (std::hypot(x - jpc.x, y - jpc.y) < 36.0f) {
+        if (std::hypot(x - jpc.x, y - jpc.y) < 36.0f * HudSc(S, HW_JMP)) {
             jmpHeld = true;
             ptrs[pid] = {R_JMP, x, y, x, y};
             if (ev.onJump) ev.onJump();
             return true;
         }
         float rx, ry; RunPos(S, rx, ry);
-        if (std::hypot(x - (rx + 26.0f), y - (ry + 26.0f)) < 29.0f) {
+        float rsc = HudSc(S, HW_RUN);
+        if (std::hypot(x - (rx + 26.0f * rsc), y - (ry + 26.0f * rsc)) < 29.0f * rsc) {
             if (audioPtr) audioPtr->Play("ui");
             if (ev.onToggleRun) ev.onToggleRun();
             return true;
         }
         float sx, sy; SitPos(S, sx, sy);
-        if (std::hypot(x - (sx + 26.0f), y - (sy + 26.0f)) < 29.0f) {
+        float ssc = HudSc(S, HW_SIT);
+        if (std::hypot(x - (sx + 26.0f * ssc), y - (sy + 26.0f * ssc)) < 29.0f * ssc) {
             if (audioPtr) audioPtr->Play("ui");
             if (ev.onToggleSit) ev.onToggleSit();
             return true;
         }
         float snx, sny; SneakPos(S, snx, sny);
-        if (std::hypot(x - (snx + 24.0f), y - (sny + 24.0f)) < 27.0f) {
+        float nsc = HudSc(S, HW_SNK);
+        if (std::hypot(x - (snx + 24.0f * nsc), y - (sny + 24.0f * nsc)) < 27.0f * nsc) {
             if (audioPtr) audioPtr->Play("ui");
             if (ev.onToggleSneak) ev.onToggleSneak();
             return true;
         }
         if (!interactLabel.empty()) {
             Vec2 ic = InteractCenter(S);
-            if (std::hypot(x - ic.x, y - ic.y) < 35.0f) {
+            if (std::hypot(x - ic.x, y - ic.y) < 35.0f * HudSc(S, HW_HAND)) {
                 if (audioPtr) audioPtr->Play("ui");
                 if (ev.onInteract) ev.onInteract();
                 return true;
@@ -1921,7 +2064,7 @@ private:
         float jx0, jy0, jx1, jy1;
         JoyTouchRect(S, jx0, jy0, jx1, jy1);
         if (x >= jx0 && x <= jx1 && y >= jy0 && y <= jy1) {
-            float rad = 58.0f * Clamp(S.joy, 0.7f, 1.5f);
+            float rad = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
             float pad = rad * 0.35f;
             joyAnchor = {Clamp(x, jx0 + pad, jx1 - pad), Clamp(y, jy0 + pad, jy1 - pad)};
             joyActive = true;
@@ -1934,10 +2077,28 @@ private:
 
     void UpdateJoystick(float x, float y, const SettingsData& S) {
         Vec2 jc = joyActive ? joyAnchor : JoyCenter(S);
-        float r = 58.0f * Clamp(S.joy, 0.7f, 1.5f);
+        float r = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
         Vec2 d{(x - jc.x) / r, (y - jc.y) / r};
         if (d.Len() > 1.0f) d = d * (1.0f / d.Len());
         joyX = d.x; joyY = d.y;
+    }
+
+    void SetSteerAtX(float x, Boats& boats) const {
+        float bx, by, bw, bh; BoatSteerBarRect(bx, by, bw, bh);
+        float pad = 18.0f;
+        float u = Clamp01((x - (bx + pad)) / std::max(1.0f, bw - pad * 2.0f));
+        float v = u * 2.0f - 1.0f;
+        if (std::abs(v) < 0.08f) v = 0.0f;
+        boats.wheelAngle = Clamp(v * 2.4f, -2.4f, 2.4f);
+    }
+
+    void SetThrottleAtY(float y, Boats& boats) const {
+        float tx0, ty0, tw0, th0; ThrRect(tx0, ty0, tw0, th0);
+        float pad = 16.0f;
+        float f = Clamp01(1.0f - (y - ty0 - pad) / std::max(1.0f, th0 - pad * 2.0f));
+        float v = f * 1.4f - 0.4f;
+        if (std::abs(v) < 0.07f) v = 0.0f;
+        boats.throttle = Clamp(v, -0.4f, 1.0f);
     }
 
     void UpdateSliderDrag(int sid, float x, SettingsData& S) {

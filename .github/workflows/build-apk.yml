@@ -58,8 +58,9 @@ jobs:
             - Smooth Boat Deck Boarding & Rock Walk-Off Fix: jumping from water/shore lands cleanly onto the boat deck (stand & fish freely on the boat) and walking down off boulders/ore/bushes never snags
             - Dedicated Round Hand Interact Button: floating circular hand action button (`NAIK KAPAL`, `MEJA 3x3`, `TIDUR`, `NAIK KUDA`) cleanly separates object interactions from the attack/tool button
             - Real Mirror-Like Planar Ocean Reflection (`u_reflTex`, High & Ultra): calm water reflects sky, clouds, mountains, trees, remodeled cruiser boat, animals, & player like crystal glass while storm ripples break the reflection naturally
-            - Original Obsidian-Slate & Coastal Teal UI/UX Overhaul: side-docked panoramic menu, sleek top-left vital capsule, top-center telemetry pill, dark-glass hotbar/modals — 100% distinct from the web version
-            - Easy Arrow-Click Boat Steering (`◀ KIRI` / `▶ KANAN` & `+ MAJU` / `STOP` / `- MUNDUR`) with smooth responsive heading response at all speeds
+            - Authentic Warm Wood & Gold UI/UX + Custom HUD Layout Editor: restored classic golden-yellow & warm brown colors across the redesigned UI, plus draggable/resizable Custom HUD controls in Settings
+            - Fishing Character Fix: bound VAO properly in dynamic mesh updates (`GPUMesh::UpdateDynamic`) so casting a fishing rod never hides or corrupts the character model
+            - Proportional Horizontal Slide-Steer & Moving-Only Rudder: slide left/right for gentle to sharp boat turns (never spins in place when stopped or anchored) paired with the classic vertical GAS throttle lever
             - Realistic Flaming Sword Effect (volumetric blade fire plumes + ember sparks) & Emerald-Green Cutting-Edge Aura on Axe blade (`mata pisau`, High & Ultra)
             - Re-tailored Per-Bone Knight Armor fit (`helm_besi`, `baju_besi`, `celana_besi`, `sepatu_besi`) fitted cleanly to Boy & Girl proportions + balanced sprint & horseback speeds
           files: build-output/LostBoy-release.apk
