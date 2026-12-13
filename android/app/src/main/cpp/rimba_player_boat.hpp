@@ -12,9 +12,10 @@ struct PlayerState {
     float x = 0, z = 0, y = 0, ry = 0;
     float hp = 100, hu = 100, th = 100, st = 100, tp = 36.6f, wet = 0;
     float vx = 0, vz = 0, vy = 0, wk = 0, bw = 0, slope = 0;
-    bool run = false, sneak = false, exh = false, runNow = false, moving = false, sit = false, air = false, sw = false, dk = false;
+    bool run = false, sneak = false, diving = false, exh = false, runNow = false, moving = false, sit = false, air = false, sw = false, dk = false;
     bool dwF = false, wcF = false, whF = false;
     float sitA = 0, sneakA = 0, lieA = 0, str = 0, sa = 0, wd = 0, mv = 0, slsp = 0, slg = 1, at = 0, sl = 0, slt = 0;
+    float o2 = 100.0f;
     int pn = 0;
     int boatIdx = -1;
     int mountIdx = -1;
@@ -178,20 +179,33 @@ public:
         else if (s.mountIdx >= 0) { target = "Sitting_Idle_Loop"; speed = 0.9f + sp * 1.1f; fade = 0.15f; }
         else if (sitExitT > 0.0f && s.mv < 0.2f && s.boatIdx < 0) { target = "Sitting_Exit"; speed = 2.2f; fade = 0.12f; }
         else if (s.boatIdx >= 0) { target = "Driving_Loop"; speed = 1.0f; fade = 0.16f; }
-        else if (s.sw) { target = s.mv > 0.15f ? "Swim_Fwd_Loop" : "Swim_Idle_Loop"; speed = s.mv > 0.15f ? Clamp(0.85f + s.mv * 0.65f, 0.8f, 1.55f) : 1.0f; fade = 0.16f; }
+        else if (s.sw) {
+            target = (s.mv > 0.15f || s.diving) ? "Swim_Fwd_Loop" : "Swim_Idle_Loop";
+            speed = (s.mv > 0.15f || s.diving) ? Clamp(0.85f + s.mv * 0.65f, 0.85f, 1.55f) : 1.0f;
+            fade = 0.16f;
+        }
         else if (hitT > 0.0f) { target = "Hit_Chest"; speed = 1.15f; fade = 0.06f; }
         else if (swingT > 0.0f || s.at > 0.0f) {
-            if (actionPickup) { target = "Interact"; speed = 2.3f; }
-            else if (actionSwing || isTool) { target = "Sword_Attack"; speed = 2.4f; }
-            else { target = "Punch_Jab"; speed = 1.95f; }
+            if (actionPickup) { target = "Consume"; speed = 1.8f; }
+            else if (heldId == "kapak" || heldId == "beliung") { target = "TreeChopping_Loop"; speed = 2.0f; }
+            else if (actionSwing || isTool) {
+                static const char* kSw[3] = {"Sword_Regular_A", "Sword_Regular_B", "Sword_Regular_C"};
+                target = kSw[s.pn % 3]; speed = 1.65f;
+            } else {
+                static const char* kPn[3] = {"Punch_Jab", "Punch_Cross", "Melee_Hook"};
+                target = kPn[s.pn % 3]; speed = 1.75f;
+            }
             fade = 0.07f;
         }
         else if (s.air) { target = jumpT > 0 ? "Jump_Start" : "Jump_Loop"; speed = jumpT > 0 ? 2.4f : 1.0f; fade = 0.08f; }
         else if (ld > 0.0f && s.mv < 0.25f) { target = "Jump_Land"; speed = 2.4f; fade = 0.08f; }
+        else if (s.sneakA > 0.35f) {
+            target = (sp > 0.12f) ? "Crouch_Fwd_Loop" : "Crouch_Idle_Loop";
+            speed = (sp > 0.12f) ? Clamp(0.75f + sp * 0.75f, 0.65f, 1.35f) : 1.0f;
+            fade = 0.16f;
+        }
         else if (sp > 0.12f) {
-            if (s.sneakA > 0.4f) {
-                target = "Walk_Loop"; speed = Clamp(0.55f + sp * 0.6f, 0.5f, 0.95f);
-            } else if (s.runNow) {
+            if (s.runNow) {
                 if (sp >= 0.7f) { target = "Sprint_Loop"; speed = Clamp(sp * 1.12f, 0.9f, 1.4f); }
                 else { target = "Jog_Fwd_Loop"; speed = Clamp(sp * 1.25f, 0.85f, 1.35f); }
             } else {
@@ -261,26 +275,12 @@ public:
             curPose.rot[B_FORE_R] = Quat::Slerp(curPose.rot[B_FORE_R], Quat::EulerDeg(foreX, 0, 0), 0.78f);
         }
 
-        // Sneak / Crouch kinematic blend (smoothly lowers hips, bends knees, hunches stealthily forward!)
+        // Sneak / Crouch upper-body transition (Crouch_* UAL clips already provide authentic crouch height & legs!)
         if (s.sneakA > 0.001f && !s.sw && s.boatIdx < 0 && s.mountIdx < 0 && !s.sit && s.sl <= 0.0f) {
             float sn = Smooth(Clamp01(s.sneakA));
-            float stride = std::sin(s.wk) * Clamp01(sp * 1.4f);
-            curPose.hipsPos.y = Lerp(curPose.hipsPos.y, 0.66f + std::abs(std::cos(s.wk)) * 0.025f * sp, sn);
-            curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(25.0f + br * 1.5f, stride * -6.0f, 0), sn);
-            curPose.rot[B_HEAD]  = Quat::Slerp(curPose.rot[B_HEAD], Quat::EulerDeg(-18.0f + br * 1.0f, 0, 0), sn);
-            curPose.rot[B_LEG_L] = Quat::Slerp(curPose.rot[B_LEG_L], Quat::EulerDeg(-45.0f + stride * 24.0f, 0, 5.0f), sn);
-            curPose.rot[B_LEG_R] = Quat::Slerp(curPose.rot[B_LEG_R], Quat::EulerDeg(-45.0f - stride * 24.0f, 0, -5.0f), sn);
-            curPose.rot[B_KNEE_L]= Quat::Slerp(curPose.rot[B_KNEE_L],Quat::EulerDeg(78.0f + std::max(0.0f, -stride) * 18.0f, 0, 0), sn);
-            curPose.rot[B_KNEE_R]= Quat::Slerp(curPose.rot[B_KNEE_R],Quat::EulerDeg(78.0f + std::max(0.0f,  stride) * 18.0f, 0, 0), sn);
-            curPose.rot[B_FOOT_L]= Quat::Slerp(curPose.rot[B_FOOT_L],Quat::EulerDeg(-33.0f, 0, 0), sn);
-            curPose.rot[B_FOOT_R]= Quat::Slerp(curPose.rot[B_FOOT_R],Quat::EulerDeg(-33.0f, 0, 0), sn);
-            if (swingT <= 0.0f && s.at <= 0.0f) {
-                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-16.0f - stride * 12.0f, 0, 12.0f), sn * 0.85f);
-                curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-48.0f, 0, 0), sn * 0.85f);
-                if (!hasHeld) {
-                    curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-16.0f + stride * 12.0f, 0, -12.0f), sn * 0.85f);
-                    curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-48.0f, 0, 0), sn * 0.85f);
-                }
+            if (hasHeld && swingT <= 0.0f && s.at <= 0.0f) {
+                curPose.rot[B_ARM_R]  = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-36.0f, 8.0f, -8.0f), sn * 0.65f);
+                curPose.rot[B_FORE_R] = Quat::Slerp(curPose.rot[B_FORE_R], Quat::EulerDeg(-66.0f, 0, 0), sn * 0.65f);
             }
         }
 
@@ -293,10 +293,10 @@ public:
             curPose.rot[B_FORE_R] = Quat::EulerDeg(-57.0f, 0, 0);
         }
 
-        // Horse riding astride pose (hands holding reins, legs hugging saddle)
+        // Horse riding astride pose (hands holding reins, legs hugging custom 1.62m horse back)
         if (s.mountIdx >= 0) {
             float gallBob = std::sin(now * (4.0f + sp * 6.0f)) * (0.02f + 0.04f * sp);
-            curPose.hipsPos = {0, 0.72f + gallBob, 0.04f};
+            curPose.hipsPos = {0, 0.96f + gallBob, 0.04f};
             curPose.rot[B_SPINE]  = Quat::EulerDeg(10.0f + sp * 10.0f, 0, 0);
             curPose.rot[B_HEAD]   = Quat::EulerDeg(-6.0f, 0, 0);
             curPose.rot[B_LEG_L]  = Quat::EulerDeg(-52.0f, -12.0f, 22.0f);

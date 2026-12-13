@@ -114,7 +114,7 @@ public:
 
     // Live Touch State exported to Game Loop
     float joyX = 0, joyY = 0;
-    bool actHeld = false, leftHeld = false, rightHeld = false, reelHeld = false, aimHeld = false;
+    bool actHeld = false, jmpHeld = false, leftHeld = false, rightHeld = false, reelHeld = false, aimHeld = false;
     bool camDragging = false;
     float yawDelta = 0, pitchDelta = 0, zoomMulFactor = 1.0f;
     float scrollY = 0, maxScroll = 0;
@@ -223,7 +223,7 @@ public:
     void ClearAllTouches() {
         ptrs.clear();
         joyX = joyY = 0;
-        actHeld = leftHeld = rightHeld = reelHeld = aimHeld = camDragging = false;
+        actHeld = jmpHeld = leftHeld = rightHeld = reelHeld = aimHeld = camDragging = false;
         actBtnOff = jmpBtnOff = {0, 0};
     }
 
@@ -300,7 +300,7 @@ public:
         ptrs.erase(it);
         if (r == R_JOY) { joyX = joyY = 0; }
         else if (r == R_ACT) { actHeld = false; aimHeld = false; actBtnOff = {0,0}; if (ev.onActionUp) ev.onActionUp(); }
-        else if (r == R_JMP) { aimHeld = false; jmpBtnOff = {0,0}; }
+        else if (r == R_JMP) { jmpHeld = false; aimHeld = false; jmpBtnOff = {0,0}; }
         else if (r == R_WHEEL) { boats.wheelDown = false; }
         else if (r == R_FISH_L) leftHeld = false;
         else if (r == R_FISH_R) rightHeld = false;
@@ -333,6 +333,11 @@ public:
             }
         }
 
+        // Underwater depth tint vignette
+        if (ps.y < -0.45f) {
+            float uw = Clamp01((-0.45f - ps.y) / 1.8f);
+            DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.04f, 0.28f, 0.48f, 0.16f + 0.24f * uw});
+        }
         // Fullscreen vignettes (Temperature, Damage flash, Sleep Fade)
         if (ps.cold > 0.01f || ps.hot > 0.01f) {
             Vec4 vc = ps.cold >= ps.hot ? Vec4{0.35f,0.62f,1.0f,ps.cold*0.32f} : Vec4{1.0f,0.45f,0.15f,ps.hot*0.32f};
@@ -501,6 +506,14 @@ private:
             float fw = 114.0f * Clamp01(bars[i].val);
             if (fw > 1.0f) DrawRect(sh, tx.rounded, bx + 26.0f, ry + 2.0f, fw, 12.0f, bars[i].col);
         }
+        if (ps.diving || ps.o2 < 99.5f) {
+            float o2y = by + 92.0f;
+            DrawBox(sh, tx, bx, o2y, 148.0f, 22.0f, cardBg, HexColor(0x52d4f0));
+            DrawRect(sh, tx.circle, bx + 7.0f, o2y + 4.0f, 14.0f, 14.0f, HexColor(0x5ae6ff));
+            DrawBox(sh, tx, bx + 26.0f, o2y + 5.0f, 114.0f, 11.0f, CDark(), CSlot());
+            float ow = 114.0f * Clamp01(ps.o2 / 100.0f);
+            if (ow > 1.0f) DrawRect(sh, tx.rounded, bx + 26.0f, o2y + 5.0f, ow, 11.0f, ps.o2 < 25.0f ? CRed() : HexColor(0x4ae0ff));
+        }
 
         // Clock & Weather chevron toggle (#clkT right beside bars!)
         float clkBtnX = bx + 154.0f, clkBtnY = by + 60.0f;
@@ -518,7 +531,7 @@ private:
             int hh = int(hr), mm = std::min(59, int((hr - hh) * 60.0f));
             char cbuf[96];
             std::snprintf(cbuf, sizeof(cbuf), "Hari %d · %02d:%02d · %s · %.1f°C", day, hh, mm, wxWord.c_str(), ps.tp);
-            float cw = 310.0f, cx = bx, cy = by + 94.0f;
+            float cw = 310.0f, cx = bx, cy = by + ((ps.diving || ps.o2 < 99.5f) ? 118.0f : 94.0f);
             DrawBox(sh, tx, cx, cy, cw, 26.0f, cardBg, CGold());
             Vec4 tcol = ps.tp < 35.2f ? HexColor(0x7ec8ff) : ps.tp > 38.2f ? HexColor(0xff9a6a) : CCream();
             DrawText(sh, tx, cbuf, cx + 10.0f, cy + 5.0f, 12.0f, tcol, 0);
@@ -603,8 +616,11 @@ private:
 
             if (ps.mountIdx < 0) {
                 float snx, sny; SneakPos(S, snx, sny);
-                DrawBox(sh, tx, snx, sny, 48, 48, ps.sneak ? HexColor(0x289098) : CPanel(), CGold(), true);
-                DrawRect(sh, tx.GetIcon("sneak"), snx + 9, sny + 9, 30, 30, {1,1,1,1});
+                bool activeS = ps.sw ? ps.diving : ps.sneak;
+                Vec4 sCol = ps.sw ? (activeS ? HexColor(0x1fa3d6) : HexColor(0x285670))
+                                  : (activeS ? HexColor(0x289098) : CPanel());
+                DrawBox(sh, tx, snx, sny, 48, 48, sCol, CGold(), true);
+                DrawRect(sh, tx.GetIcon(ps.sw ? "drop" : "sneak"), snx + 9, sny + 9, 30, 30, {1,1,1,1});
             }
         }
 
@@ -1109,6 +1125,7 @@ private:
         }
         Vec2 jpc = JmpCenter(S);
         if (std::hypot(x - jpc.x, y - jpc.y) < 36.0f) {
+            jmpHeld = true;
             ptrs[pid] = {R_JMP, x, y, x, y};
             if (ev.onJump) ev.onJump();
             return true;

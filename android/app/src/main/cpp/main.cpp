@@ -90,12 +90,12 @@ public:
     bool hasBedSpawn = false;
     Vec2 bedSpawn{};
 
-    float actionCd = 0, walkAccum = 0, saveTimer = 0, sleepT = 0, simNow = 0, waterDripTimer = 0;
+    float actionCd = 0, walkAccum = 0, saveTimer = 0, sleepT = 0, simNow = 0, waterDripTimer = 0, drownTimer = 0;
     bool askedFood = false, sleeping = false;
     int sleepTentIdx = -1;
     Vec3 sleepFrom{};
     Vec3 camPos{0, 5, -10}, camTarget{0, 1, 0};
-    float fovDeg = 65.0f;
+    float fovDeg = 65.0f, camArmDist = 7.0f;
     Mulberry rng{12345u};
 
     void Init(android_app* a) {
@@ -108,6 +108,7 @@ public:
         audio.Init();
         audio.Set(settings.sfx, settings.music, settings.vol);
         LoadQuaterniusClips();
+        entities.animBankPtr = &boy.bank;
 
         ui.editSettingsPtr = &settings;
         ui.editInvPtr = &inv;
@@ -185,6 +186,7 @@ public:
         boy.BuildMeshes();
         fishing.InitMeshes();
         entities.InitGL();
+        LoadCustomModelsAsset();
         ui.InitGL();
         BuildShadowFBO(gfxInit >= 3 ? 1280 : 1024);
         BakeNativeFontAtlas();
@@ -273,7 +275,7 @@ public:
         // Apply accumulated touch camera deltas
         if (ui.yawDelta != 0 || ui.pitchDelta != 0) {
             yaw += ui.yawDelta;
-            pitch = Clamp(pitch + ui.pitchDelta, -0.95f, 1.2f);
+            pitch = Clamp(pitch + ui.pitchDelta, -0.78f, 1.32f);
             ui.yawDelta = ui.pitchDelta = 0;
         }
         if (ui.zoomMulFactor != 1.0f) {
@@ -299,7 +301,7 @@ public:
             StepGame(dt);
         }
 
-        RenderScene();
+        RenderScene(dt);
         auto list = SaveSys::LoadIndex();
         ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), !list.empty(), worldName, &weather.screenDrops);
         eglSwapBuffers(display, surface);
@@ -381,6 +383,19 @@ private:
         AAsset_close(a);
     }
 
+    void LoadCustomModelsAsset() {
+        if (!app || !app->activity || !app->activity->assetManager) return;
+        AAsset* a = AAssetManager_open(app->activity->assetManager, "CustomModels.bin", AASSET_MODE_BUFFER);
+        if (!a) return;
+        off_t sz = AAsset_getLength(a);
+        if (sz > 0) {
+            std::vector<uint8_t> buf(static_cast<size_t>(sz));
+            AAsset_read(a, buf.data(), buf.size());
+            entities.LoadCustomModels(buf.data(), buf.size());
+        }
+        AAsset_close(a);
+    }
+
     void BuildShadowFBO(int res = 1024) {
         shadowRes = res;
         if (shadowFbo) { glDeleteFramebuffers(1, &shadowFbo); shadowFbo = 0; }
@@ -454,7 +469,25 @@ private:
             SetSit(!ps.sit);
         };
         ui.ev.onToggleSneak = [&]() {
-            if (ui.IsBusy() || ps.boatIdx >= 0 || ps.mountIdx >= 0 || sleeping || ps.sw) return;
+            if (ui.IsBusy() || ps.boatIdx >= 0 || ps.mountIdx >= 0 || sleeping) return;
+            if (ps.sw) {
+                float gh = world.H(ps.x, ps.z);
+                if (-0.36f - gh < 1.25f) {
+                    ui.ShowFeed("Air terlalu dangkal untuk menyelam");
+                    return;
+                }
+                ps.diving = !ps.diving;
+                if (ps.diving) {
+                    ps.air = false;
+                    ps.sneak = false;
+                    ps.vy = std::min(ps.vy, -2.6f);
+                    ps.y = std::min(ps.y, -0.82f);
+                    ui.ShowFeed("Menyelam! Tahan lompat untuk naik");
+                } else {
+                    ui.ShowFeed("Naik ke permukaan");
+                }
+                return;
+            }
             ps.sneak = !ps.sneak;
             if (ps.sneak) { ps.run = false; SetSit(false, true); }
             ui.ShowFeed(ps.sneak ? "Mode mengendap aktif" : "Berdiri biasa");
@@ -560,6 +593,10 @@ private:
         if (ps.sneak) { ps.sneak = false; }
         if (ui.IsBusy() || sleeping) return;
         if (ps.boatIdx >= 0) { std::string t; boats.Dismount(world, ps, audio, t); ui.ShowFeed(t); return; }
+        if (ps.sw && ps.diving) {
+            ps.vy = std::max(ps.vy, 2.8f);
+            return;
+        }
         if (!ps.air) {
             if (ps.st < 6.0f && !ps.sw) { ui.ShowFeed("Tenaga habis"); return; }
             ps.st = std::max(0.0f, ps.st - 6.0f);
@@ -906,14 +943,52 @@ private:
                 float gh = world.H(ps.x, ps.z), dep = -0.35f - gh;
                 bool onDeck = world.BoatDeck(ps.x, ps.z) > -1e8f;
                 ps.wd = Clamp01((dep - 0.12f) / 0.7f);
-                if (!ps.sw && dep > 1.4f && !onDeck) { ps.sw = true; ps.sa = 0; audio.Play("splash"); Vibrate(25); }
-                else if (ps.sw && (dep < 1.05f || onDeck)) { ps.sw = false; ps.air = false; ps.vy = 0; audio.Play("splash"); }
+                if (!ps.sw && dep > 1.4f && !onDeck) { ps.sw = true; ps.sa = 0; ps.diving = false; audio.Play("splash"); Vibrate(25); }
+                else if (ps.sw && (dep < 1.05f || onDeck)) { ps.sw = false; ps.diving = false; ps.air = false; ps.vy = 0; audio.Play("splash"); }
 
+                float waveY = WaterSystem::WaveHeightWorld(ps.x, ps.z, boats.waveTime, seed);
                 if (ps.sw) {
                     ps.sa += ((ps.mv > 0.15f ? 1.0f : 0.0f) - ps.sa) * std::min(1.0f, sdt * 3.5f);
-                    float fl = std::max(gh + 0.2f, -1.8f + 0.74f * ps.sa + WaterSystem::WaveHeightWorld(ps.x, ps.z, boats.waveTime, seed));
-                    if (ps.air) { ps.vy -= 14.0f * sdt; ps.y += ps.vy * sdt; if (ps.y <= fl && ps.vy <= 0) { ps.y = fl; ps.vy = 0; ps.air = false; audio.Play("splash"); } }
-                    else ps.y += (fl - ps.y) * std::min(1.0f, sdt * 4.0f);
+                    float fl = std::max(gh + 0.2f, -1.8f + 0.74f * ps.sa + waveY);
+                    if (ps.diving) {
+                        float minDiveY = gh + 0.12f;
+                        float surfY = -0.36f + waveY;
+                        float maxDiveY = surfY - 0.38f;
+                        if (minDiveY > maxDiveY) {
+                            ps.diving = false;
+                            ps.y = fl;
+                            ps.vy = 0;
+                        } else {
+                            float targetVy = 0.0f;
+                            if (ui.jmpHeld) {
+                                targetVy = 3.8f;
+                            } else if (ps.mv > 0.15f) {
+                                targetVy = Clamp((0.12f - pitch) * 3.2f, -3.0f, 3.0f);
+                            } else if (ps.y > surfY - 1.1f) {
+                                targetVy = -1.4f;
+                            }
+                            ps.vy += (targetVy - ps.vy) * std::min(1.0f, sdt * 6.0f);
+                            ps.y += ps.vy * sdt;
+                            if (ps.y < minDiveY) { ps.y = minDiveY; ps.vy = std::max(0.0f, ps.vy); }
+                            if (ps.y > maxDiveY) {
+                                if (ui.jmpHeld) {
+                                    ps.diving = false;
+                                    ps.y = fl;
+                                    ps.vy = 0;
+                                    audio.Play("splash");
+                                    ui.ShowFeed("Muncul ke permukaan");
+                                } else {
+                                    ps.y = maxDiveY;
+                                    ps.vy = std::min(0.0f, ps.vy);
+                                }
+                            }
+                        }
+                    } else if (ps.air) {
+                        ps.vy -= 14.0f * sdt; ps.y += ps.vy * sdt;
+                        if (ps.y <= fl && ps.vy <= 0) { ps.y = fl; ps.vy = 0; ps.air = false; audio.Play("splash"); }
+                    } else {
+                        ps.y += (fl - ps.y) * std::min(1.0f, sdt * 4.0f);
+                    }
                 } else {
                     float gy = world.Ground(ps.x, ps.z, ps.y);
                     if (ps.air) {
@@ -925,6 +1000,30 @@ private:
                         }
                     } else if (ps.y - gy > 0.6f) { ps.air = true; ps.vy = 0; }
                     else ps.y += (gy - ps.y) * std::min(1.0f, sdt * 12.0f);
+                }
+
+                // Oxygen & underwater bubbles while diving
+                float surfNow = -0.36f + waveY;
+                if (ps.sw && ps.diving && (ps.y + 1.38f < surfNow)) {
+                    ps.o2 = std::max(0.0f, ps.o2 - 6.5f * sdt);
+                    if (rng.Next() < sdt * 7.5f) {
+                        water.Drop({ps.x + (rng.Next() - 0.5f) * 0.24f, ps.y + 1.36f, ps.z + (rng.Next() - 0.5f) * 0.24f},
+                                   {(rng.Next() - 0.5f) * 0.18f, 0.85f + rng.Next() * 0.45f, (rng.Next() - 0.5f) * 0.18f},
+                                   0.055f + rng.Next() * 0.045f, 1.35f, {0.82f, 0.96f, 1.0f, 0.92f}, true);
+                    }
+                    if (ps.o2 <= 0.0f) {
+                        drownTimer += sdt;
+                        if (drownTimer >= 1.15f) {
+                            drownTimer = 0.0f;
+                            Hurt(6);
+                            ui.ShowFeed("Kehabisan oksigen! Segera naik!");
+                        }
+                    } else {
+                        drownTimer = 0.0f;
+                    }
+                } else {
+                    ps.o2 = std::min(100.0f, ps.o2 + 28.0f * sdt);
+                    drownTimer = 0.0f;
                 }
             }
             if (ui.aimHeld && ps.boatIdx < 0 && !ps.sit) ps.ry += WrapAngle(yaw - ps.ry) * std::min(1.0f, sdt * 12.0f);
@@ -992,7 +1091,7 @@ private:
         {
             float gh = world.H(ps.x, ps.z);
             bool onDeck = world.BoatDeck(ps.x, ps.z) > -1e8f;
-            water.UpdatePlayerRipples(sdt, ps.x, ps.z, ps.vy, gh, started, ps.air, ps.sw,
+            water.UpdatePlayerRipples(sdt, ps.x, ps.z, ps.vy, gh, started, ps.air, ps.sw && !ps.diving,
                                       ps.boatIdx >= 0, onDeck, ps.mv, boats.waveTime);
             if (waterDripTimer > 0.0f) {
                 waterDripTimer -= sdt;
@@ -1022,7 +1121,7 @@ private:
 
         world.UpdateGhost(ps.boatIdx >= 0 ? "" : inv.HeldId(), {ps.x, ps.y, ps.z}, {std::sin(ps.ry), std::cos(ps.ry)}, ps.ry);
 
-        // Camera Update
+        // Camera Update (always locked on character target + spring-arm terrain/object collision)
         zs += (zoomMul - zs) * std::min(1.0f, dt * 12.0f);
         int zIdx = int(Clamp(std::round(settings.zoom), 0, 2));
         float baseD = zIdx == 0 ? 10.0f : zIdx == 1 ? 7.0f : 4.5f;
@@ -1030,13 +1129,72 @@ private:
         float ty = ps.y + 1.6f - 0.78f * Smooth(ps.sitA) - 0.44f * Smooth(ps.sneakA) - 0.55f * Smooth(ps.lieA) + (ps.boatIdx >= 0 ? 0.9f : (ps.mountIdx >= 0 ? 0.65f : 0));
         if (d0 < 1.0f) {
             float cp = std::cos(pitch);
-            camPos = {ps.x + std::sin(yaw)*0.12f, ty, ps.z + std::cos(yaw)*0.12f};
-            camTarget = camPos + Vec3{std::sin(yaw)*cp, -std::sin(pitch), std::cos(yaw)*cp};
+            camPos = {ps.x + std::sin(yaw) * 0.12f, ty, ps.z + std::cos(yaw) * 0.12f};
+            camTarget = camPos + Vec3{std::sin(yaw) * cp, -std::sin(pitch), std::cos(yaw) * cp};
+            camArmDist = 1.0f;
         } else {
-            float d = Clamp(d0, 1.2f, 24.0f), pc = std::max(pitch, 0.08f), cp = std::cos(pc);
-            camPos = {ps.x - std::sin(yaw)*cp*d, ty + std::sin(pc)*d, ps.z - std::cos(yaw)*cp*d};
-            camPos.y = std::max(camPos.y, std::max(world.H(camPos.x, camPos.z), -0.3f) + 1.0f);
-            camTarget = {ps.x, ty + (pitch < 0.08f ? (0.08f - pitch) * 14.0f : 0), ps.z};
+            float dDesired = Clamp(d0, 1.2f, 24.0f);
+            float cp = std::cos(pitch), sp = std::sin(pitch);
+            Vec3 armDir{-std::sin(yaw) * cp, sp, -std::cos(yaw) * cp};
+            camTarget = {ps.x, ty, ps.z};
+
+            struct CamCol { float x, z, y0, y1, r2; };
+            static std::vector<CamCol> camCols;
+            camCols.clear();
+            float reach = dDesired + 2.5f;
+            for (const auto& kv : world.chunks) {
+                float chX = kv.second.cx * float(World::ChunkSize) + 8.0f;
+                float chZ = kv.second.cz * float(World::ChunkSize) + 8.0f;
+                if (std::abs(chX - ps.x) > reach + 12.0f || std::abs(chZ - ps.z) > reach + 12.0f) continue;
+                for (const auto& o : kv.second.objs) {
+                    if (o.type == ObjType::Grass || o.type == ObjType::Bush) continue;
+                    if (std::abs(o.x - ps.x) > reach || std::abs(o.z - ps.z) > reach) continue;
+                    float rad = 0.48f * o.scale, yTop = o.y + 4.4f * o.scale;
+                    if (o.type == ObjType::Rock || o.type == ObjType::Ore) { rad = 1.15f * o.scale; yTop = o.y + 1.45f * o.scale; }
+                    else if (o.type == ObjType::Cactus) { rad = 0.55f * o.scale; yTop = o.y + 2.4f * o.scale; }
+                    camCols.push_back({o.x, o.z, o.y - 0.5f, yTop, rad * rad});
+                }
+            }
+            for (const auto& p : world.placed) {
+                if (p.id == "tenda") {
+                    if (std::abs(p.x - ps.x) <= reach && std::abs(p.z - ps.z) <= reach)
+                        camCols.push_back({p.x, p.z, p.y - 0.3f, p.y + 1.95f, 1.65f * 1.65f});
+                } else if (p.id == "perahu" && (&p - world.placed.data()) != ps.boatIdx) {
+                    if (std::abs(p.x - ps.x) <= reach + 2.0f && std::abs(p.z - ps.z) <= reach + 2.0f)
+                        camCols.push_back({p.x, p.z, p.y - 0.6f, p.y + 2.3f, 2.1f * 2.1f});
+                }
+            }
+
+            float hitDist = dDesired;
+            float prevD = 0.65f;
+            const int kSteps = 22;
+            for (int i = 1; i <= kSteps; ++i) {
+                float dTry = 0.65f + (dDesired - 0.65f) * (float(i) / float(kSteps));
+                Vec3 pt = camTarget + armDir * dTry;
+                float minG = world.H(pt.x, pt.z) + 0.42f;
+                if (!ps.diving && ps.y >= -0.35f) minG = std::max(minG, -0.22f);
+                bool hit = (pt.y < minG);
+                if (!hit) {
+                    for (const auto& c : camCols) {
+                        if (pt.y >= c.y0 && pt.y <= c.y1) {
+                            float dx = pt.x - c.x, dz = pt.z - c.z;
+                            if (dx * dx + dz * dz < c.r2) { hit = true; break; }
+                        }
+                    }
+                }
+                if (hit) {
+                    hitDist = std::max(0.75f, prevD);
+                    break;
+                }
+                prevD = dTry;
+            }
+            if (hitDist < camArmDist) camArmDist = hitDist;
+            else camArmDist += (hitDist - camArmDist) * std::min(1.0f, dt * 10.0f);
+
+            camPos = camTarget + armDir * camArmDist;
+            float gAtCam = world.H(camPos.x, camPos.z) + 0.38f;
+            if (!ps.diving && ps.y >= -0.35f) gAtCam = std::max(gAtCam, -0.22f);
+            if (camPos.y < gAtCam) camPos.y = gAtCam;
         }
         fishing.UpdateLineAndCamera(boy.handRWorld.TransformPoint({0,0.2f,2.0f}), camPos, camTarget, ps, world, sdt);
 
@@ -1044,7 +1202,7 @@ private:
         if (saveTimer > 30.0f) { saveTimer = 0; if (settings.autoSave) SaveCurrentWorld(); }
     }
 
-    void RenderScene() {
+    void RenderScene(float dt) {
         int gfx = Clamp(int(std::round(settings.gfx)), 0, 3);
         textures.SetTreeDetail(gfx >= 3);
         int targetShRes = (gfx >= 3) ? 1280 : 1024;
@@ -1112,15 +1270,18 @@ private:
             shDraw(boy.footM,     boy.boneWorld[B_FOOT_R]);
             if (boy.heldMesh.vao) shDraw(boy.heldMesh, boy.handRWorld);
 
-            entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow, [&](const GPUMesh& m, const Mat4& M, const Vec4&) {
+            entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow, [&](const GPUMesh& m, const Mat4& M, GLuint, const Vec4&) {
                 shDraw(m, M);
             });
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
 
         // 2. Main Camera Pass
+        bool camUnderwater = (camPos.y < -0.37f);
+        Vec3 uwCol = Vec3{0.03f, 0.23f, 0.36f} * (0.28f + 0.72f * weather.dayLight);
+        Vec3 clearCol = camUnderwater ? uwCol : weather.horCol;
         glViewport(0, 0, winW, winH);
-        glClearColor(weather.horCol.x, weather.horCol.y, weather.horCol.z, 1.0f);
+        glClearColor(clearCol.x, clearCol.y, clearCol.z, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_CULL_FACE);
@@ -1177,7 +1338,9 @@ private:
 
         Vec4 ptLights[4]; Vec3 ptCols[4];
         world.FillPointLights({ps.x, ps.y, ps.z}, ptLights, ptCols);
-        float fogF = GetFogFar(), fogN = fogF * 0.25f;
+        float fogF = camUnderwater ? std::min(GetFogFar(), 26.0f) : GetFogFar();
+        float fogN = camUnderwater ? 2.5f : fogF * 0.25f;
+        Vec3 fogCol = camUnderwater ? uwCol : weather.horCol;
         float fogLim2 = (fogF + 14.0f) * (fogF + 14.0f);
         static const char* kPtsNames[4] = {"u_pts[0]", "u_pts[1]", "u_pts[2]", "u_pts[3]"};
         static const char* kPtColNames[4] = {"u_ptCols[0]", "u_ptCols[1]", "u_ptCols[2]", "u_ptCols[3]"};
@@ -1199,7 +1362,7 @@ private:
         shaders.terrain.SetV3("u_ambCol", weather.ambCol);
         shaders.terrain.SetV3("u_hemiSky", weather.hemiSky);
         shaders.terrain.SetV3("u_hemiGnd", weather.hemiGnd);
-        shaders.terrain.SetV3("u_fogCol", weather.horCol);
+        shaders.terrain.SetV3("u_fogCol", fogCol);
         shaders.terrain.SetF1("u_fogNear", fogN);
         shaders.terrain.SetF1("u_fogFar", fogF);
         for (int i = 0; i < 4; ++i) {
@@ -1252,7 +1415,7 @@ private:
             shaders.object.SetV3("u_ambCol", weather.ambCol);
             shaders.object.SetV3("u_hemiSky", weather.hemiSky);
             shaders.object.SetV3("u_hemiGnd", weather.hemiGnd);
-            shaders.object.SetV3("u_fogCol", weather.horCol);
+            shaders.object.SetV3("u_fogCol", fogCol);
             shaders.object.SetF1("u_fogNear", fogN);
             shaders.object.SetF1("u_fogFar", fogF);
             for (int i = 0; i < 4; ++i) {
@@ -1299,9 +1462,10 @@ private:
             drawObjFast(objMeshes.bushBerries, it.M, 0);
         }
 
-        // World Entities (Zombie, Sheep, Cow, Horse, Chicken)
-        entities.RenderAll(frustum, simNow, [&](const GPUMesh& m, const Mat4& M, const Vec4& tint) {
-            drawObjFast(m, M, 0, tint);
+        // World Entities (Custom Zombie, Cow, Horse, Chicken + Sheep)
+        float entDt = (started && !ui.IsBusy() && !sleeping) ? dt : 0.0f;
+        entities.RenderAll(frustum, entDt, simNow, [&](const GPUMesh& m, const Mat4& M, GLuint tex, const Vec4& tint) {
+            drawObjFast(m, M, tex, tint);
         });
 
         // Placed Objects (Boats, Tents, Campfires, Torches)
@@ -1386,7 +1550,7 @@ private:
         shaders.foliage.SetV3("u_ambCol", weather.ambCol);
         shaders.foliage.SetV3("u_hemiSky", weather.hemiSky);
         shaders.foliage.SetV3("u_hemiGnd", weather.hemiGnd);
-        shaders.foliage.SetV3("u_fogCol", weather.horCol);
+        shaders.foliage.SetV3("u_fogCol", fogCol);
         shaders.foliage.SetF1("u_fogNear", fogN);
         shaders.foliage.SetF1("u_fogFar", fogF);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, useShadows ? shadowTex : textures.white);
@@ -1474,7 +1638,7 @@ private:
             }
         }
         water.Render(shaders, textures, vp, camPos, {ps.x, ps.y, ps.z}, weather.sunDir, weather.sunCol,
-                     weather.horCol, weather.zenCol, weather.horCol, fogN, fogF, weather.dayLight, gfx, boats.waveTime, boatArr, boatCnt);
+                     fogCol, weather.zenCol, fogCol, fogN, fogF, weather.dayLight, gfx, boats.waveTime, boatArr, boatCnt);
 
         // Transparent Glass, Campfire Ground Glow, Flames, Drops, Water Spray, Rain & Lightning
         glEnable(GL_BLEND);
@@ -1570,7 +1734,7 @@ private:
             float f = Clamp01(1.0f - d.age / d.life);
             float al = std::min(1.0f, f * 2.5f) * 0.92f;
             shaders.splashDrop.SetM4("u_mvp", vp * Mat4::TRS(d.pos, bQuat, {d.size * 2.2f, d.size * 2.2f, 1.0f}));
-            shaders.splashDrop.SetV4("u_tint", {1, 1, 1, al});
+            shaders.splashDrop.SetV4("u_tint", d.bubble ? Vec4{0.84f, 0.97f, 1.0f, al * 0.9f} : Vec4{1, 1, 1, al});
             objMeshes.dropQuad.Draw();
         }
 

@@ -31,13 +31,13 @@ jobs:
 
       - name: Build Android Release APK
         working-directory: android
-        run: ./gradlew assembleRelease -PVERSION_CODE=$((100 + ${{ github.run_number }})) -PVERSION_NAME=1.5.${{ github.run_number }} --stacktrace
+        run: ./gradlew assembleRelease -PVERSION_CODE=$((100 + ${{ github.run_number }})) -PVERSION_NAME=1.6.${{ github.run_number }} --stacktrace
 
       - name: Prepare Release APK
         run: |
           mkdir -p build-output
-          cp android/app/build/outputs/apk/release/*.apk build-output/LostBoy-v1.5.${{ github.run_number }}-release.apk
-          cp build-output/LostBoy-v1.5.${{ github.run_number }}-release.apk build-output/LostBoy-release.apk
+          cp android/app/build/outputs/apk/release/*.apk build-output/LostBoy-v1.6.${{ github.run_number }}-release.apk
+          cp build-output/LostBoy-v1.6.${{ github.run_number }}-release.apk build-output/LostBoy-release.apk
           ls -lh build-output/
 
       - name: Upload APK to Actions Artifacts
@@ -51,14 +51,14 @@ jobs:
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.5.${{ github.run_number }}
-          name: LostBoy v1.5.${{ github.run_number }} (Android APK)
+          tag_name: v1.6.${{ github.run_number }}
+          name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Consistent release keystore + monotonic versionCode (`100 + run_number`) for in-place APK updates
-            - 60 FPS GPU & GLES3 optimizations (frustum culling, uniform caching, batched buckets, no 4x MSAA bottleneck)
-            - Sharp real shadows for Boy (all 14 bones + tool), Zombie, Sheep, Cow, Horse, Chicken & Trees
-            - Fixed punch/tool attack cooldown, fixed tent placement & auto grass clear, added Sneak & web animRig overlays
+            - Quaternius UAL 1 + UAL 2 animations (`34` clips: Sneak/Crouch, 3-hit Punch combos, TreeChopping, Sword combos, Zombie Idle/Walk/Scratch, Consume)
+            - Custom rigged & animated 3D models (`Zombie`, `Cow`, `Horse`, `Chicken` + `Sheep`) with textures and shadows
+            - Fixed Camera Y upward orbit lock onto Boy + 3D raycast collision against terrain, trees, rocks, and tents
+            - Full 3D Diving mechanic: Dive button underwater, Jump-hold ascend, Oxygen HUD bar, underwater lighting & fog, double-sided surface waves, rising air bubbles
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

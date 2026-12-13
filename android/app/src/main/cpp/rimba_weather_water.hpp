@@ -36,7 +36,7 @@ public:
     }
 
     struct RingItem { Vec3 pos; float age, life, r0, r1, peak; bool active = false; };
-    struct PartItem { Vec3 pos, vel; float age, life, size; Vec4 col; bool active = false; };
+    struct PartItem { Vec3 pos, vel; float age, life, size; Vec4 col; bool active = false; bool bubble = false; };
     struct BoatShaderInfo { Vec4 pos; Vec3 pose; };
 
     GPUMesh waterMesh, wakeMesh, ringQuad;
@@ -140,10 +140,10 @@ public:
         }
     }
 
-    void Drop(const Vec3& pos, const Vec3& vel, float size, float life, const Vec4& col = {1,1,1,0.95f}) {
+    void Drop(const Vec3& pos, const Vec3& vel, float size, float life, const Vec4& col = {1,1,1,0.95f}, bool bubble = false) {
         for (auto& p : droplets) {
             if (!p.active) {
-                p.pos = pos; p.vel = vel; p.age = 0; p.life = life; p.size = size; p.col = col; p.active = true;
+                p.pos = pos; p.vel = vel; p.age = 0; p.life = life; p.size = size; p.col = col; p.active = true; p.bubble = bubble;
                 return;
             }
         }
@@ -273,13 +273,25 @@ public:
         for (auto& d : droplets) {
             if (!d.active) continue;
             d.age += dt;
-            d.vel.y -= 13.0f * dt;
-            d.vel.x *= drag; d.vel.z *= drag;
-            d.pos += d.vel * dt;
-            float wy = SurfaceY(d.pos.x, d.pos.z, waveTime);
-            if (d.age >= d.life || (d.pos.y <= wy && d.vel.y < 0.0f)) {
-                if (d.age < d.life && d.size > 0.14f && rng.Next() < 0.25f) Ring(d.pos.x, d.pos.z, 0.1f, 0.8f, 0.7f, 0.35f);
-                d.active = false;
+            if (d.bubble) {
+                d.vel.y = Lerp(d.vel.y, 1.45f, std::min(1.0f, dt * 3.5f));
+                d.vel.x += std::sin(waveTime * 6.0f + d.pos.y * 5.0f) * 0.25f * dt;
+                d.vel.x *= drag; d.vel.z *= drag;
+                d.pos += d.vel * dt;
+                float wy = SurfaceY(d.pos.x, d.pos.z, waveTime);
+                if (d.age >= d.life || d.pos.y >= wy - 0.02f) {
+                    if (d.pos.y >= wy - 0.05f && rng.Next() < 0.35f) Ring(d.pos.x, d.pos.z, 0.06f, 0.45f, 0.55f, 0.32f);
+                    d.active = false;
+                }
+            } else {
+                d.vel.y -= 13.0f * dt;
+                d.vel.x *= drag; d.vel.z *= drag;
+                d.pos += d.vel * dt;
+                float wy = SurfaceY(d.pos.x, d.pos.z, waveTime);
+                if (d.age >= d.life || (d.pos.y <= wy && d.vel.y < 0.0f)) {
+                    if (d.age < d.life && d.size > 0.14f && rng.Next() < 0.25f) Ring(d.pos.x, d.pos.z, 0.1f, 0.8f, 0.7f, 0.35f);
+                    d.active = false;
+                }
             }
         }
         RebuildWakeMesh(waveTime);
@@ -331,7 +343,9 @@ public:
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, depTex);
         sh.water.SetI1("u_depTex", 1);
+        glDisable(GL_CULL_FACE);
         waterMesh.Draw();
+        glEnable(GL_CULL_FACE);
 
         if (wakeMesh.indexCount > 0) {
             glUseProgram(sh.wake.prog);

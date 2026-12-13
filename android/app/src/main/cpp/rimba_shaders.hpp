@@ -614,18 +614,21 @@ void main() {
     }
 
     vec3 V = normalize(u_camPos - v_wp);
+    bool fromBelow = (u_camPos.y < -0.36);
+    if (fromBelow) n = -n;
     float ndv = clamp(dot(n, V), 0.0, 1.0);
     float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
     vec3 R = reflect(-V, n);
-    vec3 sky = mix(u_horCol, u_zenCol, pow(max(R.y, 0.0), 0.6));
+    vec3 sky = mix(u_horCol, u_zenCol, pow(max(abs(R.y), 0.0), 0.6));
     float sd = max(dot(R, u_sunDir), 0.0);
     float sp = pow(sd, u_quality >= 2.0 ? 240.0 : 90.0) * 2.8 + pow(sd, 24.0) * 0.25;
 
     vec3 deep = vec3(0.02, 0.20, 0.34) * (0.25 + 0.75 * u_day);
     vec3 shal = vec3(0.10, 0.50, 0.58) * (0.20 + 0.80 * u_day);
     vec3 body = mix(shal, deep, clamp((1.0 - ndv) * 0.9 + 0.1, 0.0, 1.0));
-    vec3 col = mix(body, sky, F) + u_sunCol * sp;
-    float al = clamp(mix(0.55, 0.96, F) + sp * 0.2, 0.0, 1.0);
+    vec3 col = fromBelow ? mix(vec3(0.20, 0.62, 0.80) * (0.3 + 0.7 * u_day), sky, 0.45 + 0.35 * ndv)
+                         : (mix(body, sky, F) + u_sunCol * sp);
+    float al = fromBelow ? mix(0.32, 0.78, F) : clamp(mix(0.55, 0.96, F) + sp * 0.2, 0.0, 1.0);
 
     float fm = smoothstep(0.45, 0.82, v_grad.z) * smoothstep(0.05, 0.65, abs(b.x + c.x * 0.5));
     col = mix(col, vec3(0.90, 0.96, 1.0) * (0.25 + 0.75 * u_day), fm * 0.52);
