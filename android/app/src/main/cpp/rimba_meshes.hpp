@@ -784,11 +784,23 @@ struct ObjectMeshBank {
             mb.AddBlob({ 0.55f, y0 + 2.24f, -0.35f}, {0.09f, 0.09f, 0.12f}, 0, 1, steel, 4, 6);
             mb.AddBlob({-0.55f, y0 + 2.24f, -0.35f}, {0.09f, 0.09f, 0.12f}, 0, 1, steel, 4, 6);
 
-            // Modern Helm Console + Sonar Display (aligned to rotating boatWheel at {0, 1.83, -0.68})
+            // Modern Helm Console + Sonar Display (aligned to rotating boatWheel at {0, 1.78, -0.78})
             mb.AddBox(Mat4::TRS({0, y0 + 0.96f, -0.56f}, Quat::Identity(), {1.62f, 0.16f, 0.58f}), navy);
-            mb.AddBox(Mat4::TRS({0, y0 + 1.12f, -0.68f}, Quat::EulerDeg(-15, 0, 0), {0.16f, 0.34f, 0.16f}), dark);
+            mb.AddBox(Mat4::TRS({0, y0 + 1.12f, -0.71f}, Quat::EulerDeg(-15, 0, 0), {0.16f, 0.32f, 0.16f}), dark);
             mb.AddBox(Mat4::TRS({0.46f, y0 + 1.10f, -0.50f}, Quat::Identity(), {0.36f, 0.22f, 0.20f}), dark);
             mb.AddBox(Mat4::TRS({0.46f, y0 + 1.13f, -0.39f}, Quat::Identity(), {0.28f, 0.14f, 0.02f}), HexColor(0x4ef0d0));
+            // Marine Captain's Pedestal Helm Seat + Backrest + Armrests + Footrest Step (seat top y=1.275, z=-1.15)
+            mb.AddCylinder({0, y0 + 0.01f, -1.16f}, {0, 1, 0}, 0.03f, 0.20f, 0.18f, 12, steel);
+            mb.AddCylinder({0, y0 + 0.04f, -1.16f}, {0, 1, 0}, 0.62f, 0.055f, 0.055f, 10, steel);
+            mb.AddBox(Mat4::TRS({0, 1.22f, -1.15f}, Quat::Identity(), {0.56f, 0.11f, 0.46f}), navy);
+            mb.AddBox(Mat4::TRS({0, 1.23f, -0.92f}, Quat::Identity(), {0.54f, 0.09f, 0.06f}), teak);
+            mb.AddBox(Mat4::TRS({0, 1.52f, -1.36f}, Quat::EulerDeg(-10, 0, 0), {0.54f, 0.54f, 0.10f}), navy);
+            mb.AddBox(Mat4::TRS({0, 1.76f, -1.39f}, Quat::EulerDeg(-10, 0, 0), {0.42f, 0.07f, 0.09f}), HexColor(0xdcb452));
+            for (int sd : {-1, 1}) {
+                mb.AddBox(Mat4::TRS({sd * 0.29f, 1.40f, -1.18f}, Quat::Identity(), {0.075f, 0.07f, 0.36f}), dark);
+            }
+            mb.AddBox(Mat4::TRS({0, 0.77f, -0.71f}, Quat::Identity(), {0.58f, 0.045f, 0.24f}), teak);
+            mb.AddBox(Mat4::TRS({0, 0.67f, -0.71f}, Quat::Identity(), {0.48f, 0.20f, 0.05f}), steel);
             // Twin chrome exhaust stacks + GPS whip antennas
             for (int sd = -1; sd <= 1; sd += 2) {
                 mb.AddCylinder({sd * 0.68f, y0 + 2.16f, -2.10f}, {0, 1, 0}, 0.74f, 0.09f, 0.09f, 8, steel);

@@ -134,8 +134,8 @@ public:
             if (locZ >= -3.35f && locZ <= 4.35f) {
                 float bm = BoatHalfBeam(locZ) * 0.96f;
                 if (std::abs(locX) <= bm) {
-                    if (std::abs(locX) < 0.50f && locZ > 0.34f && locZ < 1.26f) return p.y + 1.04f;
-                    return p.y + 0.87f;
+                    if (std::abs(locX) < 0.50f && locZ > 0.34f && locZ < 1.26f) return p.y + 0.90f;
+                    return p.y + 0.57f;
                 }
             }
         }
@@ -367,13 +367,14 @@ public:
                 float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
                 if (locZ >= -3.55f && locZ <= 4.75f) {
                     float bm = BoatHalfBeam(locZ);
-                    if (y < p.y + 0.58f) {
+                    if (y < p.y + 0.50f) {
                         // Submerged lower hull blocks underwater swimmers/waders while allowing jumpers above waterline onto deck
                         if (std::abs(locX) <= bm + 0.24f) return false;
                     } else if (y < p.y + 2.45f) {
-                        // Solid deck fixtures: cabin side walls, front windshield console, fore fish box, bow mast
+                        // Solid deck fixtures: cabin side walls, front windshield console, captain pedestal seat, fore fish box, bow mast
                         if (locZ >= -2.40f && locZ <= -0.20f && std::abs(locX) >= 0.66f && std::abs(locX) <= 0.96f) return false;
-                        if (locZ >= -0.72f && locZ <= -0.22f && std::abs(locX) <= 0.86f) return false;
+                        if (locZ >= -0.74f && locZ <= -0.22f && std::abs(locX) <= 0.86f) return false;
+                        if (locZ >= -1.42f && locZ <= -0.92f && std::abs(locX) <= 0.34f && y < p.y + 1.75f) return false;
                         if (std::abs(locX) < 0.52f && locZ > 0.34f && locZ < 1.26f && y < p.y + 0.96f) return false;
                         if (std::hypot(locX, locZ - 1.60f) < 0.26f) return false;
                     }

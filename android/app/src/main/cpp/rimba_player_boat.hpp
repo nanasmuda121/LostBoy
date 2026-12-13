@@ -341,7 +341,7 @@ public:
         else if (s.sl > 0.0f || s.sit) { target = sitEnterT > 0 ? "Sitting_Enter" : "Sitting_Idle_Loop"; speed = sitEnterT > 0 ? 2.2f : 0.9f; fade = 0.16f; }
         else if (s.mountIdx >= 0) { target = "Sitting_Idle_Loop"; speed = 0.9f + sp * 1.1f; fade = 0.15f; }
         else if (sitExitT > 0.0f && s.mv < 0.2f && s.boatIdx < 0) { target = "Sitting_Exit"; speed = 2.2f; fade = 0.12f; }
-        else if (s.boatIdx >= 0) { target = "Driving_Loop"; speed = 1.0f; fade = 0.16f; }
+        else if (s.boatIdx >= 0) { target = "Sitting_Idle_Loop"; speed = 0.85f; fade = 0.16f; }
         else if (s.sw) {
             target = (s.mv > 0.15f || s.diving) ? "Swim_Fwd_Loop" : "Swim_Idle_Loop";
             speed = (s.mv > 0.15f || s.diving) ? Clamp(0.85f + s.mv * 0.65f, 0.85f, 1.55f) : 1.0f;
@@ -452,13 +452,12 @@ public:
             }
         }
 
-        // Boat driving arm steering overlay
+        // Boat Captain Helm Posture (seated cleanly in Captain's chair, leaning slightly forward & looking into turn)
         if (s.boatIdx >= 0) {
-            float sr = boatWheelAngle / 2.4f;
-            curPose.rot[B_ARM_L] = Quat::EulerDeg(-46.0f + sr * 23.0f, 0, 4.0f);
-            curPose.rot[B_ARM_R] = Quat::EulerDeg(-46.0f - sr * 23.0f, 0, -4.0f);
-            curPose.rot[B_FORE_L] = Quat::EulerDeg(-57.0f, 0, 0);
-            curPose.rot[B_FORE_R] = Quat::EulerDeg(-57.0f, 0, 0);
+            float sr = Clamp(boatWheelAngle / 2.4f, -1.0f, 1.0f);
+            float breath = std::sin(now * 2.1f) * 1.1f;
+            curPose.rot[B_SPINE] = curPose.rot[B_SPINE] * Quat::EulerDeg(10.0f + breath, sr * 5.0f, -sr * 4.0f);
+            curPose.rot[B_HEAD]  = curPose.rot[B_HEAD]  * Quat::EulerDeg(-6.0f, sr * 14.0f, -sr * 3.0f);
         }
 
         // Horse riding astride pose (hands holding reins, legs hugging custom horse saddle cleanly)
@@ -575,15 +574,20 @@ public:
         }
 
         // Compute world matrices for all bones
-        float bPitch = 0, bRoll = 0;
+        float bPitch = 0, bRoll = 0, bY = s.y;
         if (s.boatIdx >= 0 && s.boatIdx < int(world.placed.size())) {
-            bPitch = world.placed[s.boatIdx].bs.pitch * kRad2Deg;
-            bRoll = world.placed[s.boatIdx].bs.roll * kRad2Deg;
+            const auto& bp = world.placed[s.boatIdx];
+            bPitch = bp.bs.pitch * kRad2Deg;
+            bRoll = bp.bs.roll * kRad2Deg;
+            bY = bp.y;
         }
-        float px = s.x + (s.boatIdx >= 0 ? std::sin(s.ry) * -1.05f : 0.0f);
-        float py = s.y + (s.sw ? std::sin(now * 2.38f) * 0.05f * (1.0f - 0.5f * s.sa) : 0.0f);
-        float pz = s.z + (s.boatIdx >= 0 ? std::cos(s.ry) * -1.05f : 0.0f);
-        rootWorld = Mat4::TRS({px, py, pz}, Quat::EulerDeg(bPitch, s.ry * kRad2Deg, bRoll), {1,1,1});
+        if (s.boatIdx >= 0) {
+            rootWorld = Mat4::TRS({s.x, bY, s.z}, Quat::EulerDeg(bPitch, s.ry * kRad2Deg, bRoll), {1,1,1})
+                      * Mat4::Translate({0.0f, 0.74f, -1.03f});
+        } else {
+            float py = s.y + (s.sw ? std::sin(now * 2.38f) * 0.05f * (1.0f - 0.5f * s.sa) : 0.0f);
+            rootWorld = Mat4::TRS({s.x, py, s.z}, Quat::EulerDeg(0, s.ry * kRad2Deg, 0), {1,1,1});
+        }
 
         auto boneMat = [](const Vec3& locPos, const Quat& locRot) { return Mat4::TRS(locPos, locRot, {1,1,1}); };
         int gIdx = (s.gender == 1 && playerModels[1].valid) ? 1 : 0;
@@ -595,6 +599,51 @@ public:
             lb[B_HIPS]   = boneMat(pv[B_HIPS] + hipDelta, curPose.rot[B_HIPS]);
             lb[B_SPINE]  = lb[B_HIPS]   * boneMat(pv[B_SPINE]  - pv[B_HIPS],  curPose.rot[B_SPINE]);
             lb[B_HEAD]   = lb[B_SPINE]  * boneMat(pv[B_HEAD]   - pv[B_SPINE], curPose.rot[B_HEAD]);
+            if (s.boatIdx >= 0) {
+                auto invMulDir = [](const Mat4& M, const Vec3& d) -> Vec3 {
+                    return {
+                        M.m[0] * d.x + M.m[1] * d.y + M.m[2] * d.z,
+                        M.m[4] * d.x + M.m[5] * d.y + M.m[6] * d.z,
+                        M.m[8] * d.x + M.m[9] * d.y + M.m[10] * d.z
+                    };
+                };
+                auto fromToQuat = [](Vec3 u, Vec3 v) -> Quat {
+                    u = u.Normalized(); v = v.Normalized();
+                    float d = Dot(u, v);
+                    if (d > 0.99999f) return Quat::Identity();
+                    if (d < -0.99999f) {
+                        Vec3 ax = Cross(u, std::abs(u.x) < 0.9f ? Vec3{1,0,0} : Vec3{0,1,0}).Normalized();
+                        return {ax.x, ax.y, ax.z, 0.0f};
+                    }
+                    Vec3 ax = Cross(u, v);
+                    return Quat{ax.x, ax.y, ax.z, 1.0f + d}.Normalized();
+                };
+                auto solveBoatArmIK = [&](int armB, int foreB, const Vec3& handRest, const Vec3& H, float sideSign) {
+                    Vec3 S = lb[B_SPINE].TransformPoint(pv[armB] - pv[B_SPINE]);
+                    Vec3 vUp = pv[foreB] - pv[armB], vLo = handRest - pv[foreB];
+                    float L1 = vUp.Len(), L2 = vLo.Len();
+                    Vec3 v = H - S;
+                    float d = v.Len();
+                    float dc = Clamp(d, std::abs(L1 - L2) + 0.004f, L1 + L2 - 0.004f);
+                    Vec3 fwd = (d > 1e-5f) ? (v / d) : Vec3{0, 0, 1};
+                    Vec3 pole = S + Vec3{sideSign * 0.28f, -0.52f, -0.35f};
+                    Vec3 pvP = pole - S; pvP = pvP - fwd * Dot(pvP, fwd);
+                    if (pvP.LenSq() < 1e-6f) pvP = Vec3{0, -1, 0} - fwd * Dot({0, -1, 0}, fwd);
+                    Vec3 bendDir = pvP.Normalized();
+                    float cosA = Clamp((L1 * L1 + dc * dc - L2 * L2) / (2.0f * L1 * dc), -1.0f, 1.0f);
+                    float sinA = std::sqrt(std::max(0.0f, 1.0f - cosA * cosA));
+                    Vec3 E = S + fwd * (L1 * cosA) + bendDir * (L1 * sinA);
+                    Vec3 dirU = (E - S).Normalized();
+                    Vec3 dirL = (H - E).Normalized();
+                    curPose.rot[armB] = fromToQuat(vUp, invMulDir(lb[B_SPINE], dirU));
+                    Mat4 mArm = lb[B_SPINE] * boneMat(pv[armB] - pv[B_SPINE], curPose.rot[armB]);
+                    curPose.rot[foreB] = fromToQuat(vLo, invMulDir(mArm, dirL));
+                };
+                float wDeg = -Clamp(boatWheelAngle / 2.4f, -1.0f, 1.0f) * 52.0f;
+                Mat4 wheelInChar = Mat4::TRS({0.0f, 1.04f, 0.25f}, Quat::EulerDeg(-15.0f, 0.0f, wDeg), {1,1,1});
+                solveBoatArmIK(B_ARM_L, B_FORE_L, pm.handL, wheelInChar.TransformPoint({-0.22f, 0.0f, 0.0f}), -1.0f);
+                solveBoatArmIK(B_ARM_R, B_FORE_R, pm.handR, wheelInChar.TransformPoint({ 0.22f, 0.0f, 0.0f}),  1.0f);
+            }
             lb[B_ARM_L]  = lb[B_SPINE]  * boneMat(pv[B_ARM_L]  - pv[B_SPINE], curPose.rot[B_ARM_L]);
             lb[B_FORE_L] = lb[B_ARM_L]  * boneMat(pv[B_FORE_L] - pv[B_ARM_L], curPose.rot[B_FORE_L]);
             lb[B_ARM_R]  = lb[B_SPINE]  * boneMat(pv[B_ARM_R]  - pv[B_SPINE], curPose.rot[B_ARM_R]);
@@ -646,7 +695,7 @@ public:
     void Board(PlacedObj& b, int idx, PlayerState& s, RimbaAudio& audio, std::string& toast) {
         s.sit = false; s.sitA = 0;
         s.boatIdx = idx;
-        s.x = b.x; s.z = b.z; s.ry = b.ry;
+        s.x = b.x; s.y = b.y + 0.74f; s.z = b.z; s.ry = b.ry;
         s.sw = false; s.air = false; s.vy = 0;
         Reset();
         audio.Play("place");
@@ -661,7 +710,7 @@ public:
         // Place cleanly on open aft cockpit deck behind cabin (-2.68m) so sides and stern exit are wide open!
         s.x = b.x - sy * 2.68f; s.z = b.z - cy * 2.68f;
         float deck = world.BoatDeck(s.x, s.z);
-        s.y = (deck > -1e8f) ? deck : (b.y + 0.87f);
+        s.y = (deck > -1e8f) ? deck : (b.y + 0.57f);
         s.dk = true; s.sw = false; s.sa = 0; s.vy = 0; s.air = false;
         speed = 0; throttle = 0;
         toast = "Turun ke dek kapal (lompat untuk keluar)";
@@ -743,7 +792,7 @@ public:
 
         b.x = s.x; b.z = s.z; b.ry = s.ry;
         Pose(b, dt, true, world.seed);
-        s.y = b.y + 0.87f;
+        s.y = b.y + 0.74f;
     }
 
     std::string ThrottleText() const {

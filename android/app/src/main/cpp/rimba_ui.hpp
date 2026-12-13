@@ -125,6 +125,8 @@ public:
     bool joyActive = false;
     Vec2 joyAnchor{0, 0};
     bool actHeld = false, jmpHeld = false, leftHeld = false, rightHeld = false, reelHeld = false, aimHeld = false;
+    float actFlashT = 0.0f, jmpFlashT = 0.0f, runFlashT = 0.0f, sitFlashT = 0.0f, snkFlashT = 0.0f, handFlashT = 0.0f;
+    float btnFlashT = 0.0f, btnFlashX = -9999.0f, btnFlashY = -9999.0f;
     bool camDragging = false;
     float yawDelta = 0, pitchDelta = 0, zoomMulFactor = 1.0f;
     float scrollY = 0, maxScroll = 0;
@@ -234,6 +236,8 @@ public:
     void Tick(float dt, float unscaledDt) {
         if (feedTimer > 0) feedTimer = std::max(0.0f, feedTimer - dt);
         if (dmgAlpha > 0) dmgAlpha = std::max(0.0f, dmgAlpha - dt * 2.5f);
+        auto dec = [&](float& v) { if (v > 0.0f) v = std::max(0.0f, v - unscaledDt); };
+        dec(actFlashT); dec(jmpFlashT); dec(runFlashT); dec(sitFlashT); dec(snkFlashT); dec(handFlashT); dec(btnFlashT);
         fpsTimer += unscaledDt;
         fpsCounter++;
         if (fpsTimer >= 0.4f) {
@@ -361,6 +365,7 @@ public:
         else if (r == R_SCROLL) {
             if (!ap.moved && ap.sliderId >= 0 && ap.sliderId < int(hitboxes.size())) {
                 if (audioPtr) audioPtr->Play("ui");
+                btnFlashX = hitboxes[ap.sliderId].x; btnFlashY = hitboxes[ap.sliderId].y; btnFlashT = 0.20f;
                 auto fn = hitboxes[ap.sliderId].onClick;
                 if (fn) fn();
             }
@@ -474,6 +479,7 @@ private:
     static Vec4 CGSlate(){ return {0.07f, 0.09f, 0.14f, 0.72f}; }
     static Vec4 CGGold() { return HexColor(0xf0deb2); }
     static Vec4 CGHp()   { return HexColor(0x94d842); }
+    static Vec4 CBtnGreen(float intensity = 1.0f) { return {0.16f, 0.90f, 0.38f, Clamp01(intensity) * 0.92f}; }
     static Vec4 CGAqua() { return HexColor(0x52e0ff); }
 
     void RefreshCamPointers() {
@@ -533,21 +539,29 @@ private:
     void DrawGenshinCircleBtn(const ShaderBank& sh, const TextureBank& tx, float cx, float cy, float rad,
                               GLuint iconTex, const Vec4& innerGlow, const Vec4& iconTint = {0.98f, 0.96f, 0.90f, 1.0f}) const {
         if (innerGlow.w > 0.01f) {
-            DrawRect(sh, tx.circle, cx - rad * 0.85f, cy - rad * 0.85f, rad * 1.70f, rad * 1.70f, innerGlow);
+            DrawRect(sh, tx.circleSoft, cx - rad * 1.18f, cy - rad * 1.18f, rad * 2.36f, rad * 2.36f,
+                     {innerGlow.x, innerGlow.y, innerGlow.z, innerGlow.w * 0.45f});
         }
         DrawRect(sh, tx.genshinCircle, cx - rad, cy - rad, rad * 2.0f, rad * 2.0f, {1, 1, 1, 1});
+        if (innerGlow.w > 0.01f) {
+            DrawRect(sh, tx.circle, cx - rad * 0.79f, cy - rad * 0.79f, rad * 1.58f, rad * 1.58f, innerGlow);
+        }
         float isz = rad * 1.16f;
-        DrawRect(sh, iconTex, cx - isz * 0.5f, cy - isz * 0.5f, isz, isz, iconTint);
+        Vec4 ic = (innerGlow.w > 0.15f) ? Vec4{1.0f, 1.0f, 0.98f, 1.0f} : iconTint;
+        DrawRect(sh, iconTex, cx - isz * 0.5f, cy - isz * 0.5f, isz, isz, ic);
     }
 
     void DrawBtn(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, float h,
                  const std::string& label, const Vec4& bg, const Vec4& fg, float fontSize, std::function<void()> onClick) {
-        DrawRect(sh, tx.rounded, x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f, CGGold());
-        DrawRect(sh, tx.rounded, x, y, w, h, bg);
-        if (bg.x + bg.y + bg.z < 1.25f) {
+        bool flash = (btnFlashT > 0.0f && std::abs(x - btnFlashX) < 3.0f && std::abs(y - btnFlashY) < 3.0f);
+        Vec4 drawBg = flash ? CGreen() : bg;
+        Vec4 drawFg = flash ? CDark() : fg;
+        DrawRect(sh, tx.rounded, x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f, flash ? Vec4{0.35f, 1.0f, 0.52f, 1.0f} : CGGold());
+        DrawRect(sh, tx.rounded, x, y, w, h, drawBg);
+        if (drawBg.x + drawBg.y + drawBg.z < 1.25f) {
             DrawRect(sh, tx.genshinPill, x, y, w, h, {1, 1, 1, 0.36f});
         }
-        DrawText(sh, tx, label, x + w * 0.5f, y + (h - fontSize * 1.15f) * 0.5f, fontSize, fg, 1);
+        DrawText(sh, tx, label, x + w * 0.5f, y + (h - fontSize * 1.15f) * 0.5f, fontSize, drawFg, 1);
         PushHit(x, y, w, h, std::move(onClick));
     }
 
@@ -747,12 +761,14 @@ private:
             float r = 22.0f;
             float ucx = virtW - safeR - 10.0f - r, ucy = safeT + 8.0f + r;
             auto drawUtil = [&](float cx, const char* ic, const Vec4& glow, std::function<void()> cb) {
-                DrawGenshinCircleBtn(sh, tx, cx, ucy, r, tx.GetUIIcon(ic), glow);
-                PushHit(cx - r, ucy - r, r * 2.0f, r * 2.0f, std::move(cb));
+                float hx = cx - r, hy = ucy - r;
+                bool flash = (btnFlashT > 0.0f && std::abs(hx - btnFlashX) < 3.0f && std::abs(hy - btnFlashY) < 3.0f);
+                DrawGenshinCircleBtn(sh, tx, cx, ucy, r, tx.GetUIIcon(ic), flash ? CBtnGreen(Clamp01(btnFlashT / 0.20f)) : glow);
+                PushHit(hx, hy, r * 2.0f, r * 2.0f, std::move(cb));
             };
             bool is1pNow = int(std::round(S.zoom)) >= 3;
             drawUtil(ucx, "gear", {0,0,0,0}, [&]() { screen = Screen::Pause; });
-            drawUtil(ucx - 50.0f, "craft", {0.72f,0.52f,0.18f,0.30f}, [&]() {
+            drawUtil(ucx - 50.0f, "craft", {0,0,0,0}, [&]() {
                 craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
                 uiCraftView = true; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
             });
@@ -760,11 +776,11 @@ private:
                 craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
                 uiCraftView = false; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
             });
-            drawUtil(ucx - 150.0f, "eye", is1pNow ? Vec4{0.85f,0.55f,0.16f,0.68f} : Vec4{0,0,0,0}, [&]() {
+            drawUtil(ucx - 150.0f, "eye", is1pNow ? CBtnGreen(0.95f) : Vec4{0,0,0,0}, [&]() {
                 if (ev.onToggleFps) ev.onToggleFps();
             });
             if (ps.creative || inv.Count("peta") > 0) {
-                drawUtil(ucx - 200.0f, "peta", {0.16f,0.62f,0.52f,0.45f}, [&]() { OpenMap(ps.x, ps.z); });
+                drawUtil(ucx - 200.0f, "peta", {0,0,0,0}, [&]() { OpenMap(ps.x, ps.z); });
             }
         }
         if (!hudPreview && !compassText.empty()) {
@@ -854,23 +870,26 @@ private:
                           : (hid == "beliung") ? tx.GetUIIcon("pick_btn")
                           : (hid == "pedang" || hid == "pedangB") ? tx.GetUIIcon("sword_btn")
                           : tx.GetIcon(hid);
+            float actF = (actHeld || actFlashT > 0.0f) ? std::max(actHeld ? 1.0f : 0.0f, Clamp01(actFlashT / 0.24f)) : 0.0f;
             DrawGenshinCircleBtn(sh, tx, ac.x, ac.y, 44.0f * asc, actTex,
-                                 actHeld ? Vec4{0.92f, 0.34f, 0.20f, 0.78f} : Vec4{0.62f, 0.16f, 0.14f, 0.40f});
+                                 actF > 0.0f ? CBtnGreen(actF) : Vec4{0, 0, 0, 0});
 
             Vec2 jpc = JmpCenter(S) + (hudPreview ? Vec2{0, 0} : jmpBtnOff);
             float jsc = HudSc(S, HW_JMP);
+            float jmpF = (jmpHeld || jmpFlashT > 0.0f) ? std::max(jmpHeld ? 1.0f : 0.0f, Clamp01(jmpFlashT / 0.24f)) : 0.0f;
             DrawGenshinCircleBtn(sh, tx, jpc.x, jpc.y, 32.0f * jsc, tx.GetUIIcon("up"),
-                                 jmpHeld ? Vec4{0.92f, 0.68f, 0.24f, 0.72f} : Vec4{0.18f, 0.22f, 0.30f, 0.25f});
+                                 jmpF > 0.0f ? CBtnGreen(jmpF) : Vec4{0, 0, 0, 0});
 
             float rx, ry; RunPos(S, rx, ry);
             float rsc = HudSc(S, HW_RUN);
-            DrawGenshinCircleBtn(sh, tx, rx + 26.0f * rsc, ry + 26.0f * rsc, 26.0f * rsc, tx.GetUIIcon("run"),
-                                 ps.run ? Vec4{0.18f, 0.80f, 0.88f, 0.72f} : Vec4{0, 0, 0, 0});
+            Vec4 runGlow = ps.run ? CBtnGreen(1.0f) : (runFlashT > 0.0f ? CBtnGreen(Clamp01(runFlashT / 0.18f) * 0.85f) : Vec4{0, 0, 0, 0});
+            DrawGenshinCircleBtn(sh, tx, rx + 26.0f * rsc, ry + 26.0f * rsc, 26.0f * rsc, tx.GetUIIcon("run"), runGlow);
 
             float sx, sy; SitPos(S, sx, sy);
             float ssc = HudSc(S, HW_SIT);
-            Vec4 sitGlow = ps.mountIdx >= 0 ? Vec4{0.82f, 0.24f, 0.20f, 0.75f}
-                         : ps.sit ? Vec4{0.88f, 0.66f, 0.20f, 0.72f} : Vec4{0, 0, 0, 0};
+            Vec4 sitGlow = ps.mountIdx >= 0 ? Vec4{0.82f, 0.24f, 0.20f, 0.78f}
+                         : ps.sit ? CBtnGreen(1.0f)
+                         : (sitFlashT > 0.0f ? CBtnGreen(Clamp01(sitFlashT / 0.20f) * 0.85f) : Vec4{0, 0, 0, 0});
             DrawGenshinCircleBtn(sh, tx, sx + 26.0f * ssc, sy + 26.0f * ssc, 26.0f * ssc,
                                  tx.GetUIIcon(ps.sit || ps.mountIdx >= 0 ? "stand" : "sit"), sitGlow);
 
@@ -878,7 +897,7 @@ private:
                 float snx, sny; SneakPos(S, snx, sny);
                 float nsc = HudSc(S, HW_SNK);
                 bool activeS = ps.sw ? ps.diving : ps.sneak;
-                Vec4 sGlow = activeS ? (ps.sw ? Vec4{0.14f, 0.64f, 0.94f, 0.76f} : Vec4{0.84f, 0.56f, 0.16f, 0.72f}) : Vec4{0, 0, 0, 0};
+                Vec4 sGlow = activeS ? CBtnGreen(1.0f) : (snkFlashT > 0.0f ? CBtnGreen(Clamp01(snkFlashT / 0.18f) * 0.85f) : Vec4{0, 0, 0, 0});
                 DrawGenshinCircleBtn(sh, tx, snx + 24.0f * nsc, sny + 24.0f * nsc, 24.0f * nsc,
                                      tx.GetUIIcon(ps.sw ? "dive" : "sneak"), sGlow);
             }
@@ -886,9 +905,11 @@ private:
             if (!interactLabel.empty() || hudPreview) {
                 Vec2 ic = InteractCenter(S);
                 float hndSc = HudSc(S, HW_HAND);
+                Vec4 hGlow = handFlashT > 0.0f ? CBtnGreen(Clamp01(handFlashT / 0.24f)) : Vec4{0.88f, 0.68f, 0.24f, 0.42f};
                 DrawRect(sh, tx.genshinPill, ic.x - 10.0f * hndSc, ic.y - 18.0f * hndSc, 114.0f * hndSc, 36.0f * hndSc, {1, 1, 1, 1});
-                DrawGenshinCircleBtn(sh, tx, ic.x, ic.y, 24.0f * hndSc, tx.GetUIIcon("hand"), {0.88f, 0.68f, 0.24f, 0.62f});
-                DrawText(sh, tx, hudPreview ? "AKSI" : interactLabel, ic.x + 26.0f * hndSc, ic.y - 5.5f * hndSc, 10.2f * hndSc, CGGold());
+                DrawGenshinCircleBtn(sh, tx, ic.x, ic.y, 24.0f * hndSc, tx.GetUIIcon("hand"), hGlow);
+                DrawText(sh, tx, hudPreview ? "AKSI" : interactLabel, ic.x + 26.0f * hndSc, ic.y - 5.5f * hndSc, 10.2f * hndSc,
+                         handFlashT > 0.0f ? CGreen() : CGGold());
             }
         }
 
@@ -2229,6 +2250,7 @@ private:
         }
         if (hitIdx >= 0 && !hitboxes[hitIdx].inScroll) {
             if (audioPtr) audioPtr->Play("ui");
+            btnFlashX = hitboxes[hitIdx].x; btnFlashY = hitboxes[hitIdx].y; btnFlashT = 0.20f;
             auto fn = hitboxes[hitIdx].onClick;
             if (fn) fn();
             return;
@@ -2259,6 +2281,7 @@ private:
         }
         if (hitIdx >= 0) {
             if (audioPtr) audioPtr->Play("ui");
+            btnFlashX = hitboxes[hitIdx].x; btnFlashY = hitboxes[hitIdx].y; btnFlashT = 0.20f;
             auto fn = hitboxes[hitIdx].onClick;
             if (fn) fn();
         }
@@ -2278,6 +2301,7 @@ private:
             const auto& h = hitboxes[i];
             if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
                 if (audioPtr) audioPtr->Play("ui");
+                btnFlashX = h.x; btnFlashY = h.y; btnFlashT = 0.20f;
                 auto fn = h.onClick;
                 if (fn) fn();
                 return true;
@@ -2312,13 +2336,13 @@ private:
         }
         Vec2 ac = ActCenter(S);
         if (std::hypot(x - ac.x, y - ac.y) < 48.0f * HudSc(S, HW_ACT)) {
-            actHeld = true; ptrs[pid] = {R_ACT, x, y, x, y};
+            actHeld = true; actFlashT = 0.24f; ptrs[pid] = {R_ACT, x, y, x, y};
             if (ev.onActionDown) ev.onActionDown();
             return true;
         }
         Vec2 jpc = JmpCenter(S);
         if (std::hypot(x - jpc.x, y - jpc.y) < 36.0f * HudSc(S, HW_JMP)) {
-            jmpHeld = true;
+            jmpHeld = true; jmpFlashT = 0.24f;
             ptrs[pid] = {R_JMP, x, y, x, y};
             if (ev.onJump) ev.onJump();
             return true;
@@ -2327,6 +2351,7 @@ private:
         float rsc = HudSc(S, HW_RUN);
         if (std::hypot(x - (rx + 26.0f * rsc), y - (ry + 26.0f * rsc)) < 29.0f * rsc) {
             if (audioPtr) audioPtr->Play("ui");
+            runFlashT = 0.18f;
             if (ev.onToggleRun) ev.onToggleRun();
             return true;
         }
@@ -2334,6 +2359,7 @@ private:
         float ssc = HudSc(S, HW_SIT);
         if (std::hypot(x - (sx + 26.0f * ssc), y - (sy + 26.0f * ssc)) < 29.0f * ssc) {
             if (audioPtr) audioPtr->Play("ui");
+            sitFlashT = 0.20f;
             if (ev.onToggleSit) ev.onToggleSit();
             return true;
         }
@@ -2341,6 +2367,7 @@ private:
         float nsc = HudSc(S, HW_SNK);
         if (std::hypot(x - (snx + 24.0f * nsc), y - (sny + 24.0f * nsc)) < 27.0f * nsc) {
             if (audioPtr) audioPtr->Play("ui");
+            snkFlashT = 0.18f;
             if (ev.onToggleSneak) ev.onToggleSneak();
             return true;
         }
@@ -2349,6 +2376,7 @@ private:
             float hsc = HudSc(S, HW_HAND);
             if (x >= ic.x - 32.0f * hsc && x <= ic.x + 108.0f * hsc && std::abs(y - ic.y) < 32.0f * hsc) {
                 if (audioPtr) audioPtr->Play("ui");
+                handFlashT = 0.24f;
                 if (ev.onInteract) ev.onInteract();
                 return true;
             }

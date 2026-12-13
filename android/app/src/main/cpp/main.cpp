@@ -1750,11 +1750,17 @@ private:
         int zIdx = int(Clamp(std::round(settings.zoom), 0, 3));
         float baseD = zIdx == 0 ? 10.0f : zIdx == 1 ? 7.0f : 4.5f;
         float d0 = (zIdx >= 3) ? 0.5f : (baseD * zs * (ps.boatIdx >= 0 ? 1.7f : (ps.mountIdx >= 0 ? 1.25f : 1.0f)));
-        float ty = ps.y + 1.56f - 0.78f * Smooth(ps.sitA) - 0.44f * Smooth(ps.sneakA) - 0.55f * Smooth(ps.lieA) + (ps.boatIdx >= 0 ? 0.9f : (ps.mountIdx >= 0 ? 0.65f : 0));
+        float ty = ps.y + 1.56f - 0.78f * Smooth(ps.sitA) - 0.44f * Smooth(ps.sneakA) - 0.55f * Smooth(ps.lieA) + (ps.mountIdx >= 0 ? 0.65f : 0.0f);
+        Vec3 playerPivot{ps.x, ty, ps.z};
+        if (ps.boatIdx >= 0 && ps.boatIdx < int(world.placed.size())) {
+            const auto& bp = world.placed[ps.boatIdx];
+            Mat4 boatM = Mat4::TRS({bp.x, bp.y, bp.z}, Quat::EulerDeg(bp.bs.pitch * kRad2Deg, bp.ry * kRad2Deg, bp.bs.roll * kRad2Deg), {1,1,1});
+            playerPivot = boatM.TransformPoint({0.0f, 1.94f, -0.98f});
+        }
         if (FirstPersonNow()) {
             float cp = std::cos(pitch);
-            float eyeFwd = (ps.boatIdx >= 0 || ps.mountIdx >= 0) ? 0.18f : Lerp(0.20f, 0.28f, Clamp01((pitch - 0.15f) / 1.0f));
-            camPos = {ps.x + std::sin(yaw) * eyeFwd, ty + 0.04f, ps.z + std::cos(yaw) * eyeFwd};
+            float eyeFwd = (ps.boatIdx >= 0 || ps.mountIdx >= 0) ? 0.14f : Lerp(0.20f, 0.28f, Clamp01((pitch - 0.15f) / 1.0f));
+            camPos = {playerPivot.x + std::sin(yaw) * eyeFwd, playerPivot.y + 0.02f, playerPivot.z + std::cos(yaw) * eyeFwd};
             camTarget = camPos + Vec3{std::sin(yaw) * cp, -std::sin(pitch), std::cos(yaw) * cp};
             camArmDist = 0.5f;
         } else {
@@ -1763,7 +1769,7 @@ private:
             float cp = std::cos(pitch), sp = std::sin(pitch);
             Vec3 armDir{-std::sin(yaw) * cp, sp, -std::cos(yaw) * cp};
             Vec3 camRightFlat{std::cos(yaw), 0.0f, -std::sin(yaw)};
-            camTarget = Vec3{ps.x, ty - 0.05f * bowCamBlend, ps.z} + camRightFlat * (0.68f * bowCamBlend);
+            camTarget = Vec3{playerPivot.x, playerPivot.y - 0.05f * bowCamBlend, playerPivot.z} + camRightFlat * (0.68f * bowCamBlend);
             float minTgtG = world.H(camTarget.x, camTarget.z) + 0.35f;
             if (camTarget.y < minTgtG) camTarget.y = minTgtG;
 
@@ -2256,8 +2262,8 @@ private:
                     glDisable(GL_CULL_FACE);
                     drawObjFast(objMeshes.boatHull, M, textures.plank);
                     glEnable(GL_CULL_FACE);
-                    float wDeg = (&p - world.placed.data() == ps.boatIdx) ? -boats.wheelAngle * kRad2Deg : 0;
-                    Mat4 WM = M * Mat4::TRS({0, 1.83f, -0.68f}, Quat::EulerDeg(-15, 0, wDeg), {1,1,1});
+                    float wDeg = (&p - world.placed.data() == ps.boatIdx) ? -Clamp(boats.wheelAngle / 2.4f, -1.0f, 1.0f) * 52.0f : 0;
+                    Mat4 WM = M * Mat4::TRS({0, 1.78f, -0.78f}, Quat::EulerDeg(-15, 0, wDeg), {1,1,1});
                     drawObjFast(objMeshes.boatWheel, WM, 0);
                 } else if (p.id == "tenda") {
                     glDisable(GL_CULL_FACE);

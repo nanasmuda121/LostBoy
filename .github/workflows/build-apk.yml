@@ -55,11 +55,9 @@ jobs:
           name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Genshin Impact Inspired HUD Buttons & Menus: frosted obsidian translucent medallions, double-bevel champagne-gold borders with cardinal 4-point diamond stars, chartreuse HP bar, radial dash/skill buttons, and floating interaction pill
-            - New 3D Characters — Man (`homeless_man.glb`) & Woman (`old_lady_fbx.glb`): replaced previous Boy & Girl rigs with full skeletal skinning, smooth arms-down bind pose conversion, & custom-tailored 3D knight armor refitting
-            - New Winged-Sword LostBoy Title Logo (`logos.jpg` -> transparent Main Menu banner) & New Campfire App Launcher Icons (`new-icon.jpg` -> mipmap + adaptive foreground/background)
-            - Craftable World & Biome Map (`peta`), Over-the-Shoulder Bow Camera + Right-Hand Draw Animation + Sticky Arrows (ground, trees, rocks, living mobs), Balanced Mirror Water Reflections, & Foley SFX Upgrade
-            - Smooth Boat Deck Boarding & Rock Walk-Off, Warm Wood & Gold UI + Custom HUD Layout Editor, Fishing VAO Fix, Planar Water Reflections, & True 3D Armor Limb Replacement
+            - Realistic Boat Helm Captain Pose & Chair: added 3D Captain's pedestal helm seat, footrest, and console alignment; seated captain animation with real-time 2-bone IK gripping & turning the steering wheel + boat deck floor height & 1P/3P camera alignment
+            - Green Button Active & Press Feedback: active Run & Sneak/Dive buttons highlight bright emerald green, and Jump/Attack/Interact/menu buttons flash bright green on click/press inside the Genshin Impact medallions
+            - Genshin Impact Inspired HUD Buttons & Menus, Man & Woman 3D Rigs, Winged-Sword Title Logo, Campfire Icons, World Map (`peta`), Over-the-Shoulder Bow Camera & Sticky Arrows
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
