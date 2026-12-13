@@ -126,12 +126,18 @@ public:
         return !statics.empty() || !armor[0].empty();
     }
 
-    // Align armor piece centers cleanly onto Boy (0) & Girl (1) bone joints WITHOUT squashing the real 3D armor proportions!
+    // Scale & refit armor piece limbs smoothly around each bone axis so plate armor fits Boy (0) & Girl (1) athletically!
     static void RefitArmorMesh(std::vector<SkinnedVertex>& verts, const std::string& key, int gid) {
         auto domBone = [](const SkinnedVertex& v) {
             int bi = 0;
             for (int k = 1; k < 4; ++k) if (v.w[k] > v.w[bi]) bi = k;
             return int(v.j[bi]);
+        };
+        auto scaleXZ = [&](SkinnedVertex& v, float cx, float cz, float sx, float sz) {
+            v.pos.x = cx + (v.pos.x - cx) * sx;
+            v.pos.z = cz + (v.pos.z - cz) * sz;
+            Vec3 n{v.nrm.x / std::max(0.25f, sx), v.nrm.y, v.nrm.z / std::max(0.25f, sz)};
+            v.nrm = n.Normalized();
         };
         auto shift = [&](SkinnedVertex& v, Vec3 d) {
             v.pos.x += d.x; v.pos.y += d.y; v.pos.z += d.z;
@@ -140,15 +146,32 @@ public:
         for (auto& v : verts) {
             int b = domBone(v);
             if (key == "helm_besi") {
-                shift(v, {0.0f, 0.0f, g ? 0.012f : 0.0f});
+                scaleXZ(v, 0.0f, g ? -0.025f : -0.045f, g ? 0.86f : 0.90f, g ? 0.84f : 0.88f);
+                shift(v, {0.0f, 0.0f, g ? 0.014f : 0.015f});
             } else if (key == "baju_besi") {
-                if (b == 0) shift(v, {0.0f, 0.01f, g ? -0.055f : -0.068f});
-                else if (b == 1) shift(v, {0.0f, 0.0f, g ? -0.012f : -0.042f});
+                if (b == 0 || b == 1) {
+                    scaleXZ(v, 0.0f, g ? 0.025f : 0.010f, g ? 0.54f : 0.56f, g ? 0.60f : 0.68f);
+                    shift(v, {0.0f, b == 0 ? 0.01f : 0.0f, g ? 0.010f : -0.032f});
+                } else if (b == 3 || b == 4 || b == 5 || b == 6) {
+                    float sd = (b == 3 || b == 4) ? -1.0f : 1.0f;
+                    scaleXZ(v, sd * (g ? 0.125f : 0.148f), g ? 0.005f : -0.032f, g ? 0.68f : 0.72f, g ? 0.62f : 0.68f);
+                    shift(v, {-sd * (g ? 0.018f : 0.024f), 0.0f, g ? 0.010f : -0.006f});
+                }
             } else if (key == "celana_besi") {
-                if (b == 8 || b == 11) shift(v, {0.0f, 0.0f, g ? -0.012f : -0.020f});
+                if (b == 0) {
+                    scaleXZ(v, 0.0f, -0.01f, 0.88f, 0.86f);
+                } else if (b == 7 || b == 10) {
+                    float sd = (b == 7) ? -1.0f : 1.0f;
+                    scaleXZ(v, sd * (g ? 0.082f : 0.095f), g ? 0.0f : -0.012f, g ? 0.84f : 0.88f, g ? 0.78f : 0.84f);
+                } else if (b == 8 || b == 11) {
+                    float sd = (b == 8) ? -1.0f : 1.0f;
+                    scaleXZ(v, sd * (g ? 0.080f : 0.090f), g ? -0.010f : -0.024f, g ? 0.78f : 0.80f, g ? 0.76f : 0.78f);
+                    shift(v, {0.0f, 0.0f, g ? -0.008f : -0.014f});
+                }
             } else if (key == "sepatu_besi") {
                 float sd = (b == 9) ? -1.0f : 1.0f;
-                shift(v, {-sd * 0.015f, 0.0f, g ? 0.022f : 0.0f});
+                scaleXZ(v, sd * (g ? 0.088f : 0.095f), g ? -0.01f : 0.01f, g ? 0.68f : 0.70f, g ? 0.88f : 0.90f);
+                shift(v, {-sd * 0.010f, 0.0f, g ? 0.016f : 0.0f});
             }
         }
     }

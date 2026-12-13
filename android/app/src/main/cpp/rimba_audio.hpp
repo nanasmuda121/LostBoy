@@ -78,8 +78,9 @@ public:
         if (it == clips.end() || it->second.empty()) return;
 
         float pitch = 1.0f;
-        if (name == "chop" || name == "mine" || name == "hit" || name == "reel" || name == "chug")
-            pitch = 0.94f + rng.Next() * 0.12f;
+        if (name == "chop" || name == "mine" || name == "hit" || name == "reel" || name == "chug" ||
+            name == "swing" || name == "bow_shoot" || name == "arrow_wood" || name == "arrow_ground" || name == "arrow_mob")
+            pitch = 0.93f + rng.Next() * 0.14f;
         if (name == "chug") pitch += Clamp01(intensity) * 0.25f;
         PushVoice(&it->second, pitch, Clamp(intensity, 0.15f, 1.3f));
     }
@@ -251,6 +252,47 @@ private:
         }
     }
 
+    void AddNoiseSweep(std::vector<float>& buf, float dur, float gain, float f0, float f1, float q, float delay = 0) {
+        int s0 = std::max(0, int(delay * kRate));
+        int len = std::max(1, int(dur * kRate));
+        int s1 = std::min<int>(buf.size(), s0 + len);
+        int actual = s1 - s0;
+        if (actual <= 0) return;
+        float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (int i = 0; i < actual; ++i) {
+            float u = i / float(actual);
+            float fc = f0 * std::pow(std::max(40.0f, f1) / std::max(40.0f, f0), u);
+            float w0 = kTau * Clamp(fc, 40.0f, kRate * 0.45f) / kRate;
+            float cs = std::cos(w0), al = std::sin(w0) / (2.0f * std::max(0.2f, q));
+            float a0 = 1.0f + al;
+            float b0 = al / a0, b2 = -al / a0, a1 = (-2.0f * cs) / a0, a2 = (1.0f - al) / a0;
+            float x0 = rng.Next() * 2.0f - 1.0f;
+            float y0 = b0 * x0 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1; x1 = x0; y2 = y1; y1 = y0;
+            float atk = std::min(1.0f, i / (0.005f * kRate));
+            float env = atk * std::pow(0.002f, u);
+            buf[s0 + i] += y0 * gain * env;
+        }
+    }
+
+    static void AddPluck(std::vector<float>& buf, float f0, float f1, float dur, float gain, float bright, float delay = 0) {
+        int s0 = std::max(0, int(delay * kRate));
+        int len = std::max(1, int(dur * kRate));
+        int s1 = std::min<int>(buf.size(), s0 + len);
+        double p1 = 0.0, p2 = 0.0, p3 = 0.0;
+        for (int i = s0; i < s1; ++i) {
+            float u = (i - s0) / float(len);
+            float f = f0 * std::pow(std::max(40.0f, f1) / std::max(40.0f, f0), u);
+            p1 += f / kRate; p2 += (f * 2.0) / kRate; p3 += (f * 3.0) / kRate;
+            float atk = std::min(1.0f, (i - s0) / (0.003f * kRate));
+            float e1 = std::pow(0.002f, u);
+            float e2 = std::pow(0.0005f, u) * 0.42f * bright;
+            float e3 = std::pow(0.0001f, u) * 0.20f * bright;
+            float s = std::sin(p1 * kTau) * e1 + std::sin(p2 * kTau) * e2 + std::sin(p3 * kTau) * e3;
+            buf[i] += s * gain * atk;
+        }
+    }
+
     template<typename Fn>
     std::vector<float> MakeClip(float dur, Fn fn) {
         std::vector<float> buf(std::max(64, int(std::ceil(dur * kRate))), 0.0f);
@@ -270,39 +312,132 @@ private:
     }
 
     void BakeAll() {
-        clips["horn"] = MakeClip(1.15f, [](auto& b) { AddTone(b,147,147,0.9f,Saw,0.22f); AddTone(b,110,110,1.1f,Square,0.12f); });
-        clips["chop"] = MakeClip(0.15f, [&](auto& b) { AddNoise(b,0.12f,0.5f,500,1.1f,true); AddTone(b,140,80,0.08f,Square,0.12f); });
-        clips["mine"] = MakeClip(0.12f, [&](auto& b) { AddNoise(b,0.08f,0.45f,2500,1.2f,true); AddTone(b,520,320,0.06f,Square,0.12f); });
-        clips["pick"] = MakeClip(0.18f, [](auto& b) { AddTone(b,660,660,0.07f,Square,0.12f); AddTone(b,880,880,0.09f,Square,0.12f,0.06f); });
-        clips["hit"]  = MakeClip(0.18f, [&](auto& b) { AddNoise(b,0.15f,0.55f,300,1.0f,true); AddTone(b,200,80,0.1f,Saw,0.18f); });
-        clips["hurt"] = MakeClip(0.28f, [](auto& b) { AddTone(b,220,70,0.25f,Saw,0.22f); });
-        clips["ui"]   = MakeClip(0.07f, [](auto& b) { AddTone(b,520,520,0.05f,Square,0.09f); });
-        clips["drink"]= MakeClip(0.23f, [&](auto& b) { AddNoise(b,0.2f,0.3f,1500,1.2f,true); AddTone(b,400,700,0.15f,Sine,0.12f); });
-        clips["eat"]  = MakeClip(0.13f, [&](auto& b) { AddNoise(b,0.1f,0.4f,700,1.0f,true); AddTone(b,300,300,0.1f,Square,0.09f); });
-        clips["craft"]= MakeClip(0.32f, [](auto& b) { AddTone(b,520,520,0.08f,Square,0.11f); AddTone(b,660,660,0.08f,Square,0.11f,0.08f); AddTone(b,880,880,0.12f,Square,0.12f,0.16f); });
-        clips["die"]  = MakeClip(0.65f, [](auto& b) { AddTone(b,330,70,0.6f,Saw,0.22f); });
-        clips["place"]= MakeClip(0.13f, [&](auto& b) { AddNoise(b,0.1f,0.4f,300,1.0f,true); AddTone(b,180,180,0.1f,Square,0.11f); });
-        clips["splash"]=MakeClip(0.38f, [&](auto& b) { AddNoise(b,0.35f,0.55f,1100,0.9f,true); AddNoise(b,0.25f,0.3f,2400,1.0f,true); AddTone(b,180,90,0.2f,Sine,0.1f); });
+        // Organic Brass Foghorn & Rich Foley SFX
+        clips["horn"] = MakeClip(1.25f, [&](auto& b) {
+            AddTone(b, 146.8f, 145.5f, 1.15f, Saw, 0.14f);
+            AddTone(b, 73.4f, 72.8f, 1.18f, Triangle, 0.22f);
+            AddTone(b, 220.0f, 218.0f, 1.0f, Sine, 0.10f);
+            AddNoise(b, 0.9f, 0.08f, 380.0f, 1.5f, true);
+        });
+        clips["chop"] = MakeClip(0.18f, [&](auto& b) {
+            AddTone(b, 165, 52, 0.085f, Sine, 0.34f);
+            AddNoise(b, 0.065f, 0.65f, 620, 1.4f, true);
+            AddNoise(b, 0.045f, 0.42f, 2200, 1.8f, true, 0.008f);
+            AddPluck(b, 260, 180, 0.10f, 0.16f, 0.3f);
+        });
+        clips["mine"] = MakeClip(0.24f, [&](auto& b) {
+            AddPluck(b, 1760, 1745, 0.20f, 0.19f, 0.85f);
+            AddPluck(b, 2890, 2860, 0.16f, 0.12f, 0.9f);
+            AddTone(b, 320, 95, 0.06f, Triangle, 0.22f);
+            AddNoiseSweep(b, 0.14f, 0.38f, 1800, 480, 1.2f, 0.015f);
+        });
+        clips["pick"] = MakeClip(0.20f, [](auto& b) {
+            AddPluck(b, 587.33f, 590.0f, 0.11f, 0.18f, 0.35f);
+            AddPluck(b, 880.00f, 884.0f, 0.15f, 0.19f, 0.40f, 0.048f);
+        });
+        clips["swing"] = MakeClip(0.16f, [&](auto& b) {
+            AddNoiseSweep(b, 0.15f, 0.45f, 480, 2400, 1.3f);
+            AddTone(b, 190, 95, 0.08f, Sine, 0.10f);
+        });
+        clips["hit"]  = MakeClip(0.19f, [&](auto& b) {
+            AddTone(b, 175, 48, 0.09f, Sine, 0.36f);
+            AddNoiseSweep(b, 0.12f, 0.52f, 1100, 260, 1.0f);
+        });
+        clips["hurt"] = MakeClip(0.26f, [&](auto& b) {
+            AddTone(b, 195, 88, 0.20f, Triangle, 0.26f);
+            AddTone(b, 110, 58, 0.22f, Sine, 0.22f);
+            AddNoise(b, 0.11f, 0.26f, 520, 1.2f, true);
+        });
+        clips["ui"]   = MakeClip(0.065f, [&](auto& b) {
+            AddPluck(b, 740, 620, 0.055f, 0.16f, 0.25f);
+            AddNoise(b, 0.015f, 0.12f, 2400, 1.5f, true);
+        });
+        clips["drink"]= MakeClip(0.28f, [&](auto& b) {
+            AddNoiseSweep(b, 0.22f, 0.28f, 650, 1650, 1.4f);
+            AddTone(b, 380, 720, 0.10f, Sine, 0.14f, 0.02f);
+            AddTone(b, 460, 860, 0.10f, Sine, 0.13f, 0.12f);
+        });
+        clips["eat"]  = MakeClip(0.24f, [&](auto& b) {
+            AddNoise(b, 0.07f, 0.44f, 1100, 1.2f, true, 0.00f);
+            AddNoise(b, 0.07f, 0.42f, 1550, 1.2f, true, 0.08f);
+            AddNoise(b, 0.07f, 0.38f, 950,  1.2f, true, 0.15f);
+        });
+        clips["craft"]= MakeClip(0.38f, [&](auto& b) {
+            AddNoise(b, 0.05f, 0.32f, 820, 1.3f, true);
+            AddPluck(b, 523.25f, 523.25f, 0.22f, 0.16f, 0.45f, 0.01f);
+            AddPluck(b, 659.25f, 659.25f, 0.24f, 0.16f, 0.45f, 0.07f);
+            AddPluck(b, 783.99f, 783.99f, 0.28f, 0.19f, 0.55f, 0.13f);
+        });
+        clips["die"]  = MakeClip(0.70f, [&](auto& b) {
+            AddTone(b, 150, 38, 0.38f, Sine, 0.34f);
+            AddPluck(b, 260, 130, 0.55f, 0.20f, 0.3f, 0.04f);
+            AddNoise(b, 0.25f, 0.35f, 260, 0.9f, false);
+        });
+        clips["place"]= MakeClip(0.14f, [&](auto& b) {
+            AddTone(b, 145, 72, 0.09f, Sine, 0.28f);
+            AddNoise(b, 0.07f, 0.38f, 480, 1.2f, true);
+        });
+        clips["bow_draw"] = MakeClip(0.24f, [&](auto& b) {
+            AddNoiseSweep(b, 0.22f, 0.28f, 260, 740, 2.8f);
+            AddTone(b, 115, 168, 0.18f, Triangle, 0.10f);
+        });
+        clips["bow_shoot"] = MakeClip(0.28f, [&](auto& b) {
+            AddPluck(b, 215, 148, 0.25f, 0.32f, 0.68f);
+            AddNoiseSweep(b, 0.18f, 0.56f, 3800, 920, 1.4f);
+            AddTone(b, 130, 72, 0.07f, Sine, 0.18f);
+        });
+        clips["arrow_wood"] = MakeClip(0.20f, [&](auto& b) {
+            AddTone(b, 195, 85, 0.07f, Sine, 0.30f);
+            AddNoise(b, 0.045f, 0.55f, 1280, 1.6f, true);
+            AddPluck(b, 285, 255, 0.16f, 0.22f, 0.35f, 0.01f);
+        });
+        clips["arrow_ground"] = MakeClip(0.15f, [&](auto& b) {
+            AddTone(b, 120, 52, 0.075f, Sine, 0.26f);
+            AddNoise(b, 0.09f, 0.42f, 420, 1.1f, true);
+        });
+        clips["arrow_mob"] = MakeClip(0.18f, [&](auto& b) {
+            AddTone(b, 240, 68, 0.08f, Triangle, 0.32f);
+            AddNoise(b, 0.07f, 0.52f, 1550, 1.3f, true);
+            AddPluck(b, 320, 180, 0.10f, 0.14f, 0.25f);
+        });
+        clips["spyglass"] = MakeClip(0.14f, [&](auto& b) {
+            AddPluck(b, 1380, 1360, 0.05f, 0.14f, 0.6f);
+            AddNoiseSweep(b, 0.10f, 0.26f, 1600, 3400, 2.2f);
+        });
+        clips["map_open"] = MakeClip(0.20f, [&](auto& b) {
+            AddNoiseSweep(b, 0.14f, 0.40f, 1200, 3400, 1.3f);
+            AddNoiseSweep(b, 0.10f, 0.28f, 2600, 1600, 1.2f, 0.07f);
+        });
+        clips["splash"]=MakeClip(0.42f, [&](auto& b) {
+            AddNoiseSweep(b, 0.38f, 0.55f, 1900, 580, 0.9f);
+            AddNoise(b, 0.26f, 0.32f, 2600, 1.0f, true);
+            AddTone(b, 210, 95, 0.20f, Sine, 0.14f);
+        });
         clips["hiss"] = MakeClip(1.15f, [&](auto& b) { AddNoise(b,1.1f,0.28f,4200,0.9f,true); AddNoise(b,0.6f,0.18f,6500,1.0f,true); });
-        clips["bite"] = MakeClip(0.18f, [&](auto& b) { AddNoise(b,0.15f,0.4f,900,1.0f,true); AddTone(b,300,180,0.1f,Sine,0.12f); });
-        clips["reel"] = MakeClip(0.06f, [&](auto& b) { AddNoise(b,0.05f,0.15f,3500,1.4f,true); });
-        clips["snap"] = MakeClip(0.14f, [&](auto& b) { AddTone(b,1200,300,0.08f,Square,0.14f); AddNoise(b,0.1f,0.5f,4000,1.2f,true); });
-        clips["catch"]= MakeClip(0.44f, [](auto& b) { AddTone(b,523,523,0.1f,Square,0.12f); AddTone(b,659,659,0.1f,Square,0.12f,0.1f); AddTone(b,784,784,0.2f,Square,0.13f,0.2f); });
-        clips["cast"] = MakeClip(0.32f, [&](auto& b) { AddNoise(b,0.3f,0.25f,2500,1.0f,true); });
-        clips["thunder"]=MakeClip(1.8f, [&](auto& b) { AddNoise(b,1.75f,0.65f,110,0.6f,false); AddTone(b,58,32,1.4f,Sine,0.25f); });
-        clips["chug"] = MakeClip(0.16f, [&](auto& b) { AddNoise(b,0.12f,0.18f,240,0.9f,false); AddTone(b,72,42,0.14f,Triangle,0.16f); });
+        clips["bite"] = MakeClip(0.18f, [&](auto& b) { AddNoise(b,0.15f,0.42f,980,1.0f,true); AddTone(b,320,180,0.12f,Sine,0.16f); });
+        clips["reel"] = MakeClip(0.06f, [&](auto& b) { AddNoise(b,0.045f,0.18f,3400,1.6f,true); AddPluck(b,1400,1200,0.03f,0.07f,0.4f); });
+        clips["snap"] = MakeClip(0.16f, [&](auto& b) { AddPluck(b,980,320,0.10f,0.22f,0.7f); AddNoise(b,0.11f,0.55f,3800,1.3f,true); });
+        clips["catch"]= MakeClip(0.50f, [](auto& b) {
+            AddPluck(b, 523.25f, 523.25f, 0.18f, 0.18f, 0.5f);
+            AddPluck(b, 659.25f, 659.25f, 0.20f, 0.18f, 0.5f, 0.09f);
+            AddPluck(b, 783.99f, 783.99f, 0.26f, 0.20f, 0.6f, 0.18f);
+            AddPluck(b, 1046.5f, 1046.5f, 0.30f, 0.18f, 0.6f, 0.27f);
+        });
+        clips["cast"] = MakeClip(0.32f, [&](auto& b) { AddNoiseSweep(b,0.28f,0.34f,800,3200,1.1f); });
+        clips["thunder"]=MakeClip(1.85f, [&](auto& b) { AddNoise(b,1.8f,0.68f,105,0.6f,false); AddTone(b,58,30,1.45f,Sine,0.28f); });
+        clips["chug"] = MakeClip(0.16f, [&](auto& b) { AddNoise(b,0.12f,0.20f,240,0.9f,false); AddTone(b,74,42,0.14f,Triangle,0.18f); });
 
         clips["step_wade"]  = MakeClip(0.16f, [&](auto& b) { AddNoise(b,0.14f,0.28f,1300,1.0f,true); AddNoise(b,0.07f,0.14f,3000,1.1f,true); });
         clips["step_snow"]  = MakeClip(0.11f, [&](auto& b) { AddNoise(b,0.09f,0.2f,1100,1.0f,true); AddNoise(b,0.06f,0.12f,2600,1.1f,true); });
         clips["step_sand"]  = MakeClip(0.12f, [&](auto& b) { AddNoise(b,0.1f,0.14f,3300,1.0f,true); });
-        clips["step_rock"]  = MakeClip(0.08f, [&](auto& b) { AddNoise(b,0.05f,0.22f,650,1.0f,true); AddTone(b,170,110,0.04f,Square,0.06f); });
+        clips["step_rock"]  = MakeClip(0.08f, [&](auto& b) { AddNoise(b,0.05f,0.22f,650,1.0f,true); AddTone(b,170,110,0.04f,Triangle,0.07f); });
         clips["step_forest"]= MakeClip(0.13f, [&](auto& b) { AddNoise(b,0.11f,0.15f,2300,1.0f,true); AddNoise(b,0.05f,0.08f,900,1.0f,true); });
         clips["step_grass"] = MakeClip(0.10f, [&](auto& b) { AddNoise(b,0.08f,0.13f,1700,1.0f,true); });
 
         loopRainHi = MakeLoop(2.0f, 2600.0f, 0.5f, true);
         loopRainLo = MakeLoop(2.0f, 650.0f, 0.7f, false);
         loopWind   = MakeLoop(2.0f, 420.0f, 1.2f, true);
-        musicTri   = MakeClip(0.52f, [](auto& b) { AddTone(b, 261.63f, 261.63f, 0.50f, Triangle, 0.9f); });
+        musicTri   = MakeClip(0.65f, [](auto& b) { AddPluck(b, 261.63f, 261.63f, 0.62f, 0.85f, 0.45f); });
         musicBass  = MakeClip(1.25f, [](auto& b) { AddTone(b, 110.0f, 110.0f, 1.20f, Sine, 0.9f); });
     }
 };

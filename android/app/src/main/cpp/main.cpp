@@ -99,7 +99,7 @@ public:
     float actionCd = 0, walkAccum = 0, saveTimer = 0, sleepT = 0, simNow = 0, waterDripTimer = 0, drownTimer = 0;
     bool askedFood = false, sleeping = false, cachedHasWorlds = false, paused = false;
     bool spyglassActive = false, bowDrawing = false;
-    float bowCharge = 0.0f;
+    float bowCharge = 0.0f, bowCamBlend = 0.0f;
     float appliedRes = -1.0f;
     int rawWinW = 0, rawWinH = 0;
     int sleepTentIdx = -1;
@@ -923,10 +923,11 @@ private:
         if (fishing.Busy()) return;
 
         if (it && it->tool == "map") {
-            if (first) ui.OpenMap(ps.x, ps.z);
+            if (first) { audio.Play("map_open"); ui.OpenMap(ps.x, ps.z); }
             return;
         }
         if (it && it->tool == "spyglass") {
+            if (first && !spyglassActive) audio.Play("spyglass");
             spyglassActive = true;
             return;
         }
@@ -936,6 +937,7 @@ private:
                     ui.ShowFeed("Butuh Anak Panah untuk menembak!");
                     return;
                 }
+                audio.Play("bow_draw");
                 bowDrawing = true;
                 bowCharge = 0.08f;
             }
@@ -1034,6 +1036,7 @@ private:
         ps.at = 0.44f;
         ps.pn++;
         boy.TriggerAction(it && it->kind == ItemKind::Tool, false);
+        audio.Play("swing");
 
         // Attack nearby Wildlife / Zombie (interactions moved to dedicated round Hand button)
         float entRange = (it && it->tool == "spear") ? 4.6f : 3.3f;
@@ -1080,6 +1083,7 @@ private:
             audio.Play(def.tool == "axe" ? "chop" : def.tool == "pick" ? "mine" : "pick");
             if (wo->hp <= 0 && ch) {
                 world.removed.insert(wo->key);
+                world.DetachArrowsForObj(wo->key);
                 if (def.tree) {
                     Vec2 dir{wo->x - ps.x, wo->z - ps.z}; if (dir.Len() < 0.05f) dir = fw; dir = dir * (1.0f / dir.Len());
                     world.falling.push_back({wo->type, {wo->x, wo->y, wo->z}, dir, 0.04f, 0.2f,
@@ -1114,17 +1118,40 @@ private:
             bowDrawing = false;
             bowCharge = 0.0f;
             if (validShot) {
-                float cp = std::cos(pitch), sp = std::sin(pitch);
-                Vec3 aimDir{std::sin(yaw) * cp, -sp, std::cos(yaw) * cp};
-                float ty = ps.y + 1.50f - 0.55f * Smooth(ps.sitA) - 0.36f * Smooth(ps.sneakA) + (ps.mountIdx >= 0 ? 0.55f : 0.0f);
-                Vec3 start = Vec3{ps.x, ty, ps.z} + aimDir * 0.65f;
-                float spd = Lerp(16.0f, 36.0f, charge);
-                int dmg = int(std::round(Lerp(4.0f, 14.0f, charge)));
-                world.arrows.push_back({start, aimDir * spd, 0.0f, false, dmg});
+                Vec3 camFwd = (camTarget - camPos).Normalized();
+                if (camFwd.LenSq() < 0.01f) {
+                    float cp0 = std::cos(pitch);
+                    camFwd = {std::sin(yaw) * cp0, -std::sin(pitch), std::cos(yaw) * cp0};
+                }
+                Vec3 focalPt = camPos + camFwd * 36.0f;
+                for (float d = 3.0f; d <= 52.0f; d += 0.65f) {
+                    Vec3 rayP = camPos + camFwd * d;
+                    bool hitAny = false;
+                    for (const auto& e : entities.list) {
+                        if (e.mounted || e.hp <= 0.0f) continue;
+                        float dx = rayP.x - e.x, dz = rayP.z - e.z;
+                        float topH = (e.type == EntityType::Zombie) ? 1.95f : 1.50f;
+                        if (dx * dx + dz * dz <= (e.radius + 0.30f) * (e.radius + 0.30f) &&
+                            rayP.y >= e.y && rayP.y <= e.y + topH) {
+                            focalPt = rayP; hitAny = true; break;
+                        }
+                    }
+                    if (hitAny) break;
+                    if (rayP.y <= world.H(rayP.x, rayP.z) + 0.06f) { focalPt = rayP; break; }
+                }
+
+                Vec3 bowGrip = FirstPersonNow()
+                    ? (Vec3{ps.x, ps.y + 1.50f, ps.z} + camFwd * 0.45f)
+                    : boy.handLWorld.TransformPoint({0, -0.02f, 0.02f});
+                Vec3 aimDir = (focalPt - bowGrip).Normalized();
+                Vec3 start = bowGrip + aimDir * 0.28f;
+                float spd = Lerp(17.5f, 38.0f, charge);
+                int dmg = int(std::round(Lerp(5.0f, 15.0f, charge)));
+                world.arrows.push_back({start, aimDir * spd, aimDir, 0.0f, false, dmg, -1, {}, 0.0f, 0.0f, ""});
                 if (!ps.creative) inv.Remove("anak_panah", 1);
                 ps.ry = yaw;
-                audio.Play("place");
-                boy.TriggerAction(false, true);
+                audio.Play("bow_shoot");
+                boy.TriggerBowRelease();
             }
         }
     }
@@ -1136,7 +1163,7 @@ private:
         }
         ps.sit = false; ps.sitA = 0; ps.sneak = false; ps.sneakA = 0; ps.boatIdx = -1; boats.Reset();
         ps.hp = 100; ps.hu = 80; ps.th = 80; ps.st = 100; ps.tp = 36.6f; ps.wet = 0;
-        ps.vx = ps.vz = 0; ps.run = false; ps.exh = false; sleeping = false; spyglassActive = false; bowDrawing = false; bowCharge = 0.0f; ps.sl = 0; ui.sleepFade = 0;
+        ps.vx = ps.vz = 0; ps.run = false; ps.exh = false; sleeping = false; spyglassActive = false; bowDrawing = false; bowCharge = 0.0f; bowCamBlend = 0.0f; ps.sl = 0; ui.sleepFade = 0;
         boy.ResetAnim();
         float rx = hasBedSpawn ? bedSpawn.x : spawn.x;
         float rz = hasBedSpawn ? bedSpawn.y : spawn.y;
@@ -1489,11 +1516,12 @@ private:
                 bowCharge = std::min(1.0f, bowCharge + sdt * 1.15f);
                 ps.ry = yaw;
             }
+            bowCamBlend += ((bowDrawing ? 1.0f : 0.0f) - bowCamBlend) * std::min(1.0f, sdt * 8.5f);
             if (spyglassActive) {
                 ps.ry = yaw;
                 fovDeg = 16.0f;
-            } else if (bowDrawing) {
-                fovDeg = Lerp(fovDeg, 48.0f, bowCharge * 0.85f);
+            } else if (bowCamBlend > 0.005f) {
+                fovDeg = Lerp(fovDeg, 50.0f, bowCamBlend * Lerp(0.25f, 0.95f, Smooth(bowCharge)));
             }
             ui.hudSpyglass = spyglassActive;
             ui.hudBowDrawing = bowDrawing;
@@ -1517,51 +1545,147 @@ private:
                 for (size_t i = 0; i < world.arrows.size();) {
                     ArrowProj& a = world.arrows[i];
                     a.age += sdt;
-                    float maxT = a.stuck ? 22.0f : 12.0f;
+                    float maxT = a.stuck ? 25.0f : 12.0f;
                     if (a.age >= maxT) {
                         world.arrows.erase(world.arrows.begin() + i);
                         continue;
                     }
-                    bool removeNow = false;
-                    if (!a.stuck) {
-                        const int sub = 2;
-                        float hdt = sdt / float(sub);
-                        bool ended = false;
-                        for (int s = 0; s < sub && !ended; ++s) {
-                            a.vel.y -= 13.5f * hdt;
-                            Vec3 next = a.pos + a.vel * hdt;
-                            for (auto& e : entities.list) {
-                                if (e.mounted || e.hp <= 0.0f) continue;
-                                float dx = next.x - e.x, dz = next.z - e.z;
-                                float topH = (e.type == EntityType::Zombie) ? 1.95f : 1.50f;
-                                if (dx * dx + dz * dz < (e.radius + 0.36f) * (e.radius + 0.36f) &&
-                                    next.y >= e.y - 0.12f && next.y <= e.y + topH) {
-                                    float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
-                                    std::string etoast;
-                                    entities.DamageEntity(e, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, world, audio, etoast);
-                                    if (!etoast.empty()) ui.ShowFeed(etoast);
-                                    removeNow = true;
-                                    ended = true;
-                                    break;
-                                }
-                            }
-                            if (!ended) {
-                                float gh = world.H(next.x, next.z);
-                                if (next.y <= gh + 0.05f) {
-                                    a.pos = {next.x, gh + 0.05f, next.z};
-                                    a.stuck = true;
-                                    a.age = 0.0f;
-                                    audio.Play("hit");
-                                    ended = true;
+                    if (a.stuck) {
+                        if (a.stuckEntId >= 0) {
+                            if (const WorldEntity* e = entities.FindById(a.stuckEntId)) {
+                                if (e->hp > 0.0f) {
+                                    float sy = std::sin(e->ry), cy = std::cos(e->ry);
+                                    a.pos = {e->x + a.localOff.x * cy + a.localOff.z * sy,
+                                             e->y + a.localOff.y,
+                                             e->z - a.localOff.x * sy + a.localOff.z * cy};
+                                    float wy = e->ry + a.localYaw, cp = std::cos(a.pitchUp);
+                                    a.dir = {std::sin(wy) * cp, std::sin(a.pitchUp), std::cos(wy) * cp};
                                 } else {
-                                    a.pos = next;
+                                    a.stuckEntId = -1;
+                                    a.pos.y = world.H(a.pos.x, a.pos.z) + 0.04f;
+                                    a.age = std::max(a.age, 18.0f);
+                                }
+                            } else {
+                                world.arrows.erase(world.arrows.begin() + i);
+                                continue;
+                            }
+                        }
+                        ++i;
+                        continue;
+                    }
+
+                    const int sub = 3;
+                    float hdt = sdt / float(sub);
+                    bool ended = false;
+                    for (int s = 0; s < sub && !ended; ++s) {
+                        a.vel.y -= 13.5f * hdt;
+                        Vec3 next = a.pos + a.vel * hdt;
+                        Vec3 curDir = (a.vel.LenSq() > 0.001f) ? a.vel.Normalized() : a.dir;
+                        a.dir = curDir;
+
+                        // 1. Check Living Entities (Mobs): pierce & stick cleanly into body!
+                        for (auto& e : entities.list) {
+                            if (e.mounted || e.hp <= 0.0f) continue;
+                            float dx = next.x - e.x, dz = next.z - e.z;
+                            float topH = (e.type == EntityType::Zombie) ? 1.95f : 1.50f;
+                            if (dx * dx + dz * dz < (e.radius + 0.34f) * (e.radius + 0.34f) &&
+                                next.y >= e.y - 0.10f && next.y <= e.y + topH) {
+                                float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
+                                std::string etoast;
+                                entities.DamageEntity(e, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, world, audio, etoast);
+                                audio.Play("arrow_mob");
+                                if (!etoast.empty()) ui.ShowFeed(etoast);
+                                if (e.hp > 0.0f) {
+                                    float distXZ = std::max(0.01f, std::hypot(dx, dz));
+                                    float stickR = std::min(distXZ, e.radius * 0.62f);
+                                    Vec3 wStick{e.x + (dx / distXZ) * stickR,
+                                                Clamp(next.y, e.y + 0.25f, e.y + topH - 0.14f),
+                                                e.z + (dz / distXZ) * stickR};
+                                    Vec3 rel = wStick - Vec3{e.x, e.y, e.z};
+                                    float sy = std::sin(e.ry), cy = std::cos(e.ry);
+                                    a.localOff = {rel.x * cy - rel.z * sy, rel.y, rel.x * sy + rel.z * cy};
+                                    a.localYaw = std::atan2(curDir.x, curDir.z) - e.ry;
+                                    a.pitchUp  = std::atan2(curDir.y, std::max(0.01f, std::hypot(curDir.x, curDir.z)));
+                                    a.pos = wStick;
+                                    a.stuck = true; a.stuckEntId = e.id; a.age = 0.0f;
+                                } else {
+                                    a.pos = {next.x, world.H(next.x, next.z) + 0.04f, next.z};
+                                    a.stuck = true; a.stuckEntId = -1; a.age = 15.0f;
+                                }
+                                ended = true;
+                                break;
+                            }
+                        }
+
+                        // 2. Check Trees, Cacti, Rocks & Ores in nearby chunks
+                        if (!ended) {
+                            int cx = int(std::floor(next.x / float(World::ChunkSize)));
+                            int cz = int(std::floor(next.z / float(World::ChunkSize)));
+                            for (int dzC = -1; dzC <= 1 && !ended; ++dzC) {
+                                for (int dxC = -1; dxC <= 1 && !ended; ++dxC) {
+                                    auto itC = world.chunks.find(World::ChunkKey(cx + dxC, cz + dzC));
+                                    if (itC == world.chunks.end()) continue;
+                                    for (const auto& o : itC->second.objs) {
+                                        if (o.type == ObjType::Grass || o.type == ObjType::Bush) continue;
+                                        if (o.type == ObjType::Rock || o.type == ObjType::Ore) {
+                                            float rad = 1.05f * o.scale;
+                                            Vec3 c{o.x, o.y + 0.52f * o.scale, o.z};
+                                            if ((next - c).LenSq() <= rad * rad) {
+                                                a.pos = next - curDir * 0.16f;
+                                                a.stuck = true; a.stuckEntId = -1; a.stuckObjKey = o.key; a.age = 0.0f;
+                                                audio.Play("arrow_wood");
+                                                ended = true; break;
+                                            }
+                                        } else {
+                                            float trunkH = GameData::TreeHeight(o.type) * o.scale;
+                                            float trunkR = (o.type == ObjType::Cactus ? 0.52f : 0.44f) * o.scale;
+                                            float dx = next.x - o.x, dz = next.z - o.z;
+                                            if (dx * dx + dz * dz <= trunkR * trunkR &&
+                                                next.y >= o.y - 0.1f && next.y <= o.y + trunkH * 0.85f) {
+                                                a.pos = next - curDir * 0.16f;
+                                                a.stuck = true; a.stuckEntId = -1; a.stuckObjKey = o.key; a.age = 0.0f;
+                                                audio.Play("arrow_wood");
+                                                ended = true; break;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (removeNow) {
-                        world.arrows.erase(world.arrows.begin() + i);
-                        continue;
+
+                        // 3. Check Placed Tents & Workbenches
+                        if (!ended) {
+                            for (const auto& p : world.placed) {
+                                if (p.id == "tenda") {
+                                    float dx = next.x - p.x, dz = next.z - p.z;
+                                    if (dx * dx + dz * dz <= 1.35f * 1.35f && next.y >= p.y && next.y <= p.y + 1.85f) {
+                                        a.pos = next - curDir * 0.14f;
+                                        a.stuck = true; a.stuckEntId = -1; a.age = 0.0f;
+                                        audio.Play("arrow_wood"); ended = true; break;
+                                    }
+                                } else if (p.id == "meja_kerja") {
+                                    if (std::abs(next.x - p.x) <= 0.52f && std::abs(next.z - p.z) <= 0.52f &&
+                                        next.y >= p.y && next.y <= p.y + 1.02f) {
+                                        a.pos = next - curDir * 0.14f;
+                                        a.stuck = true; a.stuckEntId = -1; a.age = 0.0f;
+                                        audio.Play("arrow_wood"); ended = true; break;
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4. Check Ground Terrain
+                        if (!ended) {
+                            float gh = world.H(next.x, next.z);
+                            if (next.y <= gh + 0.04f) {
+                                a.pos = Vec3{next.x, gh + 0.04f, next.z} - curDir * 0.12f;
+                                a.stuck = true; a.stuckEntId = -1; a.age = 0.0f;
+                                audio.Play("arrow_ground");
+                                ended = true;
+                            } else {
+                                a.pos = next;
+                            }
+                        }
                     }
                     ++i;
                 }
@@ -1592,6 +1716,10 @@ private:
                     world.embers.push_back({bp, {(rng.Next() - 0.5f) * 0.32f, 0.45f + rng.Next() * 0.55f, (rng.Next() - 0.5f) * 0.32f},
                                             0, 0.32f + rng.Next() * 0.22f, 0.068f, {0.22f, 1.0f, 0.48f, 0.95f}});
                 }
+            } else if (boy.heldId == "obor" && rng.Next() < sdt * 10.0f) {
+                Vec3 bp = boy.handRWorld.TransformPoint({(rng.Next() - 0.5f) * 0.04f, 0.08f, 0.45f});
+                world.embers.push_back({bp, {(rng.Next() - 0.5f) * 0.35f, 0.7f + rng.Next() * 0.7f, (rng.Next() - 0.5f) * 0.35f},
+                                        0, 0.32f + rng.Next() * 0.25f, 0.065f, {1.0f, 0.60f, 0.16f, 0.94f}});
             }
         }
 
@@ -1630,10 +1758,14 @@ private:
             camTarget = camPos + Vec3{std::sin(yaw) * cp, -std::sin(pitch), std::cos(yaw) * cp};
             camArmDist = 0.5f;
         } else {
-            float dDesired = Clamp(d0, 1.2f, 24.0f);
+            float drawZoom = bowCamBlend * Lerp(0.35f, 1.0f, Smooth(bowCharge));
+            float dDesired = Clamp(Lerp(d0, 2.45f, drawZoom), 1.2f, 24.0f);
             float cp = std::cos(pitch), sp = std::sin(pitch);
             Vec3 armDir{-std::sin(yaw) * cp, sp, -std::cos(yaw) * cp};
-            camTarget = {ps.x, ty, ps.z};
+            Vec3 camRightFlat{std::cos(yaw), 0.0f, -std::sin(yaw)};
+            camTarget = Vec3{ps.x, ty - 0.05f * bowCamBlend, ps.z} + camRightFlat * (0.68f * bowCamBlend);
+            float minTgtG = world.H(camTarget.x, camTarget.z) + 0.35f;
+            if (camTarget.y < minTgtG) camTarget.y = minTgtG;
 
             struct CamCol { float x, z, y0, y1, r2; };
             static std::vector<CamCol> camCols;
@@ -1832,6 +1964,8 @@ private:
                     if (const auto* rodM = userModels.GetStatic("pancing")) {
                         shDraw(rodM->mesh, boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65, 0, 0), {1,1,1}));
                     }
+                } else if (boy.heldId == "busur" && boy.heldMesh.vao) {
+                    shDraw(boy.heldMesh, boy.handLWorld * Mat4::TRS({0, -0.02f, 0.02f}, Quat::EulerDeg(90, 0, 0), {1,1,1}));
                 } else if (boy.heldMesh.vao) shDraw(boy.heldMesh, boy.handRWorld);
             }
 
@@ -1874,9 +2008,12 @@ private:
         Frustum frustum = Frustum::FromVP(vp);
 
         Vec4 ptLights[4]; Vec3 ptCols[4];
-        Vec3 heldLightPos = boy.handRWorld.TransformPoint({0, 0.12f, 0.36f});
-        float heldLightPow = (ps.boatIdx < 0 && inv.HeldId() == "lentera") ? 1.85f
-                           : (ps.boatIdx < 0 && inv.HeldId() == "obor" && weather.RainX() < 0.7f) ? 1.25f : 0.0f;
+        std::string curH = inv.HeldId();
+        Vec3 heldLightPos = (curH == "obor") ? boy.handRWorld.TransformPoint({0, 0.10f, 0.48f})
+                                             : boy.handRWorld.TransformPoint({0, -0.04f, 0.24f});
+        float torchFlick = 2.35f + 0.22f * std::sin(simNow * 11.3f) + 0.12f * std::cos(simNow * 19.7f);
+        float heldLightPow = (ps.boatIdx < 0 && !ps.diving && curH == "lentera") ? 2.65f
+                           : (ps.boatIdx < 0 && !ps.diving && curH == "obor") ? torchFlick : 0.0f;
         world.FillPointLights({ps.x, ps.y, ps.z}, ptLights, ptCols, &heldLightPos, heldLightPow);
         float fogF = camUnderwater ? std::min(GetFogFar(), 26.0f) : GetFogFar();
         float fogN = camUnderwater ? 2.5f : fogF * 0.25f;
@@ -2141,9 +2278,10 @@ private:
             }
             if (!isRefl) {
                 for (const auto& a : world.arrows) {
-                    float spdH = std::max(0.01f, std::hypot(a.vel.x, a.vel.z));
-                    float ayaw = std::atan2(a.vel.x, a.vel.z);
-                    float apitchUp = std::atan2(a.vel.y, spdH);
+                    Vec3 fd = a.dir.LenSq() > 0.001f ? a.dir : a.vel;
+                    float spdH = std::max(0.01f, std::hypot(fd.x, fd.z));
+                    float ayaw = std::atan2(fd.x, fd.z);
+                    float apitchUp = std::atan2(fd.y, spdH);
                     Quat aq = Quat::AxisAngle({0, 1, 0}, ayaw) * Quat::AxisAngle({1, 0, 0}, -apitchUp);
                     drawObjFast(objMeshes.arrowMesh, Mat4::TRS(a.pos, aq, {1,1,1}));
                 }
@@ -2198,6 +2336,33 @@ private:
                 if (const auto* umHeld = userModels.GetStatic(hKey)) {
                     Vec4 hTint = (boy.heldId == "pedang") ? Vec4{0.78f, 0.82f, 0.90f, 1.0f} : Vec4{1, 1, 1, 1};
                     drawObjFast(umHeld->mesh, boy.handRWorld, umHeld->tex, hTint, hEm);
+                } else if (boy.heldId == "busur" && boy.heldMesh.vao) {
+                    Mat4 BowM = boy.handLWorld * Mat4::TRS({0, -0.02f, 0.02f}, Quat::EulerDeg(90, 0, 0), {1,1,1});
+                    drawObjFast(boy.heldMesh, BowM, 0, {1,1,1,1}, hEm);
+                    Vec3 tipTop = BowM.TransformPoint({0,  0.43f, -0.12f});
+                    Vec3 tipBot = BowM.TransformPoint({0, -0.43f, -0.12f});
+                    bool drawing = (boy.bowAimBlend > 0.12f && bowDrawing && !isRefl);
+                    Vec3 strMid = drawing ? boy.handRWorld.TransformPoint({0, -0.04f, 0.01f}) : BowM.TransformPoint({0, 0.0f, -0.12f});
+                    auto drawSeg = [&](const Vec3& a, const Vec3& b) {
+                        Vec3 d = b - a; float L = d.Len();
+                        if (L < 0.005f) return;
+                        Vec3 u = d * (1.0f / L);
+                        Vec3 ax = Cross({0, 1, 0}, u);
+                        float dotY = Clamp(u.y, -1.0f, 1.0f);
+                        Quat q = (ax.LenSq() < 1e-6f) ? (dotY < 0 ? Quat::AxisAngle({1,0,0}, kPi) : Quat::Identity())
+                                                      : Quat::AxisAngle(ax, std::acos(dotY));
+                        drawObjFast(objMeshes.bowStringSeg, Mat4::TRS(a, q, {1.0f, L, 1.0f}));
+                    };
+                    drawSeg(tipTop, strMid);
+                    drawSeg(tipBot, strMid);
+                    if (drawing && (ps.creative || inv.Count("anak_panah") > 0)) {
+                        Vec3 gripAim = BowM.TransformPoint({0, 0.02f, 0.03f});
+                        Vec3 ad = (gripAim - strMid).Normalized();
+                        float spdH = std::max(0.01f, std::hypot(ad.x, ad.z));
+                        Quat aq = Quat::AxisAngle({0, 1, 0}, std::atan2(ad.x, ad.z)) *
+                                  Quat::AxisAngle({1, 0, 0}, -std::atan2(ad.y, spdH));
+                        drawObjFast(objMeshes.arrowMesh, Mat4::TRS(strMid + ad * 0.34f, aq, {1,1,1}));
+                    }
                 } else if (boy.heldMesh.vao) {
                     drawObjFast(boy.heldMesh, boy.handRWorld, 0, {1,1,1,1}, hEm);
                 } else if (!fishing.rodVisible && boy.heldId.rfind("pancing", 0) == 0) {

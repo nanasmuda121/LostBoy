@@ -66,6 +66,7 @@ public:
     bool hasAnim = false;
 
     float swingT = 0, hitT = 0, jumpT = 0, sitEnterT = 0, sitExitT = 0, ld = 0;
+    float bowAimBlend = 0.0f, bowPullSmooth = 0.0f, bowReleaseT = 0.0f;
     bool actionSwing = false, actionPickup = false, restartClip = false, wasAir = false;
 
     void BuildMeshes() {
@@ -255,12 +256,14 @@ public:
             mb.AddCylinder({0,-0.02f,0.92f}, {0,0,1}, 0.24f, 0.045f, 0.004f, 4, HexColor(0xb8c0cc));
             mb.AddBox(Mat4::TRS({0,-0.02f,0.88f}, Quat::Identity(), {0.055f,0.055f,0.04f}), gold);
         } else if (id == "busur") {
+            mb.AddBox(Mat4::TRS({0, 0.0f, 0.015f}, Quat::Identity(), {0.040f, 0.14f, 0.044f}), leather);
             for (int k = -4; k <= 4; ++k) {
                 float u = float(k) / 4.0f;
-                float zOff = 0.08f + (1.0f - u * u) * 0.16f;
-                mb.AddBox(Mat4::TRS({0, u * 0.42f, zOff}, Quat::EulerDeg(-u * 26.0f, 0, 0), {0.032f, 0.12f, 0.045f}), wood);
+                float zOff = 0.03f - (u * u) * 0.15f;
+                mb.AddBox(Mat4::TRS({0, u * 0.42f, zOff}, Quat::EulerDeg(u * 24.0f, 0, 0), {0.030f, 0.12f, 0.038f}), wood);
             }
-            mb.AddCylinder({0,-0.42f,0.08f}, {0,1,0}, 0.84f, 0.007f, 0.007f, 5, HexColor(0xf0ece0));
+            mb.AddBox(Mat4::TRS({0,  0.43f, -0.12f}, Quat::Identity(), {0.036f, 0.04f, 0.046f}), gold);
+            mb.AddBox(Mat4::TRS({0, -0.43f, -0.12f}, Quat::Identity(), {0.036f, 0.04f, 0.046f}), gold);
         } else if (id == "anak_panah") {
             mb.AddCylinder({0,0,-0.10f}, {0,0,1}, 0.56f, 0.014f, 0.014f, 6, wood);
             mb.AddCylinder({0,0,0.45f}, {0,0,1}, 0.12f, 0.032f, 0.004f, 4, HexColor(0xb8c2d0));
@@ -279,6 +282,7 @@ public:
             mb.AddCylinder({0,0.02f,0.08f}, {0,1,0}, 0.025f, 0.078f, 0.078f, 12, HexColor(0xf4eee0));
             mb.AddBox(Mat4::TRS({0,0.04f,0.10f}, Quat::Identity(), {0.016f,0.01f,0.07f}), HexColor(0xd8322a));
         } else if (id == "lentera") {
+            heldHasFlame = true;
             mb.AddBox(Mat4::TRS({0,-0.04f,0.10f}, Quat::Identity(), {0.14f,0.04f,0.14f}), HexColor(0x2d2d34));
             mb.AddBox(Mat4::TRS({0,0.06f,0.10f}, Quat::Identity(), {0.10f,0.16f,0.10f}), HexColor(0xffbe46));
             mb.AddBox(Mat4::TRS({0,0.16f,0.10f}, Quat::Identity(), {0.15f,0.035f,0.15f}), gold);
@@ -305,7 +309,8 @@ public:
     void TriggerHit() { hitT = 0.34f; restartClip = true; }
     void TriggerJump() { jumpT = 0.32f; restartClip = true; }
     void TriggerSit(bool sitting) { if (sitting) { sitEnterT = 0.45f; sitExitT = 0; } else { sitExitT = 0.38f; sitEnterT = 0; } restartClip = true; }
-    void ResetAnim() { swingT = hitT = jumpT = sitEnterT = sitExitT = ld = 0; wasAir = false; anim.Reset(); }
+    void TriggerBowRelease() { bowReleaseT = 0.30f; }
+    void ResetAnim() { swingT = hitT = jumpT = sitEnterT = sitExitT = ld = bowAimBlend = bowPullSmooth = bowReleaseT = 0; wasAir = false; anim.Reset(); }
 
     void UpdateAnimation(PlayerState& s, const World& world, float dt, float now, bool busy,
                          float boatWheelAngle, bool rodOverride, bool rodTwoHand, bool rodLegs, bool rodSpinePose,
@@ -318,6 +323,7 @@ public:
         if (jumpT > 0) jumpT = std::max(0.0f, jumpT - dt);
         if (sitEnterT > 0) sitEnterT = std::max(0.0f, sitEnterT - dt);
         if (sitExitT > 0) sitExitT = std::max(0.0f, sitExitT - dt);
+        if (bowReleaseT > 0) bowReleaseT = std::max(0.0f, bowReleaseT - dt);
 
         if (!s.sw && s.boatIdx < 0 && s.mountIdx < 0) {
             if (wasAir && !s.air) ld = 0.24f;
@@ -423,8 +429,13 @@ public:
                 curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-92.0f, 0, 0), g * 0.6f);
             }
         }
-        // Keep right arm in tool/torch/cup carry pose while walking, running, or sneaking!
-        else if (hasHeld && !s.sw && s.boatIdx < 0 && s.mountIdx < 0 && !s.sit && s.sl <= 0.0f && swingT <= 0.0f && s.at <= 0.0f && !rodOverride) {
+        // Keep right arm in tool/torch/cup carry pose (or left arm cradling bow!) while walking, running, or sneaking!
+        else if (heldId == "busur" && !s.sw && s.boatIdx < 0 && s.mountIdx < 0 && !s.sit && s.sl <= 0.0f && bowCharge <= 0.001f && bowReleaseT <= 0.001f && !rodOverride) {
+            float bob = std::sin(s.wk) * Clamp01(sp);
+            curPose.rot[B_ARM_L]  = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-22.0f + bob * 10.0f + br * 1.5f, 8.0f, 8.0f), 0.72f);
+            curPose.rot[B_FORE_L] = Quat::Slerp(curPose.rot[B_FORE_L], Quat::EulerDeg(-46.0f + bob * 5.0f, 0, 0), 0.72f);
+        }
+        else if (hasHeld && heldId != "busur" && !s.sw && s.boatIdx < 0 && s.mountIdx < 0 && !s.sit && s.sl <= 0.0f && swingT <= 0.0f && s.at <= 0.0f && !rodOverride) {
             float bob = std::sin(s.wk) * Clamp01(sp);
             float armX = isTool ? (-18.0f + bob * 15.0f + br * 2.0f) : (-34.0f + bob * 10.0f + br * 2.0f);
             float foreX = isTool ? (-58.0f + bob * 8.0f) : (-64.0f + bob * 5.0f);
@@ -435,7 +446,7 @@ public:
         // Sneak / Crouch upper-body transition (Crouch_* UAL clips already provide authentic crouch height & legs!)
         if (s.sneakA > 0.001f && !s.sw && s.boatIdx < 0 && s.mountIdx < 0 && !s.sit && s.sl <= 0.0f) {
             float sn = Smooth(Clamp01(s.sneakA));
-            if (hasHeld && swingT <= 0.0f && s.at <= 0.0f) {
+            if (hasHeld && heldId != "busur" && swingT <= 0.0f && s.at <= 0.0f) {
                 curPose.rot[B_ARM_R]  = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-36.0f, 8.0f, -8.0f), sn * 0.65f);
                 curPose.rot[B_FORE_R] = Quat::Slerp(curPose.rot[B_FORE_R], Quat::EulerDeg(-66.0f, 0, 0), sn * 0.65f);
             }
@@ -491,16 +502,35 @@ public:
             curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(ex, 0, 0), ly);
         }
 
-        // Spyglass & Bow draw aim poses
+        // Spyglass & Fluid Left-Hold + Right-Hand Draw Archer Pose
+        float tgtAim = (bowCharge > 0.001f && heldId == "busur" && s.sl <= 0.0f && s.hp > 0.0f && s.boatIdx < 0) ? 1.0f : 0.0f;
+        bowAimBlend += (tgtAim - bowAimBlend) * std::min(1.0f, dt * 11.0f);
+        float tgtPull = (tgtAim > 0.5f) ? Smooth(Clamp01(bowCharge)) : 0.0f;
+        bowPullSmooth += (tgtPull - bowPullSmooth) * std::min(1.0f, dt * 15.0f);
+
         if (spyglass && s.sl <= 0.0f && s.hp > 0.0f) {
             curPose.rot[B_ARM_R]  = Quat::EulerDeg(-98.0f + Clamp(camPitch * kRad2Deg * 0.55f, -24.0f, 24.0f), 14.0f, 16.0f);
             curPose.rot[B_FORE_R] = Quat::EulerDeg(-92.0f, -10.0f, 0);
-        } else if (bowCharge > 0.001f && s.sl <= 0.0f && s.hp > 0.0f) {
-            float pt = Clamp(camPitch * kRad2Deg * 0.6f, -32.0f, 32.0f);
-            curPose.rot[B_ARM_L]  = Quat::EulerDeg(-88.0f + pt, -10.0f, 4.0f);
-            curPose.rot[B_FORE_L] = Quat::EulerDeg(-14.0f, 0, 0);
-            curPose.rot[B_ARM_R]  = Quat::EulerDeg(-82.0f + pt, 14.0f, -18.0f);
-            curPose.rot[B_FORE_R] = Quat::EulerDeg(-64.0f - 52.0f * bowCharge, -22.0f, 0);
+        } else if ((bowAimBlend > 0.005f || bowReleaseT > 0.001f) && heldId == "busur" && s.sl <= 0.0f && s.hp > 0.0f && s.boatIdx < 0) {
+            float rec = (bowReleaseT > 0.0f) ? std::sin(Clamp01(bowReleaseT / 0.30f) * kPi) : 0.0f;
+            float b = Clamp01(std::max(bowAimBlend, (bowReleaseT > 0.0f) ? 0.85f * Clamp01(bowReleaseT / 0.30f) : 0.0f));
+            float p = bowPullSmooth;
+            float breath = std::sin(now * 2.4f) * 1.4f;
+            float quiver = (p > 0.85f) ? std::sin(now * 28.0f) * 0.85f : 0.0f;
+            float pt = Clamp(camPitch * kRad2Deg * 0.65f, -34.0f, 34.0f);
+
+            curPose.rot[B_HIPS]   = Quat::Slerp(curPose.rot[B_HIPS],  Quat::EulerDeg(0, -10.0f, 0), b * 0.65f);
+            curPose.rot[B_SPINE]  = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(4.0f + breath * 0.25f, -32.0f, 0), b);
+            curPose.rot[B_HEAD]   = Quat::Slerp(curPose.rot[B_HEAD],  Quat::EulerDeg(-4.0f + pt * 0.55f, 40.0f, -3.0f), b);
+            curPose.rot[B_ARM_L]  = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-90.0f + pt + breath * 0.35f + quiver * 0.3f - rec * 6.0f, 54.0f, 6.0f), b);
+            curPose.rot[B_FORE_L] = Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-6.0f + rec * 5.0f, 0, 0), b);
+
+            Quat armR0  = Quat::EulerDeg(-84.0f + pt, -6.0f, 12.0f);
+            Quat foreR0 = Quat::EulerDeg(-44.0f, -12.0f, -6.0f);
+            Quat armR1  = Quat::EulerDeg(-90.0f + pt * 0.8f + breath * 0.4f - rec * 10.0f, 108.0f + rec * 14.0f, 8.0f);
+            Quat foreR1 = Quat::EulerDeg(-134.0f + quiver + rec * 28.0f, -15.0f, -15.0f);
+            curPose.rot[B_ARM_R]  = Quat::Slerp(curPose.rot[B_ARM_R],  Quat::Slerp(armR0, armR1, p), b);
+            curPose.rot[B_FORE_R] = Quat::Slerp(curPose.rot[B_FORE_R], Quat::Slerp(foreR0, foreR1, p), b);
         }
 
         // Fishing rod / Leap / Show bone overlay

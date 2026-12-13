@@ -358,7 +358,7 @@ struct ObjectMeshBank {
     GPUMesh trunkTree, trunkBirch, trunkAutumn, trunkPine;
     GPUMesh crownTree, crownBirch, crownAutumn, crownPine;
     GPUMesh cactus[3], rock, ore, bushWood, bushLeaves, bushBerries, grassMesh;
-    GPUMesh boatHull, boatGlass, boatWheel, torchBody, lanternMesh, arrowMesh, fireLogs, fireGlowDisc, tentMesh, craftTable;
+    GPUMesh boatHull, boatGlass, boatWheel, torchBody, lanternMesh, arrowMesh, bowStringSeg, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
 
     void BuildAll() {
@@ -869,6 +869,13 @@ struct ObjectMeshBank {
             mb.Upload(arrowMesh);
         }
 
+        // Dynamic Unit Bowstring Segment (+Y length 1.0)
+        {
+            MeshBuilder mb;
+            mb.AddCylinder({0, 0, 0}, {0, 1, 0}, 1.0f, 0.006f, 0.006f, 5, HexColor(0xf4f0e4));
+            mb.Upload(bowStringSeg);
+        }
+
         // Campfire (stone ring + burning crossed logs + embers + ash)
         {
             MeshBuilder mb;
@@ -1002,7 +1009,7 @@ struct ObjectMeshBank {
         rock.Destroy(); ore.Destroy();
         bushWood.Destroy(); bushLeaves.Destroy(); bushBerries.Destroy(); grassMesh.Destroy();
         boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy();
-        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
+        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();
     }

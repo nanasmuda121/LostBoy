@@ -55,10 +55,15 @@ struct Chunk {
 };
 
 struct ArrowProj {
-    Vec3 pos{}, vel{};
+    Vec3 pos{}, vel{}, dir{0, 0, 1};
     float age = 0.0f;
     bool stuck = false;
     int damage = 8;
+    int stuckEntId = -1;
+    Vec3 localOff{};
+    float localYaw = 0.0f;
+    float pitchUp = 0.0f;
+    std::string stuckObjKey;
 };
 
 class World {
@@ -94,6 +99,17 @@ public:
         smoke.clear();
         ghostId.clear();
         ghostValid = false;
+    }
+
+    void DetachArrowsForObj(const std::string& objKey) {
+        if (objKey.empty()) return;
+        for (size_t i = 0; i < arrows.size();) {
+            if (arrows[i].stuck && arrows[i].stuckObjKey == objKey) {
+                arrows.erase(arrows.begin() + i);
+            } else {
+                ++i;
+            }
+        }
     }
 
     static float BoatHalfBeam(float locZ) {
@@ -696,7 +712,7 @@ public:
             if (p.id != "api" && p.id != "obor" && !isLantern) continue;
             float d2 = (p.x - refPos.x)*(p.x - refPos.x) + (p.z - refPos.z)*(p.z - refPos.z);
             if (d2 > 400.0f) continue;
-            float I = isLantern ? 1.9f : ((p.id == "api") ? 2.4f * (0.4f + 0.6f * p.fuel) : 1.3f);
+            float I = isLantern ? 2.25f : ((p.id == "api") ? 2.5f * (0.4f + 0.6f * p.fuel) : 1.85f);
             Vec3 col = (p.id == "api") ? Vec3{1.0f, 0.58f, 0.22f} : (isLantern ? Vec3{1.0f, 0.80f, 0.38f} : Vec3{1.0f, 0.70f, 0.32f});
             cands.push_back({d2, {p.x, p.y + (p.id == "api" ? 0.9f : isLantern ? 0.35f : 1.45f), p.z, I}, col});
         }
