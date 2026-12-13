@@ -763,8 +763,14 @@ private:
         MakeArt("x", {"x.....x",".x...x.","..x.x..","...x...","..x.x..",".x...x.","x.....x"}, 0xffffff);
         MakeArt("up", {"...x...","..xxx..",".xxxxx.","xxxxxxx","..xxx..","..xxx..","..xxx.."}, 0xffffff);
         MakeArt("sit", {"..xx.....","..xx.....",".xxx.....",".xxx.....",".xxxxxxx.",".xxxxxxx.",".......xx",".......xx"}, 0xffffff);
+        MakeArt("sneak", {"...xx...","...xx...","..xxxx..","x.xx..x.",".xxxx...","..xx.xx.",".xx...x.","xx......"}, 0xffffff);
         MakeArt("stand", {"..xx..","..xx..",".xxxx.","x.xx.x","x.xx.x","..xx..",".x..x.",".x..x.",".x..x."}, 0xffffff);
         MakeArt("run", {"....xx..","....xx..","..xxxx..",".x.xx.x.","x.xxx..x","..xxxx..",".xx..xx.","xx....x.","x.....xx"}, 0xffffff);
+        MakeArt("dagingM", {"..xxxx..",".xaaaaax","xaaabbaa","xaaabbaa",".xxxxxx.","..xxxx.."}, 0xc94242, 0xe86c6c, 0xf6dcd6);
+        MakeArt("daging", {"..xxxx..",".xaaaaax","xaaabbaa","xaaabbaa",".xxxxxx.","..xxxx.."}, 0x6e3616, 0x9c5226, 0xd9a07a);
+        MakeArt("wol", {"..xxxx..",".xxxxxx.","xxxxxxxx","xxxxxxxx",".xxxxxx.","..xxxx.."}, 0xf0eee8);
+        MakeArt("kulit", {".xx..xx.","xxxxxxxx","xxxxxxxx",".xxxxxx.","xxxxxxxx","xx....xx"}, 0x8a522c);
+        MakeArt("busuk", {"..xxxx..",".xaaaax.","xaaabbax",".xxxxxx.","..xxxx.."}, 0x4b6a38, 0x6e8854, 0x2e3b24);
         MakeArt("bolt", {"....xx","...xx.","..xxx.",".xxxxx","...xx.","..xx..",".xx..."}, 0xfff3a0);
         MakeArt("gelas", {".xxxxxx..",".xaaaaxxx",".xaabbxax",".xaabbxax",".xaaaaxxx",".xaaaax..","..xxxx..."}, 0xdcdcd6, 0xffffff, 0xe9e9e4);
         MakeArt("gelasA", {"xxxxxxx","xhwwwwx","xhwwwwx",".xwwwx.",".xwwwx.",".xxxxx."}, 0xcfe6f2, 0xffffff, 0x4aa3f0);

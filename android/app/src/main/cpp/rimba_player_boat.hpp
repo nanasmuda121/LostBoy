@@ -12,11 +12,12 @@ struct PlayerState {
     float x = 0, z = 0, y = 0, ry = 0;
     float hp = 100, hu = 100, th = 100, st = 100, tp = 36.6f, wet = 0;
     float vx = 0, vz = 0, vy = 0, wk = 0, bw = 0, slope = 0;
-    bool run = false, exh = false, runNow = false, moving = false, sit = false, air = false, sw = false, dk = false;
+    bool run = false, sneak = false, exh = false, runNow = false, moving = false, sit = false, air = false, sw = false, dk = false;
     bool dwF = false, wcF = false, whF = false;
-    float sitA = 0, lieA = 0, str = 0, sa = 0, wd = 0, mv = 0, slsp = 0, slg = 1, at = 0, sl = 0, slt = 0;
+    float sitA = 0, sneakA = 0, lieA = 0, str = 0, sa = 0, wd = 0, mv = 0, slsp = 0, slg = 1, at = 0, sl = 0, slt = 0;
     int pn = 0;
     int boatIdx = -1;
+    int mountIdx = -1;
     int sleepTentIdx = -1;
     float cold = 0, hot = 0;
 };
@@ -32,6 +33,7 @@ public:
     AnimPlayer anim;
     AnimPose curPose;
     Mat4 boneWorld[B_COUNT]{};
+    Mat4 handLWorld = Mat4::Identity();
     Mat4 handRWorld = Mat4::Identity();
     bool hasAnim = false;
 
@@ -136,14 +138,17 @@ public:
             else if (id == "beri") hex = 0x34508f; else if (id == "kaktus") hex = 0x4aaa5a;
             else if (id == "tenda") hex = 0xd65a4a; else if (id == "api") hex = 0x6b4423;
             else if (id == "perahu") hex = 0x9a6a3a;
+            else if (id == "dagingM") hex = 0xc94242; else if (id == "daging") hex = 0x8b4620;
+            else if (id == "wol") hex = 0xf2efe9; else if (id == "kulit") hex = 0x8a522c;
+            else if (id == "busuk") hex = 0x4b6a38;
             mb.AddBlob({0,-0.02f,0.06f}, {0.08f,0.07f,0.11f}, 0.1f, 7, HexColor(hex), 3, 5);
         }
         mb.Upload(heldMesh);
     }
 
-    void TriggerAction(bool swing, bool pickup) { swingT = swing ? 0.42f : 0.36f; actionSwing = swing; actionPickup = pickup; restartClip = true; }
+    void TriggerAction(bool swing, bool pickup) { swingT = swing ? 0.50f : 0.44f; actionSwing = swing; actionPickup = pickup; restartClip = true; }
     void TriggerHit() { hitT = 0.34f; restartClip = true; }
-    void TriggerJump() { jumpT = 0.28f; restartClip = true; }
+    void TriggerJump() { jumpT = 0.32f; restartClip = true; }
     void TriggerSit(bool sitting) { if (sitting) { sitEnterT = 0.45f; sitExitT = 0; } else { sitExitT = 0.38f; sitEnterT = 0; } restartClip = true; }
     void ResetAnim() { swingT = hitT = jumpT = sitEnterT = sitExitT = ld = 0; wasAir = false; anim.Reset(); }
 
@@ -156,7 +161,7 @@ public:
         if (sitEnterT > 0) sitEnterT = std::max(0.0f, sitEnterT - dt);
         if (sitExitT > 0) sitExitT = std::max(0.0f, sitExitT - dt);
 
-        if (!s.sw && s.boatIdx < 0) {
+        if (!s.sw && s.boatIdx < 0 && s.mountIdx < 0) {
             if (wasAir && !s.air) ld = 0.24f;
             wasAir = s.air;
             if (ld > 0) ld = std::max(0.0f, ld - dt);
@@ -166,23 +171,27 @@ public:
         float speed = 1.0f, fade = 0.14f;
         float sp = s.sl > 0.0f ? s.slsp : (busy || s.sit) ? 0.0f : s.mv;
         bool isTool = heldId == "kapak" || heldId == "beliung" || heldId == "pedang" || heldId == "pedangB";
+        bool hasHeld = !heldId.empty() && heldId.rfind("pancing", 0) != 0;
 
         if (s.hp <= 0.0f) { target = "Death01"; speed = 1.0f; fade = 0.12f; }
         else if (s.sl > 0.0f || s.sit) { target = sitEnterT > 0 ? "Sitting_Enter" : "Sitting_Idle_Loop"; speed = sitEnterT > 0 ? 2.2f : 0.9f; fade = 0.16f; }
+        else if (s.mountIdx >= 0) { target = "Sitting_Idle_Loop"; speed = 0.9f + sp * 1.1f; fade = 0.15f; }
         else if (sitExitT > 0.0f && s.mv < 0.2f && s.boatIdx < 0) { target = "Sitting_Exit"; speed = 2.2f; fade = 0.12f; }
         else if (s.boatIdx >= 0) { target = "Driving_Loop"; speed = 1.0f; fade = 0.16f; }
-        else if (s.sw) { target = s.mv > 0.15f ? "Swim_Fwd_Loop" : "Swim_Idle_Loop"; speed = s.mv > 0.15f ? Clamp(0.8f + s.mv * 0.55f, 0.75f, 1.45f) : 1.0f; fade = 0.18f; }
+        else if (s.sw) { target = s.mv > 0.15f ? "Swim_Fwd_Loop" : "Swim_Idle_Loop"; speed = s.mv > 0.15f ? Clamp(0.85f + s.mv * 0.65f, 0.8f, 1.55f) : 1.0f; fade = 0.16f; }
         else if (hitT > 0.0f) { target = "Hit_Chest"; speed = 1.15f; fade = 0.06f; }
         else if (swingT > 0.0f || s.at > 0.0f) {
-            if (actionPickup) { target = "Interact"; speed = 2.6f; }
-            else if (actionSwing || isTool) { target = "Sword_Attack"; speed = 2.5f; }
-            else { target = "Punch_Jab"; speed = 2.1f; }
-            fade = 0.08f;
+            if (actionPickup) { target = "Interact"; speed = 2.3f; }
+            else if (actionSwing || isTool) { target = "Sword_Attack"; speed = 2.4f; }
+            else { target = "Punch_Jab"; speed = 1.95f; }
+            fade = 0.07f;
         }
         else if (s.air) { target = jumpT > 0 ? "Jump_Start" : "Jump_Loop"; speed = jumpT > 0 ? 2.4f : 1.0f; fade = 0.08f; }
         else if (ld > 0.0f && s.mv < 0.25f) { target = "Jump_Land"; speed = 2.4f; fade = 0.08f; }
         else if (sp > 0.12f) {
-            if (s.runNow) {
+            if (s.sneakA > 0.4f) {
+                target = "Walk_Loop"; speed = Clamp(0.55f + sp * 0.6f, 0.5f, 0.95f);
+            } else if (s.runNow) {
                 if (sp >= 0.7f) { target = "Sprint_Loop"; speed = Clamp(sp * 1.12f, 0.9f, 1.4f); }
                 else { target = "Jog_Fwd_Loop"; speed = Clamp(sp * 1.25f, 0.85f, 1.35f); }
             } else {
@@ -191,7 +200,7 @@ public:
             fade = 0.14f;
         } else {
             if (isTool) target = "Sword_Idle";
-            else if (!heldId.empty()) target = "Idle_Torch_Loop";
+            else if (hasHeld) target = "Idle_Torch_Loop";
             else target = "Idle_Loop";
             fade = 0.18f;
         }
@@ -202,6 +211,79 @@ public:
             curPose = anim.Evaluate(bank, dt);
         }
 
+        // Web animRig procedural polish & alternating punch + landing + held arm carry
+        float br = std::sin(now * 1.8f);
+        if (!s.sw && s.boatIdx < 0 && s.mountIdx < 0) {
+            if (ld > 0.0f) {
+                float lq = std::sin(Clamp01(ld / 0.24f) * kPi);
+                curPose.hipsPos.y -= 0.16f * lq;
+                curPose.rot[B_SPINE]  = curPose.rot[B_SPINE]  * Quat::EulerDeg(18.0f * lq, 0, 0);
+                curPose.rot[B_HEAD]   = curPose.rot[B_HEAD]   * Quat::EulerDeg(-10.0f * lq, 0, 0);
+                curPose.rot[B_LEG_L]  = curPose.rot[B_LEG_L]  * Quat::EulerDeg(-22.0f * lq, 0, 0);
+                curPose.rot[B_LEG_R]  = curPose.rot[B_LEG_R]  * Quat::EulerDeg(-22.0f * lq, 0, 0);
+                curPose.rot[B_KNEE_L] = curPose.rot[B_KNEE_L] * Quat::EulerDeg(38.0f * lq, 0, 0);
+                curPose.rot[B_KNEE_R] = curPose.rot[B_KNEE_R] * Quat::EulerDeg(38.0f * lq, 0, 0);
+            }
+            // Wading high-knee lift in shallow water
+            if (s.wd > 0.05f && sp > 0.1f) {
+                float wl = s.wd * Clamp01(sp);
+                curPose.rot[B_KNEE_L] = curPose.rot[B_KNEE_L] * Quat::EulerDeg(24.0f * wl * std::max(0.0f, std::sin(s.wk)), 0, 0);
+                curPose.rot[B_KNEE_R] = curPose.rot[B_KNEE_R] * Quat::EulerDeg(24.0f * wl * std::max(0.0f, -std::sin(s.wk)), 0, 0);
+            }
+        }
+
+        // Alternating Left/Right Web Punch Combo when barehanded
+        if (swingT > 0.0f && !actionPickup && !actionSwing && !isTool && !s.sw && s.boatIdx < 0) {
+            float p = 1.0f - Clamp01(swingT / 0.44f);
+            float e = p < 0.22f ? Smooth(p / 0.22f) : (p < 0.40f ? 1.0f : 1.0f - Smooth((p - 0.40f) / 0.60f));
+            float g = Clamp01(std::min(p * 10.0f, (1.0f - p) * 6.0f));
+            bool leftJab = ((s.pn & 1) == 0);
+            if (leftJab) {
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(10.0f + 12.0f * e, -22.0f * e, 0), g * 0.75f);
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(Lerp(-52.0f, -88.0f, e), -6.0f, Lerp(8.0f, -4.0f, e)), g);
+                curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(Lerp(-108.0f, -6.0f, e), 0, 0), g);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-42.0f, 0, -10.0f), g * 0.6f);
+                curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-92.0f, 0, 0), g * 0.6f);
+            } else {
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(10.0f + 12.0f * e, 22.0f * e, 0), g * 0.75f);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(Lerp(-52.0f, -88.0f, e), 6.0f, Lerp(-8.0f, 4.0f, e)), g);
+                curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(Lerp(-108.0f, -6.0f, e), 0, 0), g);
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-42.0f, 0, 10.0f), g * 0.6f);
+                curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-92.0f, 0, 0), g * 0.6f);
+            }
+        }
+        // Keep right arm in tool/torch/cup carry pose while walking, running, or sneaking!
+        else if (hasHeld && !s.sw && s.boatIdx < 0 && s.mountIdx < 0 && !s.sit && s.sl <= 0.0f && swingT <= 0.0f && s.at <= 0.0f && !rodOverride) {
+            float bob = std::sin(s.wk) * Clamp01(sp);
+            float armX = isTool ? (-18.0f + bob * 15.0f + br * 2.0f) : (-34.0f + bob * 10.0f + br * 2.0f);
+            float foreX = isTool ? (-58.0f + bob * 8.0f) : (-64.0f + bob * 5.0f);
+            curPose.rot[B_ARM_R]  = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(armX, 8.0f, -8.0f), 0.78f);
+            curPose.rot[B_FORE_R] = Quat::Slerp(curPose.rot[B_FORE_R], Quat::EulerDeg(foreX, 0, 0), 0.78f);
+        }
+
+        // Sneak / Crouch kinematic blend (smoothly lowers hips, bends knees, hunches stealthily forward!)
+        if (s.sneakA > 0.001f && !s.sw && s.boatIdx < 0 && s.mountIdx < 0 && !s.sit && s.sl <= 0.0f) {
+            float sn = Smooth(Clamp01(s.sneakA));
+            float stride = std::sin(s.wk) * Clamp01(sp * 1.4f);
+            curPose.hipsPos.y = Lerp(curPose.hipsPos.y, 0.66f + std::abs(std::cos(s.wk)) * 0.025f * sp, sn);
+            curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(25.0f + br * 1.5f, stride * -6.0f, 0), sn);
+            curPose.rot[B_HEAD]  = Quat::Slerp(curPose.rot[B_HEAD], Quat::EulerDeg(-18.0f + br * 1.0f, 0, 0), sn);
+            curPose.rot[B_LEG_L] = Quat::Slerp(curPose.rot[B_LEG_L], Quat::EulerDeg(-45.0f + stride * 24.0f, 0, 5.0f), sn);
+            curPose.rot[B_LEG_R] = Quat::Slerp(curPose.rot[B_LEG_R], Quat::EulerDeg(-45.0f - stride * 24.0f, 0, -5.0f), sn);
+            curPose.rot[B_KNEE_L]= Quat::Slerp(curPose.rot[B_KNEE_L],Quat::EulerDeg(78.0f + std::max(0.0f, -stride) * 18.0f, 0, 0), sn);
+            curPose.rot[B_KNEE_R]= Quat::Slerp(curPose.rot[B_KNEE_R],Quat::EulerDeg(78.0f + std::max(0.0f,  stride) * 18.0f, 0, 0), sn);
+            curPose.rot[B_FOOT_L]= Quat::Slerp(curPose.rot[B_FOOT_L],Quat::EulerDeg(-33.0f, 0, 0), sn);
+            curPose.rot[B_FOOT_R]= Quat::Slerp(curPose.rot[B_FOOT_R],Quat::EulerDeg(-33.0f, 0, 0), sn);
+            if (swingT <= 0.0f && s.at <= 0.0f) {
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-16.0f - stride * 12.0f, 0, 12.0f), sn * 0.85f);
+                curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-48.0f, 0, 0), sn * 0.85f);
+                if (!hasHeld) {
+                    curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-16.0f + stride * 12.0f, 0, -12.0f), sn * 0.85f);
+                    curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-48.0f, 0, 0), sn * 0.85f);
+                }
+            }
+        }
+
         // Boat driving arm steering overlay
         if (s.boatIdx >= 0) {
             float sr = boatWheelAngle / 2.4f;
@@ -209,6 +291,28 @@ public:
             curPose.rot[B_ARM_R] = Quat::EulerDeg(-46.0f - sr * 23.0f, 0, -4.0f);
             curPose.rot[B_FORE_L] = Quat::EulerDeg(-57.0f, 0, 0);
             curPose.rot[B_FORE_R] = Quat::EulerDeg(-57.0f, 0, 0);
+        }
+
+        // Horse riding astride pose (hands holding reins, legs hugging saddle)
+        if (s.mountIdx >= 0) {
+            float gallBob = std::sin(now * (4.0f + sp * 6.0f)) * (0.02f + 0.04f * sp);
+            curPose.hipsPos = {0, 0.72f + gallBob, 0.04f};
+            curPose.rot[B_SPINE]  = Quat::EulerDeg(10.0f + sp * 10.0f, 0, 0);
+            curPose.rot[B_HEAD]   = Quat::EulerDeg(-6.0f, 0, 0);
+            curPose.rot[B_LEG_L]  = Quat::EulerDeg(-52.0f, -12.0f, 22.0f);
+            curPose.rot[B_LEG_R]  = Quat::EulerDeg(-52.0f,  12.0f, -22.0f);
+            curPose.rot[B_KNEE_L] = Quat::EulerDeg(64.0f, 0, 0);
+            curPose.rot[B_KNEE_R] = Quat::EulerDeg(64.0f, 0, 0);
+            curPose.rot[B_FOOT_L] = Quat::EulerDeg(-10.0f, 0, 0);
+            curPose.rot[B_FOOT_R] = Quat::EulerDeg(-10.0f, 0, 0);
+            if (swingT <= 0.0f) {
+                curPose.rot[B_ARM_L]  = Quat::EulerDeg(-38.0f + gallBob * 90.0f, 10.0f, 10.0f);
+                curPose.rot[B_FORE_L] = Quat::EulerDeg(-54.0f, 0, 0);
+                if (!hasHeld) {
+                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-38.0f + gallBob * 90.0f, -10.0f, -10.0f);
+                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-54.0f, 0, 0);
+                }
+            }
         }
 
         // Tent sleeping lie & stretch blend
@@ -258,6 +362,7 @@ public:
         boneWorld[B_HEAD]   = boneWorld[B_SPINE] * boneMat({0, 0.64f, 0}, curPose.rot[B_HEAD]);
         boneWorld[B_ARM_L]  = boneWorld[B_SPINE] * boneMat({-0.26f, 0.56f, 0}, curPose.rot[B_ARM_L]);
         boneWorld[B_FORE_L] = boneWorld[B_ARM_L] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_L]);
+        handLWorld          = boneWorld[B_FORE_L] * Mat4::Translate({0, -0.28f, 0});
         boneWorld[B_ARM_R]  = boneWorld[B_SPINE] * boneMat({ 0.26f, 0.56f, 0}, curPose.rot[B_ARM_R]);
         boneWorld[B_FORE_R] = boneWorld[B_ARM_R] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_R]);
         handRWorld          = boneWorld[B_FORE_R] * Mat4::Translate({0, -0.28f, 0});

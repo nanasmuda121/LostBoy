@@ -33,6 +33,7 @@ struct UIEvents {
     std::function<void()> onJump;
     std::function<void()> onToggleRun;
     std::function<void()> onToggleSit;
+    std::function<void()> onToggleSneak;
     std::function<void(const std::string& id)> onEat;
     std::function<void(const std::string& id)> onDropOne;
     std::function<void()> onToggleAnchor;
@@ -467,6 +468,10 @@ private:
         sx = S.left ? (safeL + 42.0f) : (virtW - safeR - 42.0f - 52.0f);
         sy = virtH - safeB - 118.0f - 52.0f;
     }
+    void SneakPos(const SettingsData& S, float& nx, float& ny) const {
+        nx = S.left ? (safeL + 190.0f) : (virtW - safeR - 190.0f - 48.0f);
+        ny = virtH - safeB - 94.0f - 48.0f;
+    }
     void HotbarRect(float& hx, float& hy, float& hw, float& hh) const {
         hw = 384.0f; hh = 52.0f; hx = (virtW - hw) * 0.5f; hy = virtH - safeB - hh - 8.0f;
     }
@@ -593,8 +598,14 @@ private:
             DrawRect(sh, tx.GetIcon("run"), rx + 10, ry + 10, 32, 32, {1,1,1,1});
 
             float sx, sy; SitPos(S, sx, sy);
-            DrawBox(sh, tx, sx, sy, 52, 52, ps.sit ? CAmber() : CGreen(), CGold(), true);
-            DrawRect(sh, tx.GetIcon(ps.sit ? "stand" : "sit"), sx + 10, sy + 10, 32, 32, {1,1,1,1});
+            DrawBox(sh, tx, sx, sy, 52, 52, ps.sit ? CAmber() : (ps.mountIdx >= 0 ? CRed() : CGreen()), CGold(), true);
+            DrawRect(sh, tx.GetIcon(ps.sit || ps.mountIdx >= 0 ? "stand" : "sit"), sx + 10, sy + 10, 32, 32, {1,1,1,1});
+
+            if (ps.mountIdx < 0) {
+                float snx, sny; SneakPos(S, snx, sny);
+                DrawBox(sh, tx, snx, sny, 48, 48, ps.sneak ? HexColor(0x289098) : CPanel(), CGold(), true);
+                DrawRect(sh, tx.GetIcon("sneak"), snx + 9, sny + 9, 30, 30, {1,1,1,1});
+            }
         }
 
         // Fishing & Grill HUD
@@ -1112,6 +1123,12 @@ private:
         if (std::hypot(x - (sx + 26.0f), y - (sy + 26.0f)) < 29.0f) {
             if (audioPtr) audioPtr->Play("ui");
             if (ev.onToggleSit) ev.onToggleSit();
+            return true;
+        }
+        float snx, sny; SneakPos(S, snx, sny);
+        if (std::hypot(x - (snx + 24.0f), y - (sny + 24.0f)) < 27.0f) {
+            if (audioPtr) audioPtr->Play("ui");
+            if (ev.onToggleSneak) ev.onToggleSneak();
             return true;
         }
         return false;

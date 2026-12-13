@@ -117,20 +117,8 @@ public:
 
     void AddQuad(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& p3, const Vec3& nrm, const Vec4& col,
                  Vec2 uv0 = {0,0}, Vec2 uv1 = {1,0}, Vec2 uv2 = {1,1}, Vec2 uv3 = {0,1}) {
-        uint32_t i0 = static_cast<uint32_t>(verts.size());
-        if (Dot(Cross(p1 - p0, p2 - p0), nrm) > 0.0f) {
-            verts.push_back({p0, nrm, uv0, col});
-            verts.push_back({p3, nrm, uv3, col});
-            verts.push_back({p2, nrm, uv2, col});
-            verts.push_back({p1, nrm, uv1, col});
-        } else {
-            verts.push_back({p0, nrm, uv0, col});
-            verts.push_back({p1, nrm, uv1, col});
-            verts.push_back({p2, nrm, uv2, col});
-            verts.push_back({p3, nrm, uv3, col});
-        }
-        idx.push_back(i0); idx.push_back(i0 + 1); idx.push_back(i0 + 2);
-        idx.push_back(i0); idx.push_back(i0 + 2); idx.push_back(i0 + 3);
+        AddTriCCW(p0, p1, p2, nrm, uv0, uv1, uv2, col);
+        AddTriCCW(p0, p2, p3, nrm, uv0, uv2, uv3, col);
     }
 
     void AddBox(const Mat4& M, const Vec4& col, float uvScale = 1.0f) {
@@ -548,7 +536,7 @@ struct ObjectMeshBank {
             mb.Upload(ore);
         }
 
-        // Lush Bush: woody core + 130 veined bushLeaf wind cards + gleaming blue berries
+        // Lush Bush: woody core + 46 veined bushLeaf wind cards + gleaming blue berries
         {
             MeshBuilder mw, ml, mb;
             Mulberry rng(4242u);
@@ -557,45 +545,45 @@ struct ObjectMeshBank {
                 mw.AddCylinder({0, 0, 0}, {std::cos(yw) * std::sin(tl), std::cos(tl), std::sin(yw) * std::sin(tl)},
                                0.92f, 0.055f, 0.02f, 5, HexColor(0x6b4a2a), false);
             }
-            for (int i = 0; i < 130; ++i) {
-                float yw = rng.Next() * kTau, ph = 0.05f + rng.Next() * 1.3f, R = 0.25f + rng.Next() * 0.58f;
+            for (int i = 0; i < 46; ++i) {
+                float yw = rng.Next() * kTau, ph = 0.05f + rng.Next() * 1.3f, R = 0.22f + rng.Next() * 0.56f;
                 Vec3 p{std::sin(yw) * R * std::cos(ph), 0.28f + R * std::sin(ph) * 1.05f, std::cos(yw) * R * std::cos(ph)};
                 float yaw = yw + (rng.Next() - 0.5f) * 0.9f, pit = ph * 0.55f + (rng.Next() - 0.4f) * 0.7f;
                 Vec3 dir{std::sin(yaw) * std::cos(pit), std::sin(pit), std::cos(yaw) * std::cos(pit)};
-                float sc = 0.34f + rng.Next() * 0.22f;
+                float sc = 0.46f + rng.Next() * 0.24f;
                 float yt = Clamp01((p.y - 0.15f) / 1.0f);
                 Vec4 lc = yt < 0.45f ? LerpColor(HexColor(0x1f5a26), HexColor(0x3f8f36), yt / 0.45f)
                                      : LerpColor(HexColor(0x3f8f36), HexColor(0x6cc04a), (yt - 0.45f) / 0.55f);
                 Vec3 rN = Vec3{p.x, p.y - 0.3f, p.z}.Normalized();
-                ml.AddSprigCard(p, dir, sc * 1.45f, sc * 0.88f, (rng.Next() - 0.5f) * 0.6f, lc, rN);
+                ml.AddSprigCard(p, dir, sc * 1.48f, sc * 0.92f, (rng.Next() - 0.5f) * 0.6f, lc, rN);
             }
             for (int k = 0; k < 7; ++k) {
                 float yw = rng.Next() * kTau, ph = 0.15f + rng.Next() * 0.9f, R = 0.62f + rng.Next() * 0.12f;
                 Vec3 c{std::sin(yw) * R * std::cos(ph), 0.28f + R * std::sin(ph), std::cos(yw) * R * std::cos(ph)};
                 mw.AddCylinder(c * 0.9f, {0, 1, 0}, 0.26f, 0.012f, 0.012f, 4, HexColor(0x3a5a22), false);
-                for (int j = 0; j < 4; ++j) {
+                for (int j = 0; j < 3; ++j) {
                     Vec3 bp = c + Vec3{(rng.Next() - 0.5f) * 0.18f, (rng.Next() - 0.5f) * 0.16f, (rng.Next() - 0.5f) * 0.18f};
                     Vec4 bc = LerpColor(HexColor(0x3f5fa6), HexColor(0x9fb4e0), 0.25f + rng.Next() * 0.25f);
-                    mb.AddBlob(bp, {0.08f, 0.08f, 0.08f}, 0, 1, bc, 4, 6);
+                    mb.AddBlob(bp, {0.08f, 0.08f, 0.08f}, 0, 1, bc, 3, 5);
                 }
             }
             mw.Upload(bushWood); ml.Upload(bushLeaves); mb.Upload(bushBerries);
         }
 
-        // Dense Curved Meadow Grass Tuft (54 tapered curved blades per clump, wind-swayed)
+        // Dense Curved Meadow Grass Tuft (26 thicker curved blades per clump, wind-swayed, fast GPU)
         {
             MeshBuilder mb;
             Mulberry rng(901u);
             Vec4 c0 = HexColor(0x16340d), c1 = HexColor(0x3c7e1a), c2 = HexColor(0x88bc38);
-            for (int b = 0; b < 54; ++b) {
+            for (int b = 0; b < 26; ++b) {
                 float a = rng.Next() * kTau, r = std::sqrt(rng.Next()) * 0.34f;
                 float bx = std::cos(a) * r, bz = std::sin(a) * r;
-                float H = (0.48f + rng.Next() * 0.58f) * (1.0f - 0.42f * r / 0.34f);
-                float ph = rng.Next() * kTau, lean = (0.16f + rng.Next() * 0.52f) * (0.5f + r / 0.34f);
-                float w = 0.032f + rng.Next() * 0.022f;
+                float H = (0.48f + rng.Next() * 0.56f) * (1.0f - 0.38f * r / 0.34f);
+                float ph = rng.Next() * kTau, lean = (0.16f + rng.Next() * 0.50f) * (0.5f + r / 0.34f);
+                float w = 0.044f + rng.Next() * 0.024f;
                 float dx = std::sin(ph), dz = std::cos(ph), px = std::cos(ph), pz = -std::sin(ph);
                 float v = 0.85f + rng.Next() * 0.3f;
-                constexpr int sg = 4;
+                constexpr int sg = 3;
                 for (int s = 0; s < sg; ++s) {
                     float t0 = s / float(sg), t1 = (s + 1) / float(sg);
                     float y0 = H * t0, y1 = H * t1;

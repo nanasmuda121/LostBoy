@@ -62,9 +62,9 @@ public:
     void Init() {
         rings.resize(40);
         droplets.resize(360);
-        // 160x160 grid over 288m centered on player in 1.8m steps for silky waves & shoreline damping
-        constexpr int G = 128;
-        constexpr float step = 2.0f;
+        // 96x96 grid over 211m centered on player for smooth waves & fast mobile GPU throughput
+        constexpr int G = 96;
+        constexpr float step = 2.2f;
         float half = G * step * 0.5f;
         std::vector<Vertex> v((G + 1) * (G + 1));
         std::vector<uint32_t> idx;

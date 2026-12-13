@@ -2,14 +2,24 @@
 #include "rimba_math.hpp"
 #include <GLES3/gl3.h>
 #include <android/log.h>
+#include <cstring>
 #include <string>
+#include <vector>
 
 namespace rimba {
 
 struct GLShader {
     GLuint prog = 0;
 
+    struct UniformSlot {
+        const char* literal = nullptr;
+        std::string name;
+        GLint loc = -1;
+    };
+    mutable std::vector<UniformSlot> uCache;
+
     void Destroy() {
+        uCache.clear();
         if (prog) { glDeleteProgram(prog); prog = 0; }
     }
 
@@ -36,10 +46,22 @@ struct GLShader {
         }
         glDeleteShader(vs);
         glDeleteShader(fs);
+        uCache.reserve(48);
         return prog != 0;
     }
 
-    GLint Loc(const char* name) const { return glGetUniformLocation(prog, name); }
+    GLint Loc(const char* name) const {
+        if (!prog || !name) return -1;
+        for (const auto& s : uCache) {
+            if (s.literal == name) return s.loc;
+        }
+        for (const auto& s : uCache) {
+            if (s.name == name) return s.loc;
+        }
+        GLint loc = glGetUniformLocation(prog, name);
+        uCache.push_back({name, name, loc});
+        return loc;
+    }
     void SetM4(const char* n, const Mat4& m) const { GLint l = Loc(n); if (l >= 0) glUniformMatrix4fv(l, 1, GL_FALSE, m.m); }
     void SetF1(const char* n, float v) const { GLint l = Loc(n); if (l >= 0) glUniform1f(l, v); }
     void SetI1(const char* n, int v) const { GLint l = Loc(n); if (l >= 0) glUniform1i(l, v); }
@@ -183,27 +205,14 @@ vec3 ToneACES(vec3 x) {
 
 float SampleShadow(vec3 sc, vec3 nrm) {
     if (u_useShadow < 0.5 || sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;
-    float bias = max(0.0012, 0.0045 * (1.0 - max(0.0, dot(nrm, u_sunDir))));
+    float bias = max(0.00045, 0.0016 * (1.0 - max(0.0, dot(nrm, u_sunDir))));
     float ts = 1.0 / max(512.0, u_shSize);
     float sum = 0.0;
-    int r = (u_shSize > 1500.0) ? 1 : 0;
-    float cnt = 0.0;
-    for (int ox = -r; ox <= r; ++ox) {
-        for (int oy = -r; oy <= r; ++oy) {
-            float d = texture(u_shadowMap, sc.xy + vec2(float(ox), float(oy)) * ts).r;
-            sum += (sc.z - bias <= d) ? 1.0 : 0.25;
-            cnt += 1.0;
-        }
+    for (int ox = -1; ox <= 0; ++ox) for (int oy = -1; oy <= 0; ++oy) {
+        float d = texture(u_shadowMap, sc.xy + vec2(float(ox) + 0.5, float(oy) + 0.5) * ts).r;
+        sum += (sc.z - bias <= d) ? 1.0 : 0.24;
     }
-    if (u_shSize <= 1500.0) {
-        float sum2 = 0.0;
-        for (int ox = -1; ox <= 0; ++ox) for (int oy = -1; oy <= 0; ++oy) {
-            float d = texture(u_shadowMap, sc.xy + vec2(float(ox) + 0.5, float(oy) + 0.5) * ts).r;
-            sum2 += (sc.z - bias <= d) ? 1.0 : 0.28;
-        }
-        return sum2 * 0.25;
-    }
-    return sum / max(1.0, cnt);
+    return sum * 0.25;
 }
 
 void main() {
@@ -338,12 +347,12 @@ vec3 ToneACES(vec3 x) {
 
 float SampleShadow(vec3 sc, vec3 nrm) {
     if (u_useShadow < 0.5 || sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;
-    float bias = max(0.0012, 0.0045 * (1.0 - max(0.0, dot(nrm, u_sunDir))));
+    float bias = max(0.00045, 0.0016 * (1.0 - max(0.0, dot(nrm, u_sunDir))));
     float ts = 1.0 / max(512.0, u_shSize);
     float sum = 0.0;
     for (int ox = -1; ox <= 0; ++ox) for (int oy = -1; oy <= 0; ++oy) {
         float d = texture(u_shadowMap, sc.xy + vec2(float(ox) + 0.5, float(oy) + 0.5) * ts).r;
-        sum += (sc.z - bias <= d) ? 1.0 : 0.30;
+        sum += (sc.z - bias <= d) ? 1.0 : 0.26;
     }
     return sum * 0.25;
 }
@@ -385,6 +394,7 @@ layout(location=3) in vec4 a_col;
 
 uniform mat4 u_model;
 uniform mat4 u_vp;
+uniform mat4 u_lightVP;
 uniform vec3 u_camPos;
 uniform float u_windAmp;
 uniform float u_windTime;
@@ -394,6 +404,7 @@ out vec3 v_wp;
 out vec3 v_nrm;
 out vec2 v_uv;
 out vec4 v_col;
+out vec3 v_shCoord;
 out float v_shimmer;
 out float v_dist;
 
@@ -417,6 +428,8 @@ void main() {
     v_nrm = mat3(u_model) * a_nrm;
     v_uv = a_uv;
     v_col = a_col;
+    vec4 ls = u_lightVP * wp;
+    v_shCoord = ls.xyz / max(ls.w, 0.0001) * 0.5 + 0.5;
     v_shimmer = sh;
     v_dist = length(wp.xyz - u_camPos);
     gl_Position = u_vp * wp;
@@ -429,11 +442,15 @@ in vec3 v_wp;
 in vec3 v_nrm;
 in vec2 v_uv;
 in vec4 v_col;
+in vec3 v_shCoord;
 in float v_shimmer;
 in float v_dist;
 
 uniform sampler2D u_tex;
+uniform sampler2D u_shadowMap;
 uniform float u_hasTex;
+uniform float u_useShadow;
+uniform float u_shSize;
 uniform float u_aces;
 uniform vec3 u_sunDir;
 uniform vec3 u_sunCol;
@@ -451,15 +468,22 @@ vec3 ToneACES(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
+float SampleFoliageShadow(vec3 sc) {
+    if (u_useShadow < 0.5 || sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;
+    float d = texture(u_shadowMap, sc.xy).r;
+    return (sc.z - 0.0012 <= d) ? 1.0 : 0.42;
+}
+
 void main() {
     vec4 base = v_col;
     if (u_hasTex > 0.5) base *= texture(u_tex, v_uv);
-    if (base.a < 0.46) discard;
+    if (base.a < 0.34) discard;
 
     vec3 n = normalize(v_nrm);
     float ndl = max(0.0, dot(n, u_sunDir) * 0.65 + 0.35);
+    float fsh = SampleFoliageShadow(v_shCoord);
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.45 + u_sunCol * ndl * 1.15) * (1.0 + v_shimmer);
+    vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.45 + u_sunCol * ndl * fsh * 1.15) * (1.0 + v_shimmer);
 
     vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : lit;
     float fogF = smoothstep(u_fogNear, max(u_fogNear + 1.0, u_fogFar), v_dist);

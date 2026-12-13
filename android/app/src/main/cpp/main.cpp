@@ -1,4 +1,5 @@
 #include <android_native_app_glue.h>
+#include <android/native_window.h>
 #include <android/asset_manager.h>
 #include <android/log.h>
 #include <jni.h>
@@ -17,6 +18,7 @@
 #include "rimba_world.hpp"
 #include "rimba_player_boat.hpp"
 #include "rimba_fishing.hpp"
+#include "rimba_entities.hpp"
 #include "rimba_ui.hpp"
 
 #include <chrono>
@@ -55,6 +57,7 @@ public:
     EGLSurface surface = EGL_NO_SURFACE;
     EGLContext context = EGL_NO_CONTEXT;
     int winW = 1280, winH = 720;
+    float touchScaleX = 1.0f, touchScaleY = 1.0f;
 
     // Shadow Map FBO
     GLuint shadowFbo = 0, shadowTex = 0;
@@ -71,6 +74,7 @@ public:
     BoyRig boy;
     Boats boats;
     FishingSystem fishing;
+    EntityManager entities;
     RimbaUI ui;
 
     SettingsData settings;
@@ -137,14 +141,6 @@ public:
             display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
             eglInitialize(display, nullptr, nullptr);
         }
-        const EGLint cfgMsaa[] = {
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
-            EGL_DEPTH_SIZE, 24,
-            EGL_SAMPLE_BUFFERS, 1, EGL_SAMPLES, 4,
-            EGL_NONE
-        };
         const EGLint cfgAttribs[] = {
             EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
             EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
@@ -158,10 +154,14 @@ public:
             EGL_DEPTH_SIZE, 16, EGL_NONE
         };
         EGLConfig config = nullptr; EGLint numCfg = 0;
-        if (!eglChooseConfig(display, cfgMsaa, &config, 1, &numCfg) || numCfg == 0) {
-            if (!eglChooseConfig(display, cfgAttribs, &config, 1, &numCfg) || numCfg == 0) {
-                eglChooseConfig(display, cfgAttribs16, &config, 1, &numCfg);
-            }
+        if (!eglChooseConfig(display, cfgAttribs, &config, 1, &numCfg) || numCfg == 0) {
+            eglChooseConfig(display, cfgAttribs16, &config, 1, &numCfg);
+        }
+        int nw = app->window ? ANativeWindow_getWidth(app->window) : 0;
+        int nh = app->window ? ANativeWindow_getHeight(app->window) : 0;
+        if (nw > 0 && nh > 0 && std::min(nw, nh) > 780) {
+            float sc = 780.0f / float(std::min(nw, nh));
+            ANativeWindow_setBuffersGeometry(app->window, int(nw * sc + 0.5f), int(nh * sc + 0.5f), 0);
         }
         if (context == EGL_NO_CONTEXT) {
             const EGLint ctxAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
@@ -173,6 +173,8 @@ public:
 
         eglQuerySurface(display, surface, EGL_WIDTH, &winW);
         eglQuerySurface(display, surface, EGL_HEIGHT, &winH);
+        touchScaleX = (nw > 0 && winW > 0) ? (float(winW) / float(nw)) : 1.0f;
+        touchScaleY = (nh > 0 && winH > 0) ? (float(winH) / float(nh)) : 1.0f;
         eglSwapInterval(display, 1);
 
         if (!shaders.CompileAll()) return false;
@@ -182,8 +184,9 @@ public:
         water.Init();
         boy.BuildMeshes();
         fishing.InitMeshes();
+        entities.InitGL();
         ui.InitGL();
-        BuildShadowFBO(gfxInit >= 3 ? 2048 : 1024);
+        BuildShadowFBO(gfxInit >= 3 ? 1280 : 1024);
         BakeNativeFontAtlas();
 
         int insets[4] = {0, 0, 0, 0};
@@ -201,6 +204,7 @@ public:
     void DestroyGL() {
         ui.font.Destroy();
         ui.DestroyGL();
+        entities.DestroyGL();
         fishing.DestroyMeshes();
         boy.DestroyMeshes();
         weather.Destroy();
@@ -243,12 +247,14 @@ public:
         int pIdx = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
 
         if (code == AMOTION_EVENT_ACTION_DOWN || code == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-            ui.OnPointerDown(AMotionEvent_getPointerId(ev, pIdx), AMotionEvent_getX(ev, pIdx), AMotionEvent_getY(ev, pIdx),
+            ui.OnPointerDown(AMotionEvent_getPointerId(ev, pIdx),
+                             AMotionEvent_getX(ev, pIdx) * touchScaleX, AMotionEvent_getY(ev, pIdx) * touchScaleY,
                              settings, inv, boats, fishing, ps.boatIdx >= 0);
         } else if (code == AMOTION_EVENT_ACTION_MOVE) {
             size_t cnt = AMotionEvent_getPointerCount(ev);
             for (size_t i = 0; i < cnt; ++i) {
-                ui.ProcessMove(AMotionEvent_getPointerId(ev, i), AMotionEvent_getX(ev, i), AMotionEvent_getY(ev, i),
+                ui.ProcessMove(AMotionEvent_getPointerId(ev, i),
+                               AMotionEvent_getX(ev, i) * touchScaleX, AMotionEvent_getY(ev, i) * touchScaleY,
                                settings, inv, boats, ps.boatIdx >= 0);
             }
         } else if (code == AMOTION_EVENT_ACTION_UP || code == AMOTION_EVENT_ACTION_POINTER_UP) {
@@ -435,9 +441,24 @@ private:
             if (ui.IsBusy() || ps.boatIdx >= 0 || sleeping) return;
             if (ps.exh) { ui.ShowFeed("Masih kehabisan napas"); return; }
             ps.run = !ps.run;
-            ui.ShowFeed(ps.run ? "Lari aktif" : "Jalan biasa");
+            if (ps.run) ps.sneak = false;
+            ui.ShowFeed(ps.mountIdx >= 0 ? (ps.run ? "Kuda berpacu cepat!" : "Kuda berjalan") : (ps.run ? "Lari aktif" : "Jalan biasa"));
         };
-        ui.ev.onToggleSit = [&]() { SetSit(!ps.sit); };
+        ui.ev.onToggleSit = [&]() {
+            if (ps.mountIdx >= 0) {
+                if (WorldEntity* m = entities.FindById(ps.mountIdx)) m->mounted = false;
+                ps.mountIdx = -1; ps.sit = false; audio.Play("pick"); ui.ShowFeed("Turun dari kuda");
+                return;
+            }
+            if (!ps.sit) ps.sneak = false;
+            SetSit(!ps.sit);
+        };
+        ui.ev.onToggleSneak = [&]() {
+            if (ui.IsBusy() || ps.boatIdx >= 0 || ps.mountIdx >= 0 || sleeping || ps.sw) return;
+            ps.sneak = !ps.sneak;
+            if (ps.sneak) { ps.run = false; SetSit(false, true); }
+            ui.ShowFeed(ps.sneak ? "Mode mengendap aktif" : "Berdiri biasa");
+        };
         ui.ev.onEat = [&](const std::string& id) { Eat(id); };
         ui.ev.onDropOne = [&](const std::string& id) {
             inv.Remove(id, 1);
@@ -458,7 +479,7 @@ private:
         difficulty = std::max(0, std::min(2, diff));
         worldId = "w" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
 
-        world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset("");
+        world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
         ps = PlayerState{}; world.seed = seed;
         settings.dc = dc; settings.wc = wc; SaveSys::SaveSettings(settings);
         day = 1; gameT = 0.05f;
@@ -480,7 +501,7 @@ private:
     void ContinueWorld(const std::string& id) {
         WorldSave d;
         if (!SaveSys::LoadWorld(id, d)) { ui.ShowFeed("Data dunia rusak"); return; }
-        world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset("");
+        world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
         ps = PlayerState{};
         worldId = id; seed = d.seed; world.seed = seed;
         ps.x = d.px; ps.z = d.pz; ps.hp = d.hp; ps.hu = d.hu; ps.th = d.th;
@@ -536,12 +557,13 @@ private:
 
     void Jump() {
         if (ps.sit) { SetSit(false); return; }
+        if (ps.sneak) { ps.sneak = false; }
         if (ui.IsBusy() || sleeping) return;
         if (ps.boatIdx >= 0) { std::string t; boats.Dismount(world, ps, audio, t); ui.ShowFeed(t); return; }
         if (!ps.air) {
             if (ps.st < 6.0f && !ps.sw) { ui.ShowFeed("Tenaga habis"); return; }
             ps.st = std::max(0.0f, ps.st - 6.0f);
-            ps.air = true; ps.vy = ps.sw ? 5.5f : 8.0f;
+            ps.air = true; ps.vy = ps.sw ? 5.5f : (ps.mountIdx >= 0 ? 9.6f : 8.0f);
             boy.TriggerJump();
             audio.Play(ps.sw ? "splash" : "pick");
         }
@@ -605,6 +627,15 @@ private:
         }
         if (id == "gelasA") { if (first) Eat(id); return; }
         if (it && it->kind == ItemKind::Food && first) {
+            if (id == "dagingM" && world.NearFire(ps.x, ps.z, 2.8f)) {
+                PlacedObj* fr = world.NearFire(ps.x, ps.z, 2.8f);
+                if (fr && !fr->isOut) {
+                    inv.Remove("dagingM", 1); inv.Add("daging", 1);
+                    boy.TriggerAction(false, true); audio.Play("catch");
+                    ui.ShowFeed("Daging Panggang siap!");
+                    return;
+                }
+            }
             std::string t;
             if (fishing.Grill(id, ps, world, inv, audio, t)) { ui.ShowFeed(t); return; }
         }
@@ -618,6 +649,7 @@ private:
         }
         if (it && it->kind == ItemKind::Put && first) {
             if (world.ghostValid) {
+                world.ClearGrassNear(world.ghostPos.x, world.ghostPos.z, id == "tenda" ? 2.8f : 1.0f);
                 world.placed.push_back({id, world.ghostPos.x, world.ghostPos.y, world.ghostPos.z, world.ghostRotY, 1.0f, 0, 0, false, {}});
                 inv.Remove(id, 1); boy.TriggerAction(false, true); audio.Play("place"); ui.ShowFeed(it->name + " diletakkan");
             } else {
@@ -625,12 +657,19 @@ private:
                 if (bt) {
                     int bidx = int(bt - world.placed.data());
                     std::string t; boats.Board(*bt, bidx, ps, audio, t); ui.ShowFeed(t);
-                } else ui.ShowFeed("Tidak bisa diletakkan di sini");
+                } else {
+                    std::string reason = world.PlacementFailReason(world.ghostPos.x, world.ghostPos.z, id, world.ghostRotY);
+                    ui.ShowFeed(reason.empty() ? "Tidak bisa diletakkan di sini" : reason);
+                }
             }
             return;
         }
 
-        actionCd = 0.4f; ps.at = 0.38f; ps.pn++;
+        // Strict attack/swing cooldown so punches cannot be spammed
+        if (actionCd > 0.0f) return;
+        actionCd = (it && it->kind == ItemKind::Tool) ? 0.46f : 0.52f;
+        ps.at = 0.44f;
+        ps.pn++;
         boy.TriggerAction(it && it->kind == ItemKind::Tool, false);
 
         if (first) {
@@ -663,6 +702,25 @@ private:
                 } else ui.ShowFeed("Belum mengantuk. Tidur hanya malam hari.");
                 return;
             }
+        }
+        // Interact / Ride Horse barehanded OR attack nearby Wildlife / Zombie!
+        if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, 3.3f)) {
+            if (first && ent->type == EntityType::Horse && ps.mountIdx < 0 && (!it || it->kind != ItemKind::Tool)) {
+                ps.mountIdx = ent->id;
+                ent->mounted = true;
+                ps.sneak = false; ps.run = false; ps.sit = false;
+                ps.x = ent->x; ps.z = ent->z; ps.y = ent->y; ps.ry = ent->ry;
+                audio.Play("place");
+                ui.ShowFeed("Naik Kuda! Tekan Lari untuk berpacu");
+                return;
+            }
+            float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
+            float dx = ent->x - ps.x, dz = ent->z - ps.z;
+            float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
+            std::string etoast;
+            entities.DamageEntity(*ent, dmg, dx * invL, dz * invL, world, audio, etoast);
+            if (!etoast.empty()) ui.ShowFeed(etoast);
+            return;
         }
         // Hit Tree/Rock/Bush
         Chunk* ch = nullptr;
@@ -706,7 +764,11 @@ private:
     }
 
     void Respawn() {
-        ps.sit = false; ps.sitA = 0; ps.boatIdx = -1; boats.Reset();
+        if (ps.mountIdx >= 0) {
+            if (WorldEntity* m = entities.FindById(ps.mountIdx)) m->mounted = false;
+            ps.mountIdx = -1;
+        }
+        ps.sit = false; ps.sitA = 0; ps.sneak = false; ps.sneakA = 0; ps.boatIdx = -1; boats.Reset();
         ps.hp = 100; ps.hu = 80; ps.th = 80; ps.st = 100; ps.tp = 36.6f; ps.wet = 0;
         ps.vx = ps.vz = 0; ps.run = false; ps.exh = false; sleeping = false; ui.sleepFade = 0;
         boy.ResetAnim();
@@ -770,7 +832,10 @@ private:
             // Movement
             ps.mv = 0;
             if (ps.sit && (ps.boatIdx >= 0 || ps.sw || ps.air || ps.hp <= 0)) SetSit(false, true);
+            if (ps.sneak && (ps.boatIdx >= 0 || ps.mountIdx >= 0 || ps.sw)) ps.sneak = false;
+            if (ps.mountIdx >= 0 && !entities.FindById(ps.mountIdx)) ps.mountIdx = -1;
             ps.sitA = Clamp01(ps.sitA + (ps.sit ? sdt / 0.6f : -sdt / 0.4f));
+            ps.sneakA = Clamp01(ps.sneakA + (ps.sneak ? sdt / 0.24f : -sdt / 0.24f));
             if (ps.boatIdx < 0) {
                 float mg = std::min(1.0f, std::hypot(ui.joyX, ui.joyY));
                 if (ps.sit && mg > 0.35f) SetSit(false);
@@ -782,12 +847,14 @@ private:
                     float vx = sy * -ui.joyY + cy * ui.joyX, vz = cy * -ui.joyY - sy * ui.joyX;
                     float n = std::max(1e-4f, std::hypot(vx, vz));
                     float ux = vx / n, uz = vz / n;
-                    bool run = ps.run && !ps.exh && !ps.sw && mg > 0.35f && ps.st > 0;
+                    bool run = ps.run && !ps.sneak && !ps.exh && !ps.sw && mg > 0.35f && ps.st > 0;
                     ps.runNow = run;
-                    float sp = 5.0f * mg * (1 - 0.85f * ps.sitA) * (ps.sw ? 0.5f : 1 - 0.45f * ps.wd) * (1 - 0.35f * inv.BagK()) * (run ? 1.7f : 1.0f);
+                    float mountMul = ps.mountIdx >= 0 ? 1.85f : 1.0f;
+                    float sneakMul = 1.0f - 0.52f * ps.sneakA;
+                    float sp = 5.0f * mg * sneakMul * mountMul * (1 - 0.85f * ps.sitA) * (ps.sw ? 0.5f : 1 - 0.45f * ps.wd) * (1 - 0.35f * inv.BagK()) * (run ? 1.7f : 1.0f);
                     tvx = ux * sp; tvz = uz * sp;
                     ps.ry += WrapAngle(std::atan2(vx, vz) - ps.ry) * std::min(1.0f, sdt * 12.0f);
-                    ps.wk += sdt * 10.0f * (run ? 1.45f : 1.0f);
+                    ps.wk += sdt * 10.0f * (run ? 1.45f : (ps.sneak ? 0.68f : 1.0f));
                 } else ps.wk = 0;
 
                 float grip = ti.biome == Biome::Snow ? 4.5f : 14.0f;
@@ -947,14 +1014,20 @@ private:
                             fishing.hasRodPose, fishing.twoHand, fishing.legPose,
                             fishing.poseArmR, fishing.poseForeR, fishing.poseArmL, fishing.poseForeL, fishing.poseKneeDeg);
 
+        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, busy, difficulty, audio);
+        if (mobDmg > 0 && ps.hp > 0) {
+            Hurt(mobDmg);
+            ui.ShowFeed("Diserang Zombie! -" + std::to_string(mobDmg) + " HP");
+        }
+
         world.UpdateGhost(ps.boatIdx >= 0 ? "" : inv.HeldId(), {ps.x, ps.y, ps.z}, {std::sin(ps.ry), std::cos(ps.ry)}, ps.ry);
 
         // Camera Update
         zs += (zoomMul - zs) * std::min(1.0f, dt * 12.0f);
         int zIdx = int(Clamp(std::round(settings.zoom), 0, 2));
         float baseD = zIdx == 0 ? 10.0f : zIdx == 1 ? 7.0f : 4.5f;
-        float d0 = baseD * zs * (ps.boatIdx >= 0 ? 1.7f : 1.0f);
-        float ty = ps.y + 1.6f - 0.78f * Smooth(ps.sitA) - 0.55f * Smooth(ps.lieA) + (ps.boatIdx >= 0 ? 0.9f : 0);
+        float d0 = baseD * zs * (ps.boatIdx >= 0 ? 1.7f : (ps.mountIdx >= 0 ? 1.25f : 1.0f));
+        float ty = ps.y + 1.6f - 0.78f * Smooth(ps.sitA) - 0.44f * Smooth(ps.sneakA) - 0.55f * Smooth(ps.lieA) + (ps.boatIdx >= 0 ? 0.9f : (ps.mountIdx >= 0 ? 0.65f : 0));
         if (d0 < 1.0f) {
             float cp = std::cos(pitch);
             camPos = {ps.x + std::sin(yaw)*0.12f, ty, ps.z + std::cos(yaw)*0.12f};
@@ -974,19 +1047,19 @@ private:
     void RenderScene() {
         int gfx = Clamp(int(std::round(settings.gfx)), 0, 3);
         textures.SetTreeDetail(gfx >= 3);
-        int targetShRes = (gfx >= 3) ? 2048 : 1024;
+        int targetShRes = (gfx >= 3) ? 1280 : 1024;
         if (hasShadowFbo && shadowRes != targetShRes) BuildShadowFBO(targetShRes);
         bool useShadows = (gfx >= 2 && hasShadowFbo);
         float useAces = (gfx >= 3) ? 1.0f : 0.0f;
 
-        // 1. Directional Shadow Pass
+        // 1. Directional Shadow Pass (tight 68m frustum -> sharper character, tree & entity shadows)
         Mat4 lightVP = Mat4::Identity();
         if (useShadows) {
             Vec3 ld = weather.sunDir.Normalized();
             float qx = (gfx >= 3) ? std::round(ps.x) : ps.x, qz = (gfx >= 3) ? std::round(ps.z) : ps.z;
-            Vec3 lightPos = Vec3{qx, ps.y, qz} + ld * 60.0f;
+            Vec3 lightPos = Vec3{qx, ps.y, qz} + ld * 48.0f;
             Mat4 lv = Mat4::LookAtLH(lightPos, {qx, ps.y, qz}, {0, 1, 0});
-            Mat4 lp = Mat4::OrthoLH(45.0f, 45.0f, 1.0f, 180.0f);
+            Mat4 lp = Mat4::OrthoLH(34.0f, 34.0f, 1.0f, 120.0f);
             lightVP = lp * lv;
             glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
             glViewport(0, 0, shadowRes, shadowRes);
@@ -996,27 +1069,52 @@ private:
             glUseProgram(shaders.shadow.prog);
             auto shDraw = [&](const GPUMesh& m, const Mat4& M) { shaders.shadow.SetM4("u_mvp", lightVP * M); m.Draw(); };
             for (const auto& kv : world.chunks) {
+                float chX = kv.second.cx * float(World::ChunkSize) + 8.0f;
+                float chZ = kv.second.cz * float(World::ChunkSize) + 8.0f;
+                if (std::abs(chX - qx) > 46.0f || std::abs(chZ - qz) > 46.0f) continue;
                 for (const auto& o : kv.second.objs) {
-                    if ((o.x - ps.x)*(o.x - ps.x) + (o.z - ps.z)*(o.z - ps.z) > 2200.0f) continue;
+                    if (o.type == ObjType::Grass) continue;
+                    if (std::abs(o.x - qx) > 36.0f || std::abs(o.z - qz) > 36.0f) continue;
                     Mat4 M = Mat4::TRS({o.x, o.y, o.z}, Quat::EulerDeg(0, o.rotY * kRad2Deg, o.shakeRot), {o.scale, o.scale, o.scale});
-                    if (o.type == ObjType::Tree) { shDraw(objMeshes.trunkTree, M); shDraw(objMeshes.crownTree, M); }
-                    else if (o.type == ObjType::Birch) { shDraw(objMeshes.trunkBirch, M); shDraw(objMeshes.crownBirch, M); }
-                    else if (o.type == ObjType::AutumnTree) { shDraw(objMeshes.trunkAutumn, M); shDraw(objMeshes.crownAutumn, M); }
-                    else if (o.type == ObjType::Pine) { shDraw(objMeshes.trunkPine, M); shDraw(objMeshes.crownPine, M); }
+                    if (o.type == ObjType::Tree) { shDraw(objMeshes.trunkTree, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownTree, M); glEnable(GL_CULL_FACE); }
+                    else if (o.type == ObjType::Birch) { shDraw(objMeshes.trunkBirch, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownBirch, M); glEnable(GL_CULL_FACE); }
+                    else if (o.type == ObjType::AutumnTree) { shDraw(objMeshes.trunkAutumn, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownAutumn, M); glEnable(GL_CULL_FACE); }
+                    else if (o.type == ObjType::Pine) { shDraw(objMeshes.trunkPine, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownPine, M); glEnable(GL_CULL_FACE); }
                     else if (o.type == ObjType::Cactus) { shDraw(objMeshes.cactus[o.variant % 3], M); }
                     else if (o.type == ObjType::Rock) shDraw(objMeshes.rock, M);
                     else if (o.type == ObjType::Ore) shDraw(objMeshes.ore, M);
-                    else if (o.type == ObjType::Bush) { shDraw(objMeshes.bushWood, M); }
+                    else if (o.type == ObjType::Bush) { shDraw(objMeshes.bushWood, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.bushLeaves, M); glEnable(GL_CULL_FACE); }
                 }
             }
             for (const auto& p : world.placed) {
+                if (std::abs(p.x - qx) > 40.0f || std::abs(p.z - qz) > 40.0f) continue;
                 Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
                 if (p.id == "perahu") shDraw(objMeshes.boatHull, M);
-                else if (p.id == "tenda") shDraw(objMeshes.tentMesh, M);
+                else if (p.id == "tenda") { glDisable(GL_CULL_FACE); shDraw(objMeshes.tentMesh, M); glEnable(GL_CULL_FACE); }
+                else if (p.id == "api") shDraw(objMeshes.fireLogs, M);
+                else if (p.id == "obor") shDraw(objMeshes.torchBody, M);
             }
-            shDraw(boy.torsoM, boy.boneWorld[B_SPINE]);
-            shDraw(boy.headM, boy.boneWorld[B_HEAD]);
-            shDraw(boy.hipsM, boy.boneWorld[B_HIPS]);
+            // Full Boy Skeleton + Held Item + Entities cast real shadows!
+            shDraw(boy.hipsM,     boy.boneWorld[B_HIPS]);
+            shDraw(boy.torsoM,    boy.boneWorld[B_SPINE]);
+            shDraw(boy.headM,     boy.boneWorld[B_HEAD]);
+            shDraw(boy.upArmM,    boy.boneWorld[B_ARM_L]);
+            shDraw(boy.foreArmM,  boy.boneWorld[B_FORE_L]);
+            shDraw(boy.handM,     boy.handLWorld);
+            shDraw(boy.upArmM,    boy.boneWorld[B_ARM_R]);
+            shDraw(boy.foreArmM,  boy.boneWorld[B_FORE_R]);
+            shDraw(boy.handM,     boy.handRWorld);
+            shDraw(boy.thighM,    boy.boneWorld[B_LEG_L]);
+            shDraw(boy.shinM,     boy.boneWorld[B_KNEE_L]);
+            shDraw(boy.footM,     boy.boneWorld[B_FOOT_L]);
+            shDraw(boy.thighM,    boy.boneWorld[B_LEG_R]);
+            shDraw(boy.shinM,     boy.boneWorld[B_KNEE_R]);
+            shDraw(boy.footM,     boy.boneWorld[B_FOOT_R]);
+            if (boy.heldMesh.vao) shDraw(boy.heldMesh, boy.handRWorld);
+
+            entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow, [&](const GPUMesh& m, const Mat4& M, const Vec4&) {
+                shDraw(m, M);
+            });
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
 
@@ -1032,6 +1130,7 @@ private:
         Mat4 view = Mat4::LookAtLH(camPos, camTarget, {0, 1, 0});
         Mat4 proj = Mat4::PerspectiveLH(fovDeg, winW / float(std::max(1, winH)), 0.1f, 260.0f);
         Mat4 vp = proj * view;
+        Frustum frustum = Frustum::FromVP(vp);
 
         // SkyDome, Stars & Overcast Sky Veil
         glDisable(GL_CULL_FACE);
@@ -1079,8 +1178,11 @@ private:
         Vec4 ptLights[4]; Vec3 ptCols[4];
         world.FillPointLights({ps.x, ps.y, ps.z}, ptLights, ptCols);
         float fogF = GetFogFar(), fogN = fogF * 0.25f;
+        float fogLim2 = (fogF + 14.0f) * (fogF + 14.0f);
+        static const char* kPtsNames[4] = {"u_pts[0]", "u_pts[1]", "u_pts[2]", "u_pts[3]"};
+        static const char* kPtColNames[4] = {"u_ptCols[0]", "u_ptCols[1]", "u_ptCols[2]", "u_ptCols[3]"};
 
-        // Terrain
+        // Terrain (frustum-culled chunks)
         glUseProgram(shaders.terrain.prog);
         shaders.terrain.SetM4("u_mvp", vp);
         shaders.terrain.SetM4("u_lightVP", lightVP);
@@ -1101,8 +1203,7 @@ private:
         shaders.terrain.SetF1("u_fogNear", fogN);
         shaders.terrain.SetF1("u_fogFar", fogF);
         for (int i = 0; i < 4; ++i) {
-            char pn[16], pc[16]; std::snprintf(pn, 16, "u_pts[%d]", i); std::snprintf(pc, 16, "u_ptCols[%d]", i);
-            shaders.terrain.SetV4(pn, ptLights[i]); shaders.terrain.SetV3(pc, ptCols[i]);
+            shaders.terrain.SetV4(kPtsNames[i], ptLights[i]); shaders.terrain.SetV3(kPtColNames[i], ptCols[i]);
         }
         GLuint tTex[7] = {textures.grass, textures.rock, textures.sand, textures.snow, textures.macro, textures.water, useShadows ? shadowTex : textures.white};
         const char* tNames[7] = {"u_grass", "u_rock", "u_sand", "u_snow", "u_macro", "u_water", "u_shadowMap"};
@@ -1111,21 +1212,41 @@ private:
             glBindTexture(GL_TEXTURE_2D, tTex[i]);
             shaders.terrain.SetI1(tNames[i], i);
         }
-        for (const auto& kv : world.chunks) kv.second.mesh.Draw();
+        for (const auto& kv : world.chunks) {
+            float chX = kv.second.cx * float(World::ChunkSize) + 8.0f;
+            float chZ = kv.second.cz * float(World::ChunkSize) + 8.0f;
+            if (!frustum.SphereVisible({chX, 2.0f, chZ}, 22.0f)) continue;
+            kv.second.mesh.Draw();
+        }
 
-        // Objects Setup Helper
-        auto bindObjProg = [&](const Mat4& M, GLuint tex = 0, Vec4 tint = {1,1,1,1}, Vec3 emissive = {0,0,0}) {
+        // Gather Frustum-Culled World Objects into Type Buckets (Zero Texture/Uniform Thrashing!)
+        struct ObjDrawItem { Mat4 M; int variant; float dist2; };
+        static std::vector<ObjDrawItem> buckets[9];
+        for (int b = 0; b < 9; ++b) buckets[b].clear();
+
+        for (const auto& kv : world.chunks) {
+            float chX = kv.second.cx * float(World::ChunkSize) + 8.0f;
+            float chZ = kv.second.cz * float(World::ChunkSize) + 8.0f;
+            if (!frustum.SphereVisible({chX, 4.0f, chZ}, 24.0f)) continue;
+            for (const auto& o : kv.second.objs) {
+                float d2 = (o.x - ps.x)*(o.x - ps.x) + (o.z - ps.z)*(o.z - ps.z);
+                if (d2 > fogLim2) continue;
+                float rVis = (o.type == ObjType::Grass) ? 1.2f : (o.type == ObjType::Bush ? 2.0f : 6.0f);
+                if (o.type == ObjType::Grass && d2 > fogLim2 * 0.56f) continue;
+                if (!frustum.SphereVisible({o.x, o.y + rVis * 0.45f, o.z}, rVis)) continue;
+                buckets[int(o.type)].push_back({Mat4::TRS({o.x, o.y, o.z}, Quat::EulerDeg(0, o.rotY * kRad2Deg, o.shakeRot), {o.scale, o.scale, o.scale}), o.variant, d2});
+            }
+        }
+
+        // Pre-bind Objects Program frame uniforms ONCE per pass!
+        auto initObjFrame = [&]() {
             glUseProgram(shaders.object.prog);
-            shaders.object.SetM4("u_model", M);
             shaders.object.SetM4("u_vp", vp);
             shaders.object.SetM4("u_lightVP", lightVP);
             shaders.object.SetV3("u_camPos", camPos);
-            shaders.object.SetF1("u_hasTex", tex ? 1.0f : 0.0f);
             shaders.object.SetF1("u_useShadow", useShadows ? 1.0f : 0.0f);
             shaders.object.SetF1("u_shSize", float(shadowRes));
             shaders.object.SetF1("u_aces", useAces);
-            shaders.object.SetV4("u_tint", tint);
-            shaders.object.SetV3("u_emissive", emissive);
             shaders.object.SetV3("u_sunDir", weather.sunDir);
             shaders.object.SetV3("u_sunCol", weather.sunCol);
             shaders.object.SetV3("u_ambCol", weather.ambCol);
@@ -1135,36 +1256,130 @@ private:
             shaders.object.SetF1("u_fogNear", fogN);
             shaders.object.SetF1("u_fogFar", fogF);
             for (int i = 0; i < 4; ++i) {
-                char pn[16], pc[16]; std::snprintf(pn, 16, "u_pts[%d]", i); std::snprintf(pc, 16, "u_ptCols[%d]", i);
-                shaders.object.SetV4(pn, ptLights[i]); shaders.object.SetV3(pc, ptCols[i]);
+                shaders.object.SetV4(kPtsNames[i], ptLights[i]); shaders.object.SetV3(kPtColNames[i], ptCols[i]);
             }
-            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex ? tex : textures.white); shaders.object.SetI1("u_tex", 0);
-            glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, useShadows ? shadowTex : textures.white); shaders.object.SetI1("u_shadowMap", 1);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, useShadows ? shadowTex : textures.white);
+            shaders.object.SetI1("u_shadowMap", 1);
+            shaders.object.SetI1("u_tex", 0);
+        };
+        initObjFrame();
+
+        GLuint boundObjTex = 0xFFFFFFFFu;
+        Vec4 lastTint{-1,-1,-1,-1};
+        Vec3 lastEmiss{-1,-1,-1};
+        auto drawObjFast = [&](const GPUMesh& m, const Mat4& M, GLuint tex = 0, Vec4 tint = {1,1,1,1}, Vec3 emissive = {0,0,0}) {
+            GLuint t = tex ? tex : textures.white;
+            if (t != boundObjTex) {
+                boundObjTex = t;
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, t);
+                shaders.object.SetF1("u_hasTex", tex ? 1.0f : 0.0f);
+            }
+            if (tint.x != lastTint.x || tint.y != lastTint.y || tint.z != lastTint.z || tint.w != lastTint.w) {
+                lastTint = tint; shaders.object.SetV4("u_tint", tint);
+            }
+            if (emissive.x != lastEmiss.x || emissive.y != lastEmiss.y || emissive.z != lastEmiss.z) {
+                lastEmiss = emissive; shaders.object.SetV3("u_emissive", emissive);
+            }
+            shaders.object.SetM4("u_model", M);
+            m.Draw();
         };
 
-        // Opaque World Objects (with Rock, Bark & Cactus textures!)
-        for (const auto& kv : world.chunks) {
-            for (const auto& o : kv.second.objs) {
-                if ((o.x - ps.x)*(o.x - ps.x) + (o.z - ps.z)*(o.z - ps.z) > fogF * fogF + 400.0f) continue;
-                Mat4 M = Mat4::TRS({o.x, o.y, o.z}, Quat::EulerDeg(0, o.rotY * kRad2Deg, o.shakeRot), {o.scale, o.scale, o.scale});
-                if (o.type == ObjType::Tree) { bindObjProg(M, textures.barkTree); objMeshes.trunkTree.Draw(); }
-                else if (o.type == ObjType::Birch) { bindObjProg(M, textures.barkBirch); objMeshes.trunkBirch.Draw(); }
-                else if (o.type == ObjType::AutumnTree) { bindObjProg(M, textures.barkAutumn); objMeshes.trunkAutumn.Draw(); }
-                else if (o.type == ObjType::Pine) { bindObjProg(M, textures.barkPine); objMeshes.trunkPine.Draw(); }
-                else if (o.type == ObjType::Cactus) { bindObjProg(M); objMeshes.cactus[o.variant % 3].Draw(); }
-                else if (o.type == ObjType::Rock) { bindObjProg(M, textures.rock); objMeshes.rock.Draw(); }
-                else if (o.type == ObjType::Ore) { bindObjProg(M, textures.rock); objMeshes.ore.Draw(); }
-                else if (o.type == ObjType::Bush) { bindObjProg(M, textures.barkTree); objMeshes.bushWood.Draw(); bindObjProg(M); objMeshes.bushBerries.Draw(); }
+        // Opaque World Object Buckets
+        for (const auto& it : buckets[int(ObjType::Tree)])       drawObjFast(objMeshes.trunkTree, it.M, textures.barkTree);
+        for (const auto& it : buckets[int(ObjType::Birch)])      drawObjFast(objMeshes.trunkBirch, it.M, textures.barkBirch);
+        for (const auto& it : buckets[int(ObjType::AutumnTree)]) drawObjFast(objMeshes.trunkAutumn, it.M, textures.barkAutumn);
+        for (const auto& it : buckets[int(ObjType::Pine)])       drawObjFast(objMeshes.trunkPine, it.M, textures.barkPine);
+        for (const auto& it : buckets[int(ObjType::Rock)])       drawObjFast(objMeshes.rock, it.M, textures.rock);
+        for (const auto& it : buckets[int(ObjType::Ore)])        drawObjFast(objMeshes.ore, it.M, textures.rock);
+        for (const auto& it : buckets[int(ObjType::Cactus)])     drawObjFast(objMeshes.cactus[it.variant % 3], it.M, 0);
+        for (const auto& it : buckets[int(ObjType::Bush)]) {
+            drawObjFast(objMeshes.bushWood, it.M, textures.barkTree);
+            drawObjFast(objMeshes.bushBerries, it.M, 0);
+        }
+
+        // World Entities (Zombie, Sheep, Cow, Horse, Chicken)
+        entities.RenderAll(frustum, simNow, [&](const GPUMesh& m, const Mat4& M, const Vec4& tint) {
+            drawObjFast(m, M, 0, tint);
+        });
+
+        // Placed Objects (Boats, Tents, Campfires, Torches)
+        for (const auto& p : world.placed) {
+            if (!frustum.SphereVisible({p.x, p.y + 1.0f, p.z}, p.id == "perahu" ? 6.0f : 3.5f)) continue;
+            if (p.id == "perahu") {
+                Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
+                glDisable(GL_CULL_FACE);
+                drawObjFast(objMeshes.boatHull, M, textures.plank);
+                glEnable(GL_CULL_FACE);
+                float wDeg = (&p - world.placed.data() == ps.boatIdx) ? -boats.wheelAngle * kRad2Deg : 0;
+                Mat4 WM = M * Mat4::TRS({0, 1.83f, -0.68f}, Quat::EulerDeg(-15, 0, wDeg), {1,1,1});
+                drawObjFast(objMeshes.boatWheel, WM, 0);
+            } else if (p.id == "tenda") {
+                glDisable(GL_CULL_FACE);
+                drawObjFast(objMeshes.tentMesh, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}), 0);
+                glEnable(GL_CULL_FACE);
+            } else if (p.id == "obor") {
+                drawObjFast(objMeshes.torchBody, Mat4::TRS({p.x, p.y, p.z}, Quat::Identity(), {1,1,1}), textures.barkTree);
+            } else if (p.id == "api") {
+                drawObjFast(objMeshes.fireLogs, Mat4::TRS({p.x, p.y, p.z}, Quat::Identity(), {1,1,1}), textures.barkTree);
             }
         }
 
-        // Textured Wind-Swayed Foliage Canopies, Pine Boughs, Bush Leaves & Curved Grass Tufts
+        // Boy Character Hierarchy (hide in first person zoom)
+        if ((camPos - Vec3{ps.x, ps.y + 1.2f, ps.z}).Len() > 1.1f || !started) {
+            drawObjFast(boy.hipsM,    boy.boneWorld[B_HIPS]);
+            drawObjFast(boy.torsoM,   boy.boneWorld[B_SPINE]);
+            drawObjFast(boy.headM,    boy.boneWorld[B_HEAD]);
+            drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_L]);
+            drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_L]);
+            drawObjFast(boy.handM,    boy.handLWorld);
+            drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_R]);
+            drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_R]);
+            drawObjFast(boy.handM,    boy.handRWorld);
+            drawObjFast(boy.thighM,   boy.boneWorld[B_LEG_L]);
+            drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_L]);
+            drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_L]);
+            drawObjFast(boy.thighM,   boy.boneWorld[B_LEG_R]);
+            drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_R]);
+            drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_R]);
+            if (boy.heldMesh.vao) drawObjFast(boy.heldMesh, boy.handRWorld);
+        }
+
+        // Fishing Rod / Bobber / Fish / Grill visual render
+        if (fishing.rodVisible) {
+            Mat4 RM = boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(fishing.rodBasePitch, 0, 0), {1,1,1});
+            Vec3 tip = RM.TransformPoint({0, 1.9f, 0});
+            fishing.UpdateLineAndCamera(tip, camPos, camTarget, ps, world, 0);
+            drawObjFast(fishing.rodSegMesh, boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65,0,0), {0.03f, 2.0f, 0.03f}));
+        }
+        if (fishing.bobVisible) {
+            drawObjFast(fishing.bobberMesh, Mat4::TRS(fishing.bobPos, Quat::Identity(), {1,1,1}));
+        }
+        if (fishing.fishVisible) {
+            Mat4 FM = Mat4::TRS(fishing.fishPos, Quat::EulerDeg(fishing.fishRotDeg.x, fishing.fishRotDeg.y, fishing.fishRotDeg.z), {1,1,1});
+            drawObjFast(fishing.fishBodyMesh, FM);
+            drawObjFast(fishing.fishTailMesh, FM * Mat4::TRS({0,0,-0.25f}, Quat::EulerDeg(0, fishing.tailYawDeg, 0), {1,1,1}));
+        }
+        if (fishing.grillActive) {
+            Mat4 GM = Mat4::TRS(fishing.grillPos, Quat::EulerDeg(0, fishing.grillBaseYaw, 0), {1,1,1});
+            drawObjFast(fishing.spitPostMesh, GM * Mat4::TRS({0,0,0.42f}, Quat::Identity(), {1,1,1}));
+            drawObjFast(fishing.spitPostMesh, GM * Mat4::TRS({0,0,-0.42f}, Quat::Identity(), {1,1,1}));
+            Mat4 SpitM = GM * Mat4::TRS({0,0,0}, Quat::EulerDeg(0,0,fishing.grillRot), {1,1,1});
+            drawObjFast(fishing.spitStickMesh, SpitM);
+            drawObjFast(fishing.fishBodyMesh, SpitM, 0, fishing.grillTint, fishing.grillEmissive);
+        }
+
+        // Foliage Pass (Batched by Crown / Bush / Grass -> minimal texture/uniform state switches!)
         glDisable(GL_CULL_FACE);
         glUseProgram(shaders.foliage.prog);
         shaders.foliage.SetM4("u_vp", vp);
+        shaders.foliage.SetM4("u_lightVP", lightVP);
         shaders.foliage.SetV3("u_camPos", camPos);
-        shaders.foliage.SetF1("u_windAmp", gfx >= 3 ? (1.0f + 1.8f * weather.wind) : 0.0f);
+        shaders.foliage.SetF1("u_windAmp", gfx >= 2 ? (1.0f + 1.8f * weather.wind) : 0.0f);
         shaders.foliage.SetF1("u_windTime", simNow);
+        shaders.foliage.SetF1("u_useShadow", useShadows ? 1.0f : 0.0f);
+        shaders.foliage.SetF1("u_shSize", float(shadowRes));
         shaders.foliage.SetF1("u_aces", useAces);
         shaders.foliage.SetV3("u_sunDir", weather.sunDir);
         shaders.foliage.SetV3("u_sunCol", weather.sunCol);
@@ -1174,125 +1389,58 @@ private:
         shaders.foliage.SetV3("u_fogCol", weather.horCol);
         shaders.foliage.SetF1("u_fogNear", fogN);
         shaders.foliage.SetF1("u_fogFar", fogF);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, useShadows ? shadowTex : textures.white);
+        shaders.foliage.SetI1("u_shadowMap", 1);
         glActiveTexture(GL_TEXTURE0);
         shaders.foliage.SetI1("u_tex", 0);
 
-        for (const auto& kv : world.chunks) {
-            for (const auto& o : kv.second.objs) {
-                if ((o.x - ps.x)*(o.x - ps.x) + (o.z - ps.z)*(o.z - ps.z) > fogF * fogF + 400.0f) continue;
-                Mat4 M = Mat4::TRS({o.x, o.y, o.z}, Quat::EulerDeg(0, o.rotY * kRad2Deg, o.shakeRot), {o.scale, o.scale, o.scale});
-                shaders.foliage.SetM4("u_model", M);
-                if (o.type == ObjType::Tree) {
-                    shaders.foliage.SetF1("u_hasTex", 1.0f); glBindTexture(GL_TEXTURE_2D, textures.leaf);
-                    shaders.foliage.SetF1("u_swayHeight", 6.5f); objMeshes.crownTree.Draw();
-                } else if (o.type == ObjType::Birch) {
-                    shaders.foliage.SetF1("u_hasTex", 1.0f); glBindTexture(GL_TEXTURE_2D, textures.leaf);
-                    shaders.foliage.SetF1("u_swayHeight", 6.5f); objMeshes.crownBirch.Draw();
-                } else if (o.type == ObjType::AutumnTree) {
-                    shaders.foliage.SetF1("u_hasTex", 1.0f); glBindTexture(GL_TEXTURE_2D, textures.leaf);
-                    shaders.foliage.SetF1("u_swayHeight", 6.5f); objMeshes.crownAutumn.Draw();
-                } else if (o.type == ObjType::Pine) {
-                    shaders.foliage.SetF1("u_hasTex", 1.0f); glBindTexture(GL_TEXTURE_2D, textures.needle);
-                    shaders.foliage.SetF1("u_swayHeight", 7.0f); objMeshes.crownPine.Draw();
-                } else if (o.type == ObjType::Bush) {
-                    shaders.foliage.SetF1("u_hasTex", 1.0f); glBindTexture(GL_TEXTURE_2D, textures.bushLeaf);
-                    shaders.foliage.SetF1("u_swayHeight", 1.3f); objMeshes.bushLeaves.Draw();
-                } else if (o.type == ObjType::Grass) {
-                    shaders.foliage.SetF1("u_hasTex", 0.0f); glBindTexture(GL_TEXTURE_2D, textures.white);
-                    shaders.foliage.SetF1("u_swayHeight", 1.0f); objMeshes.grassMesh.Draw();
-                }
-            }
+        if (!buckets[int(ObjType::Tree)].empty() || !buckets[int(ObjType::Birch)].empty() || !buckets[int(ObjType::AutumnTree)].empty()) {
+            glBindTexture(GL_TEXTURE_2D, textures.leaf);
+            shaders.foliage.SetF1("u_hasTex", 1.0f); shaders.foliage.SetF1("u_swayHeight", 6.5f);
+            for (const auto& it : buckets[int(ObjType::Tree)])       { shaders.foliage.SetM4("u_model", it.M); objMeshes.crownTree.Draw(); }
+            for (const auto& it : buckets[int(ObjType::Birch)])      { shaders.foliage.SetM4("u_model", it.M); objMeshes.crownBirch.Draw(); }
+            for (const auto& it : buckets[int(ObjType::AutumnTree)]) { shaders.foliage.SetM4("u_model", it.M); objMeshes.crownAutumn.Draw(); }
         }
-        glEnable(GL_CULL_FACE);
+        if (!buckets[int(ObjType::Pine)].empty()) {
+            glBindTexture(GL_TEXTURE_2D, textures.needle);
+            shaders.foliage.SetF1("u_hasTex", 1.0f); shaders.foliage.SetF1("u_swayHeight", 7.0f);
+            for (const auto& it : buckets[int(ObjType::Pine)]) { shaders.foliage.SetM4("u_model", it.M); objMeshes.crownPine.Draw(); }
+        }
+        if (!buckets[int(ObjType::Bush)].empty()) {
+            glBindTexture(GL_TEXTURE_2D, textures.bushLeaf);
+            shaders.foliage.SetF1("u_hasTex", 1.0f); shaders.foliage.SetF1("u_swayHeight", 1.3f);
+            for (const auto& it : buckets[int(ObjType::Bush)]) { shaders.foliage.SetM4("u_model", it.M); objMeshes.bushLeaves.Draw(); }
+        }
+        if (!buckets[int(ObjType::Grass)].empty()) {
+            glBindTexture(GL_TEXTURE_2D, textures.white);
+            shaders.foliage.SetF1("u_hasTex", 0.0f); shaders.foliage.SetF1("u_swayHeight", 1.0f);
+            for (const auto& it : buckets[int(ObjType::Grass)]) { shaders.foliage.SetM4("u_model", it.M); objMeshes.grassMesh.Draw(); }
+        }
 
         // Falling trees
         for (const auto& f : world.falling) {
             Quat fallQ = Quat::AxisAngle({f.dir.y, 0, -f.dir.x}, f.angle) * Quat::EulerDeg(0, f.yaw, 0);
             Mat4 M = Mat4::TRS({f.pos.x, f.pos.y - (f.rest > 1.2f ? (f.rest - 1.2f)*0.6f : 0), f.pos.z}, fallQ, {f.scale, f.scale, f.scale});
-            if (f.type == ObjType::Pine) { bindObjProg(M, textures.barkPine); objMeshes.trunkPine.Draw(); }
-            else if (f.type == ObjType::Birch) { bindObjProg(M, textures.barkBirch); objMeshes.trunkBirch.Draw(); }
-            else if (f.type == ObjType::AutumnTree) { bindObjProg(M, textures.barkAutumn); objMeshes.trunkAutumn.Draw(); }
-            else { bindObjProg(M, textures.barkTree); objMeshes.trunkTree.Draw(); }
+            glEnable(GL_CULL_FACE);
+            initObjFrame(); boundObjTex = 0xFFFFFFFFu; lastTint = {-1,-1,-1,-1}; lastEmiss = {-1,-1,-1};
+            GLuint bt = f.type == ObjType::Pine ? textures.barkPine : f.type == ObjType::Birch ? textures.barkBirch : f.type == ObjType::AutumnTree ? textures.barkAutumn : textures.barkTree;
+            if (f.type == ObjType::Pine) drawObjFast(objMeshes.trunkPine, M, bt);
+            else if (f.type == ObjType::Birch) drawObjFast(objMeshes.trunkBirch, M, bt);
+            else if (f.type == ObjType::AutumnTree) drawObjFast(objMeshes.trunkAutumn, M, bt);
+            else drawObjFast(objMeshes.trunkTree, M, bt);
 
             glDisable(GL_CULL_FACE);
             glUseProgram(shaders.foliage.prog);
             shaders.foliage.SetM4("u_model", M);
-            shaders.foliage.SetF1("u_hasTex", 1.0f);
+            shaders.foliage.SetF1("u_hasTex", 1.0f); shaders.foliage.SetF1("u_swayHeight", 6.5f);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, f.type == ObjType::Pine ? textures.needle : textures.leaf);
             if (f.type == ObjType::Pine) objMeshes.crownPine.Draw();
             else if (f.type == ObjType::Birch) objMeshes.crownBirch.Draw();
             else if (f.type == ObjType::AutumnTree) objMeshes.crownAutumn.Draw();
             else objMeshes.crownTree.Draw();
-            glEnable(GL_CULL_FACE);
         }
-
-        // Placed Objects (Boats, Tents, Campfires, Torches)
-        for (const auto& p : world.placed) {
-            if (p.id == "perahu") {
-                Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
-                glDisable(GL_CULL_FACE);
-                bindObjProg(M, textures.plank); objMeshes.boatHull.Draw();
-                glEnable(GL_CULL_FACE);
-                float wDeg = (&p - world.placed.data() == ps.boatIdx) ? -boats.wheelAngle * kRad2Deg : 0;
-                Mat4 WM = M * Mat4::TRS({0, 1.83f, -0.68f}, Quat::EulerDeg(-15, 0, wDeg), {1,1,1});
-                bindObjProg(WM); objMeshes.boatWheel.Draw();
-            } else if (p.id == "tenda") {
-                glDisable(GL_CULL_FACE);
-                bindObjProg(Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}));
-                objMeshes.tentMesh.Draw();
-                glEnable(GL_CULL_FACE);
-            } else if (p.id == "obor") {
-                bindObjProg(Mat4::TRS({p.x, p.y, p.z}, Quat::Identity(), {1,1,1}), textures.barkTree); objMeshes.torchBody.Draw();
-            } else if (p.id == "api") {
-                bindObjProg(Mat4::TRS({p.x, p.y, p.z}, Quat::Identity(), {1,1,1}), textures.barkTree); objMeshes.fireLogs.Draw();
-            }
-        }
-
-        // Boy Character Hierarchy (hide in first person zoom)
-        if ((camPos - Vec3{ps.x, ps.y + 1.2f, ps.z}).Len() > 1.1f || !started) {
-            bindObjProg(boy.boneWorld[B_HIPS]);   boy.hipsM.Draw();
-            bindObjProg(boy.boneWorld[B_SPINE]);  boy.torsoM.Draw();
-            bindObjProg(boy.boneWorld[B_HEAD]);   boy.headM.Draw();
-            bindObjProg(boy.boneWorld[B_ARM_L]);  boy.upArmM.Draw();
-            bindObjProg(boy.boneWorld[B_FORE_L]); boy.foreArmM.Draw();
-            bindObjProg(boy.boneWorld[B_ARM_R]);  boy.upArmM.Draw();
-            bindObjProg(boy.boneWorld[B_FORE_R]); boy.foreArmM.Draw();
-            bindObjProg(boy.handRWorld);          boy.handM.Draw();
-            bindObjProg(boy.boneWorld[B_LEG_L]);  boy.thighM.Draw();
-            bindObjProg(boy.boneWorld[B_KNEE_L]); boy.shinM.Draw();
-            bindObjProg(boy.boneWorld[B_FOOT_L]); boy.footM.Draw();
-            bindObjProg(boy.boneWorld[B_LEG_R]);  boy.thighM.Draw();
-            bindObjProg(boy.boneWorld[B_KNEE_R]); boy.shinM.Draw();
-            bindObjProg(boy.boneWorld[B_FOOT_R]); boy.footM.Draw();
-            if (boy.heldMesh.vao) { bindObjProg(boy.handRWorld); boy.heldMesh.Draw(); }
-        }
-
-        // Fishing Rod / Bobber / Fish / Grill visual render
-        if (fishing.rodVisible) {
-            Mat4 RM = boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(fishing.rodBasePitch, 0, 0), {1,1,1});
-            Vec3 tip = RM.TransformPoint({0, 1.9f, 0});
-            fishing.UpdateLineAndCamera(tip, camPos, camTarget, ps, world, 0);
-            bindObjProg(boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65,0,0), {0.03f, 2.0f, 0.03f}));
-            fishing.rodSegMesh.Draw();
-        }
-        if (fishing.bobVisible) {
-            bindObjProg(Mat4::TRS(fishing.bobPos, Quat::Identity(), {1,1,1})); fishing.bobberMesh.Draw();
-        }
-        if (fishing.fishVisible) {
-            Mat4 FM = Mat4::TRS(fishing.fishPos, Quat::EulerDeg(fishing.fishRotDeg.x, fishing.fishRotDeg.y, fishing.fishRotDeg.z), {1,1,1});
-            bindObjProg(FM); fishing.fishBodyMesh.Draw();
-            bindObjProg(FM * Mat4::TRS({0,0,-0.25f}, Quat::EulerDeg(0, fishing.tailYawDeg, 0), {1,1,1}));
-            fishing.fishTailMesh.Draw();
-        }
-        if (fishing.grillActive) {
-            Mat4 GM = Mat4::TRS(fishing.grillPos, Quat::EulerDeg(0, fishing.grillBaseYaw, 0), {1,1,1});
-            bindObjProg(GM * Mat4::TRS({0,0,0.42f}, Quat::Identity(), {1,1,1})); fishing.spitPostMesh.Draw();
-            bindObjProg(GM * Mat4::TRS({0,0,-0.42f}, Quat::Identity(), {1,1,1})); fishing.spitPostMesh.Draw();
-            Mat4 SpitM = GM * Mat4::TRS({0,0,0}, Quat::EulerDeg(0,0,fishing.grillRot), {1,1,1});
-            bindObjProg(SpitM); fishing.spitStickMesh.Draw();
-            bindObjProg(SpitM, 0, fishing.grillTint, fishing.grillEmissive); fishing.fishBodyMesh.Draw();
-        }
+        glEnable(GL_CULL_FACE);
 
         // Soft multi-puff Clouds
         if (settings.cloud) {
@@ -1335,11 +1483,12 @@ private:
         glDisable(GL_CULL_FACE);
 
         // Cabin windows (translucent glass)
+        initObjFrame();
+        boundObjTex = 0xFFFFFFFFu; lastTint = {-1,-1,-1,-1}; lastEmiss = {-1,-1,-1};
         for (const auto& p : world.placed) {
             if (p.id == "perahu") {
                 Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
-                bindObjProg(M, 0, {1, 1, 1, 1});
-                objMeshes.boatGlass.Draw();
+                drawObjFast(objMeshes.boatGlass, M, 0, {1, 1, 1, 1});
             }
         }
 
@@ -1347,11 +1496,9 @@ private:
         if (!world.ghostId.empty()) {
             Vec4 gc = world.ghostValid ? Vec4{0.3f, 1.0f, 0.4f, 0.45f} : Vec4{1.0f, 0.3f, 0.3f, 0.45f};
             Mat4 GM = Mat4::TRS(world.ghostPos, Quat::EulerDeg(0, world.ghostRotY * kRad2Deg, 0), {1,1,1});
-            bindObjProg(GM, 0, gc);
-            if (world.ghostId == "tenda") objMeshes.tentMesh.Draw();
-            else if (world.ghostId == "perahu") objMeshes.boatHull.Draw();
-            else if (world.ghostId == "api") objMeshes.fireLogs.Draw();
-            else objMeshes.torchBody.Draw();
+            drawObjFast(world.ghostId == "tenda" ? objMeshes.tentMesh
+                        : world.ghostId == "perahu" ? objMeshes.boatHull
+                        : world.ghostId == "api" ? objMeshes.fireLogs : objMeshes.torchBody, GM, 0, gc);
         }
 
         Vec3 camRight = Cross({0, 1, 0}, (camTarget - camPos).Normalized()).Normalized();
@@ -1419,7 +1566,7 @@ private:
         glUseProgram(shaders.splashDrop.prog);
         shaders.splashDrop.SetF1("u_day", weather.dayLight);
         for (const auto& d : water.droplets) {
-            if (!d.active) continue;
+            if (!d.active || !frustum.SphereVisible(d.pos, 0.5f)) continue;
             float f = Clamp01(1.0f - d.age / d.life);
             float al = std::min(1.0f, f * 2.5f) * 0.92f;
             shaders.splashDrop.SetM4("u_mvp", vp * Mat4::TRS(d.pos, bQuat, {d.size * 2.2f, d.size * 2.2f, 1.0f}));
@@ -1428,19 +1575,21 @@ private:
         }
 
         glUseProgram(shaders.unlit.prog);
+        shaders.unlit.SetI1("u_tex", 0);
         // Item Drops
+        shaders.unlit.SetV4("u_tint", {1, 1, 1, 1});
         for (const auto& d : world.drops) {
+            if (!frustum.SphereVisible(d.pos, 0.8f)) continue;
             float bob = std::sin(simNow * 2.0f + d.ph) * 0.04f;
             Mat4 M = Mat4::TRS(d.pos + Vec3{0, 0.28f + bob, 0}, bQuat, {0.62f, 0.62f, 0.62f});
             shaders.unlit.SetM4("u_mvp", vp * M);
-            shaders.unlit.SetV4("u_tint", {1, 1, 1, 1});
-            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.GetIcon(d.id)); shaders.unlit.SetI1("u_tex", 0);
+            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.GetIcon(d.id));
             objMeshes.dropQuad.Draw();
         }
         // Zzz sprites while sleeping
         if (sleeping && ps.lieA > 0.9f && (ps.slt < 4.7f || (ps.slt > 6.0f && ps.slt < 6.8f)) && sleepTentIdx >= 0) {
             const auto& t = world.placed[sleepTentIdx];
-            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.zSprite); shaders.unlit.SetI1("u_tex", 0);
+            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.zSprite);
             for (int i = 0; i < 3; ++i) {
                 float k = std::fmod(simNow * 0.32f + i / 3.0f, 1.0f);
                 Vec3 zp{t.x - std::sin(t.ry) * 1.54f + std::sin(k * 5.0f + i) * 0.12f, t.y + 0.93f + k * 0.95f, t.z - std::cos(t.ry) * 1.54f};
@@ -1451,9 +1600,9 @@ private:
         }
         // Ground Rain Splashes (High & Ultra)
         if (gfx >= 2 && !weather.isSnow) {
-            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.rainSplash); shaders.unlit.SetI1("u_tex", 0);
+            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.rainSplash);
             for (const auto& rs : weather.rainSplashes) {
-                if (!rs.active) continue;
+                if (!rs.active || !frustum.SphereVisible(rs.pos, 0.8f)) continue;
                 float u = rs.t / 0.38f;
                 float sz = 0.22f + 0.72f * u;
                 shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS(rs.pos, Quat::EulerDeg(90, 0, 0), {sz, sz, 1}));
@@ -1462,8 +1611,9 @@ private:
             }
         }
         // Embers & Smoke
-        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.circleSoft); shaders.unlit.SetI1("u_tex", 0);
+        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.circleSoft);
         auto drawPart = [&](const Vec3& p, float sx, float sy, const Vec4& col) {
+            if (!frustum.SphereVisible(p, sx)) return;
             shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS(p, bQuat, {sx, sy, 1}));
             shaders.unlit.SetV4("u_tint", col);
             objMeshes.dropQuad.Draw();
@@ -1471,23 +1621,23 @@ private:
         for (const auto& e : world.embers) drawPart(e.pos, e.size, e.size, {e.col.x, e.col.y, e.col.z, 1.0f - e.age / e.life});
         for (const auto& s : world.smoke) { float sc = s.size * (0.5f + 1.2f * s.age / s.life); drawPart(s.pos, sc, sc, {s.col.x, s.col.y, s.col.z, 0.35f * (1.0f - s.age / s.life)}); }
 
-        // Rain streaks & Snowflakes (occluded inside tents!)
+        // Rain streaks & Snowflakes (occluded inside tents + frustum culled!)
         if (weather.K > 0.03f) {
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, weather.isSnow ? textures.snowTex : textures.rainTex);
-            shaders.unlit.SetI1("u_tex", 0);
             float qDens = gfx == 0 ? 0.35f : gfx == 1 ? 0.6f : gfx == 2 ? 0.85f : 1.0f;
             int maxP = int(weather.precip.size() * Clamp01(weather.K) * qDens);
             float rl = 0.35f + 0.65f * weather.dayLight + weather.flash * 0.8f;
             float w = weather.isSnow ? (0.14f + 0.02f * gfx) : (0.045f + 0.015f * gfx);
             float h = weather.isSnow ? w : (1.1f + 0.35f * gfx);
             Quat rainQ = bQuat * Quat::EulerDeg(0, 0, weather.isSnow ? 0.0f : -weather.wind * 14.0f);
+            shaders.unlit.SetV4("u_tint", weather.isSnow ? Vec4{rl, rl, rl * 1.02f, 0.92f}
+                                                         : Vec4{0.82f * rl, 0.90f * rl, 1.0f * rl, 0.82f});
             for (int i = 0; i < maxP; ++i) {
                 const auto& pr = weather.precip[i];
+                if (!frustum.SphereVisible(pr.pos, 1.2f)) continue;
                 if (world.TentCover(pr.pos.x, pr.pos.z) && pr.pos.y < ps.y + 3.2f) continue;
                 shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS(pr.pos, rainQ, {w, h, 1}));
-                shaders.unlit.SetV4("u_tint", weather.isSnow ? Vec4{rl, rl, rl * 1.02f, 0.92f}
-                                                             : Vec4{0.82f * rl, 0.90f * rl, 1.0f * rl, 0.82f});
                 objMeshes.dropQuad.Draw();
             }
         }

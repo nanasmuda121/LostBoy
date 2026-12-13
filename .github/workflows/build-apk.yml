@@ -31,32 +31,34 @@ jobs:
 
       - name: Build Android Release APK
         working-directory: android
-        run: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleRelease -PVERSION_CODE=$((100 + ${{ github.run_number }})) -PVERSION_NAME=1.5.${{ github.run_number }} --stacktrace
 
       - name: Prepare Release APK
         run: |
           mkdir -p build-output
-          cp android/app/build/outputs/apk/release/*.apk build-output/LostBoy-v1.4.0-release.apk
-          ls -lh build-output/LostBoy-v1.4.0-release.apk
+          cp android/app/build/outputs/apk/release/*.apk build-output/LostBoy-v1.5.${{ github.run_number }}-release.apk
+          cp build-output/LostBoy-v1.5.${{ github.run_number }}-release.apk build-output/LostBoy-release.apk
+          ls -lh build-output/
 
       - name: Upload APK to Actions Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: LostBoy-Release-APK
-          path: build-output/LostBoy-v1.4.0-release.apk
+          path: build-output/*.apk
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.${{ github.run_number }}
-          name: LostBoy v1.4.${{ github.run_number }} (Android APK)
+          tag_name: v1.5.${{ github.run_number }}
+          name: LostBoy v1.5.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Native C++17 + OpenGL ES 3.0 + OpenSL ES
-            - 20 selected Quaternius Universal Animation Library clips (CC0)
-            - Compressed custom LostBoy launcher icon
-          files: build-output/LostBoy-v1.4.0-release.apk
+            - Consistent release keystore + monotonic versionCode (`100 + run_number`) for in-place APK updates
+            - 60 FPS GPU & GLES3 optimizations (frustum culling, uniform caching, batched buckets, no 4x MSAA bottleneck)
+            - Sharp real shadows for Boy (all 14 bones + tool), Zombie, Sheep, Cow, Horse, Chicken & Trees
+            - Fixed punch/tool attack cooldown, fixed tent placement & auto grass clear, added Sneak & web animRig overlays
+          files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

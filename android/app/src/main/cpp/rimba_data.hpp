@@ -144,6 +144,11 @@ private:
         Add("besi", "Bijih Besi", ItemKind::Material);
         Add("beri", "Beri Hutan", ItemKind::Food, 9, 3);
         Add("kaktus", "Getah Kaktus", ItemKind::Food, 2, 22);
+        Add("dagingM", "Daging Mentah", ItemKind::Food, 10, -2);
+        Add("daging", "Daging Panggang", ItemKind::Food, 40, -2);
+        Add("wol", "Wol Domba", ItemKind::Material);
+        Add("kulit", "Kulit Sapi", ItemKind::Material);
+        Add("busuk", "Daging Busuk", ItemKind::Food, -12, -5);
         Add("kapak", "Kapak Batu", ItemKind::Tool, 0, 0, "axe", 3);
         Add("beliung", "Beliung Batu", ItemKind::Tool, 0, 0, "pick", 3);
         Add("pedang", "Pedang Batu", ItemKind::Tool, 0, 0, "sword", 6);
@@ -162,6 +167,7 @@ private:
         AddRecipe("obor", 2, {{"kayu", 1}, {"serat", 1}});
         AddRecipe("api", 1, {{"kayu", 5}, {"batu", 3}});
         AddRecipe("tenda", 1, {{"kayu", 6}, {"serat", 8}});
+        AddRecipe("daging", 1, {{"dagingM", 1}, {"kayu", 1}});
         AddRecipe("gelas", 1, {{"kayu", 2}, {"serat", 1}});
         AddRecipe("perahu", 1, {{"kayu", 20}, {"serat", 10}});
 

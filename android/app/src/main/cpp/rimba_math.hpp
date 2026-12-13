@@ -213,6 +213,38 @@ struct Mat4 {
     }
 };
 
+struct Frustum {
+    Vec4 planes[6]{}; // Left, Right, Bottom, Top, Near, Far (normalized)
+
+    static Frustum FromVP(const Mat4& m) {
+        Frustum f;
+        auto row = [&](int r) -> Vec4 {
+            return {m.m[0 * 4 + r], m.m[1 * 4 + r], m.m[2 * 4 + r], m.m[3 * 4 + r]};
+        };
+        Vec4 r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
+        auto add = [&](int idx, const Vec4& p) {
+            float l = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+            float inv = l > 1e-6f ? 1.0f / l : 1.0f;
+            f.planes[idx] = {p.x * inv, p.y * inv, p.z * inv, p.w * inv};
+        };
+        add(0, {r3.x + r0.x, r3.y + r0.y, r3.z + r0.z, r3.w + r0.w});
+        add(1, {r3.x - r0.x, r3.y - r0.y, r3.z - r0.z, r3.w - r0.w});
+        add(2, {r3.x + r1.x, r3.y + r1.y, r3.z + r1.z, r3.w + r1.w});
+        add(3, {r3.x - r1.x, r3.y - r1.y, r3.z - r1.z, r3.w - r1.w});
+        add(4, {r3.x + r2.x, r3.y + r2.y, r3.z + r2.z, r3.w + r2.w});
+        add(5, {r3.x - r2.x, r3.y - r2.y, r3.z - r2.z, r3.w - r2.w});
+        return f;
+    }
+
+    bool SphereVisible(const Vec3& c, float r) const {
+        for (int i = 0; i < 6; ++i) {
+            const Vec4& p = planes[i];
+            if (p.x * c.x + p.y * c.y + p.z * c.z + p.w < -r) return false;
+        }
+        return true;
+    }
+};
+
 struct Mulberry {
     uint32_t s;
     explicit Mulberry(uint32_t seed) : s(seed) {}

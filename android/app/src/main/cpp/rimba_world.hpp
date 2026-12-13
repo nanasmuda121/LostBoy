@@ -242,37 +242,56 @@ public:
         return std::max(0.0f, H(x, z));
     }
 
-    bool ValidPlacement(float x, float z, const std::string& id, float ry) const {
+    std::string PlacementFailReason(float x, float z, const std::string& id, float ry) const {
         if (id == "perahu") {
             float sy = std::sin(ry), cy = std::cos(ry);
             float along[6] = {-3.6f,-1.8f,0,1.8f,3.6f,4.8f};
-            for (float a : along) if (H(x + sy * a, z + cy * a) > -0.5f) return false;
+            for (float a : along) if (H(x + sy * a, z + cy * a) > -0.5f) return "Perahu harus diletakkan di air dalam";
             float side[2] = {-1.4f, 1.4f};
-            for (float sd : side) if (H(x + cy * sd, z - sy * sd) > -0.5f) return false;
-            for (const auto& p : placed) if ((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 64.0f) return false;
-            return true;
+            for (float sd : side) if (H(x + cy * sd, z - sy * sd) > -0.5f) return "Terlalu dekat daratan";
+            for (const auto& p : placed) if ((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 64.0f) return "Terlalu dekat bangunan lain";
+            return "";
         }
         float n = Footprint(id), hw = n * 0.45f;
         float pts[5][2] = {{0,0},{-hw,-hw},{hw,-hw},{-hw,hw},{hw,hw}};
         float mn = 1e9f, mx = -1e9f;
         for (auto& pt : pts) {
             float h = H(x + pt[0], z + pt[1]);
-            if (h < 0.5f) return false;
+            if (h < 0.35f) return "Terlalu dekat air";
             mn = std::min(mn, h); mx = std::max(mx, h);
         }
-        if (mx - mn > (id == "tenda" ? 1.2f : 0.55f)) return false;
-        float r = id == "tenda" ? 2.9f : 0.6f;
+        if (mx - mn > (id == "tenda" ? 1.55f : 0.70f)) return "Tanah terlalu miring";
+        float r = id == "tenda" ? 2.15f : 0.55f;
         for (const auto& kv : chunks) {
             for (const auto& o : kv.second.objs) {
-                if ((o.x - x)*(o.x - x) + (o.z - z)*(o.z - z) < (r + o.radius)*(r + o.radius)) return false;
+                if (o.radius <= 0.01f) continue; // Ignore non-blocking grass tufts
+                if ((o.x - x)*(o.x - x) + (o.z - z)*(o.z - z) < (r + o.radius)*(r + o.radius)) return "Terhalang pohon atau batu";
             }
         }
         for (const auto& p : placed) {
             if (p.id == "perahu") continue;
             float mm = (Footprint(p.id) + n) * 0.5f - 0.02f;
-            if (std::abs(p.x - x) < mm && std::abs(p.z - z) < mm) return false;
+            if (std::abs(p.x - x) < mm && std::abs(p.z - z) < mm) return "Terhalang bangunan lain";
         }
-        return true;
+        return "";
+    }
+
+    bool ValidPlacement(float x, float z, const std::string& id, float ry) const {
+        return PlacementFailReason(x, z, id, ry).empty();
+    }
+
+    void ClearGrassNear(float x, float z, float radius) {
+        float r2 = radius * radius;
+        for (auto& kv : chunks) {
+            auto& objs = kv.second.objs;
+            for (int i = int(objs.size()) - 1; i >= 0; --i) {
+                if (objs[i].type == ObjType::Grass &&
+                    (objs[i].x - x)*(objs[i].x - x) + (objs[i].z - z)*(objs[i].z - z) < r2) {
+                    removed.insert(objs[i].key);
+                    objs.erase(objs.begin() + i);
+                }
+            }
+        }
     }
 
     void UpdateGhost(const std::string& heldId, const Vec3& pos, const Vec2& fwd, float ry) {
@@ -368,7 +387,7 @@ private:
     void PopulateChunkObjects(Chunk& ch) {
         const GameData& gd = GameData::Get();
         float ox = ch.cx * ChunkSize, oz = ch.cz * ChunkSize;
-        for (int j = 0; j < 18; ++j) {
+        for (int j = 0; j < 15; ++j) {
             uint32_t cellSeed = seed ^ (uint32_t(ch.cx) * 73856093u) ^ (uint32_t(ch.cz) * 19349663u) ^ (uint32_t(j) * 83492791u);
             Mulberry mr(cellSeed);
             float lx = mr.Next() * ChunkSize, lz = mr.Next() * ChunkSize;
