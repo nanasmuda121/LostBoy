@@ -759,7 +759,7 @@ private:
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_ALPHA);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
         if (crossfadeRem > 0.0f && prevVidSlot >= 0) {
             float u = (crossfadeDur > 0.001f) ? (1.0f - crossfadeRem / crossfadeDur) : 1.0f;
