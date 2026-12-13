@@ -55,12 +55,11 @@ jobs:
           name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Quaternius UAL 1 + UAL 2 animations (`34` clips: Sneak/Crouch, 3-hit Punch combos, TreeChopping, Sword combos, Zombie Idle/Walk/Scratch, Consume)
-            - Custom rigged & GPU-skinned 3D models (`Zombie`, `Cow`, `Horse`, `Chicken`, plus playable `Boy` & `Girl`) and custom user 3D models (`knight_armor`, `autumn_sword`, `stillson_axe`, `pickaxe`, `fishing_rod`, `tenda_camping_25m`)
-            - Full Boat Hull, Deck, Hatch, Cabin Wall, Mast & Multi-Point Water/Obstacle/Boat Collision
-            - Minecraft-style 36-Slot Inventory (`9` Hotbar + `27` Bag + `4` Armor Slots + Stack Cursor & `÷2`/`x1` Split Modes) & Shaped `2x2` + `3x3` Crafting Table (`Meja Kerja` + Interactive Recipe Book)
-            - Fixed Tent Respawn (`bedSpawn` instant save & doorway respawn), fixed Horse Riding pose, Zombie sunlight burn & tree/tent shade shelter
-            - Web Lucide SVG HUD buttons (`UIIcons.bin`) + Floating Dynamic Analog Joystick + Full 3D Diving Mechanic
+            - Redesigned 2-Tab Minecraft Stone & Oak Inventory (`TAS` + `BUAT / MEJA KERJA`) with Live 2D Boy/Girl Paper-Doll, working cursor/slot quick actions, Ghost Pattern Blueprint Preview, and smooth drag-vs-tap scrollable `Buku Resep`, `Pengaturan`, and `Daftar Dunia`
+            - Solid Collision & Walkable Tops on Rocks, Ore, Berry Bushes, Tents (walls, flaps, roof), Torches & Workbenches plus radial `PushOut` anti-stuck
+            - Redesigned "99 Nights" Oscillating Needle-Tap Fishing Minigame with realistic whip Cast, yank/crank Struggle, & fixed character visibility + corrected `stillson_axe` forward blade orientation
+            - Realistic First-Person (`1P / Orang Pertama`) Camera Mode: hands, held tools & fishing rod remain visible and looking down shows legs, armor greaves & boots
+            - Thermal & Battery Optimization (60 FPS frame cap, eliminated per-frame flash disk reads, adaptive `res` scaling, culled shadow/grass draw distance) + automatic dropped item despawn after 1 in-game day
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

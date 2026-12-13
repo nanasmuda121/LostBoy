@@ -53,6 +53,7 @@ public:
     AnimPose curPose;
     Mat4 rootWorld = Mat4::Identity();
     Mat4 skinMats[16]{};
+    Mat4 fpsSkinMats[16]{};
     Mat4 boneWorld[B_COUNT]{};
     Mat4 handLWorld = Mat4::Identity();
     Mat4 handRWorld = Mat4::Identity();
@@ -204,7 +205,7 @@ public:
             mb.AddBox(Mat4::TRS({0,0.04f,0.42f}, Quat::EulerDeg(78,0,0), {0.075f,0.10f,0.075f}), HexColor(0x281c16));
         } else if (id == "kapak") {
             mb.AddCylinder({0,-0.02f,0.08f}, {0,0.1f,1}, 0.68f, 0.026f, 0.022f, 7, wood);
-            mb.AddBox(Mat4::TRS({0,0.09f,0.58f}, Quat::Identity(), {0.032f,0.22f,0.18f}), HexColor(0x9a9aa8));
+            mb.AddBox(Mat4::TRS({0,-0.09f,0.58f}, Quat::Identity(), {0.032f,0.22f,0.18f}), HexColor(0x9a9aa8));
         } else if (id == "beliung") {
             mb.AddCylinder({0,-0.02f,0.08f}, {0,0.1f,1}, 0.74f, 0.026f, 0.022f, 7, wood);
             mb.AddBox(Mat4::TRS({0,0.04f,0.68f}, Quat::Identity(), {0.36f,0.06f,0.07f}), HexColor(0x9a9aa8));
@@ -239,8 +240,10 @@ public:
     void ResetAnim() { swingT = hitT = jumpT = sitEnterT = sitExitT = ld = 0; wasAir = false; anim.Reset(); }
 
     void UpdateAnimation(PlayerState& s, const World& world, float dt, float now, bool busy,
-                         float boatWheelAngle, bool rodOverride, bool rodTwoHand, bool rodLegs,
-                         const Quat& olArmR, const Quat& olForeR, const Quat& olArmL, const Quat& olForeL, float olKneeDeg) {
+                         float boatWheelAngle, bool rodOverride, bool rodTwoHand, bool rodLegs, bool rodSpinePose,
+                         const Quat& olSpine, const Quat& olArmR, const Quat& olForeR,
+                         const Quat& olArmL, const Quat& olForeL, float olKneeDeg,
+                         bool firstPerson = false, float camPitch = 0.0f) {
         if (swingT > 0) swingT = std::max(0.0f, swingT - dt);
         if (hitT > 0) hitT = std::max(0.0f, hitT - dt);
         if (jumpT > 0) jumpT = std::max(0.0f, jumpT - dt);
@@ -421,6 +424,7 @@ public:
 
         // Fishing rod / Leap / Show bone overlay
         if (rodOverride) {
+            if (rodSpinePose) curPose.rot[B_SPINE] = curPose.rot[B_SPINE] * olSpine;
             curPose.rot[B_ARM_R] = olArmR;
             curPose.rot[B_FORE_R] = olForeR;
             if (rodTwoHand) { curPose.rot[B_ARM_L] = olArmL; curPose.rot[B_FORE_L] = olForeL; }
@@ -429,6 +433,33 @@ public:
                 curPose.rot[B_LEG_R] = Quat::EulerDeg(-olKneeDeg * 0.6f, 0, -2.0f);
                 curPose.rot[B_KNEE_L] = Quat::EulerDeg(olKneeDeg, 0, 0);
                 curPose.rot[B_KNEE_R] = Quat::EulerDeg(olKneeDeg, 0, 0);
+            }
+        }
+
+        // First-person realistic view: keep arms/tools visible & pitch-responsive, avoid chest clipping when looking down at legs/feet
+        if (firstPerson && s.sl <= 0.0f && s.hp > 0.0f) {
+            float pitchDeg = Clamp(camPitch * kRad2Deg, -45.0f, 65.0f);
+            float lookDown = Clamp01((camPitch - 0.15f) / 0.85f);
+            if (lookDown > 0.0f) {
+                curPose.rot[B_SPINE] = curPose.rot[B_SPINE] * Quat::EulerDeg(-9.0f * lookDown, 0, 0);
+            }
+            if (s.boatIdx < 0 && !s.sw && swingT <= 0.0f) {
+                float bob = std::sin(s.wk) * Clamp01(sp) * 4.5f + std::sin(now * 1.9f) * 1.5f;
+                float armTilt = Clamp(pitchDeg * 0.42f, -24.0f, 22.0f);
+                if (rodOverride) {
+                    curPose.rot[B_ARM_R] = curPose.rot[B_ARM_R] * Quat::EulerDeg(armTilt * 0.65f, 0, 0);
+                    if (rodTwoHand) curPose.rot[B_ARM_L] = curPose.rot[B_ARM_L] * Quat::EulerDeg(armTilt * 0.65f, 0, 0);
+                } else if (hasHeld) {
+                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-32.0f + bob + armTilt, 10.0f, -8.0f);
+                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-64.0f + bob * 0.4f, 0, 0);
+                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-20.0f - bob * 0.6f + armTilt * 0.4f, -8.0f, 8.0f);
+                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-56.0f, 0, 0);
+                } else {
+                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-22.0f + bob + armTilt * 0.55f, 8.0f, -8.0f);
+                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-60.0f + bob * 0.3f, 0, 0);
+                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-22.0f - bob + armTilt * 0.55f, -8.0f, 8.0f);
+                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-60.0f - bob * 0.3f, 0, 0);
+                }
             }
         }
 
@@ -466,8 +497,11 @@ public:
             for (int b = 0; b < B_COUNT; ++b) {
                 boneWorld[b] = rootWorld * lb[b];
                 skinMats[b]  = lb[b] * Mat4::Translate(-pv[b]);
+                fpsSkinMats[b] = skinMats[b];
             }
-            for (int b = B_COUNT; b < 16; ++b) skinMats[b] = Mat4::Identity();
+            for (int b = B_COUNT; b < 16; ++b) { skinMats[b] = Mat4::Identity(); fpsSkinMats[b] = Mat4::Identity(); }
+            // In FPS mode, collapse ONLY the head cleanly inside upper chest so arms/tools/legs/feet stay 100% visible!
+            fpsSkinMats[B_HEAD] = lb[B_SPINE] * Mat4::Translate({0.0f, -0.22f, -0.14f}) * Mat4::Scale({0.001f, 0.001f, 0.001f}) * Mat4::Translate(-pv[B_HEAD]);
             handLWorld = boneWorld[B_FORE_L] * Mat4::Translate(pm.handL - pv[B_FORE_L]);
             handRWorld = boneWorld[B_FORE_R] * Mat4::Translate(pm.handR - pv[B_FORE_R]);
         } else {

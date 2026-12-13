@@ -32,7 +32,7 @@ struct WorldDrop {
     std::string id;
     int n = 1;
     Vec3 pos, vel;
-    float age = 0, pd = 0.5f, ph = 0;
+    float age = 0, gameAge = 0, pd = 0.5f, ph = 0;
     bool fullNotified = false;
 };
 
@@ -117,19 +117,55 @@ public:
         return -1e9f;
     }
 
+    static float ObjectTopSurface(const WorldObject& o, float x, float z) {
+        if (o.type != ObjType::Rock && o.type != ObjType::Ore && o.type != ObjType::Bush) return -1e9f;
+        float dx = x - o.x, dz = z - o.z;
+        float r = o.radius * (o.type == ObjType::Bush ? 1.0f : 0.96f) * o.scale + 0.26f;
+        float d2 = dx * dx + dz * dz;
+        if (d2 > r * r) return -1e9f;
+        float t = std::sqrt(d2) / std::max(0.05f, r);
+        float peak = (o.type == ObjType::Ore ? 1.12f : (o.type == ObjType::Rock ? 1.06f : 0.98f)) * o.scale;
+        return o.y + peak * (1.0f - 0.36f * t * t);
+    }
+
+    static float TentRoofY(const PlacedObj& p, float locX, float locZ) {
+        if (locZ < -2.35f || locZ > 2.35f || std::abs(locX) > 1.88f) return -1e9f;
+        return p.y + 2.08f * (1.0f - 0.56f * std::min(1.0f, std::abs(locX) / 1.88f));
+    }
+
     float Ground(float x, float z, float curY) const {
         float h = H(x, z);
         float dk = BoatDeck(x, z);
-        if (dk > -1e8f && curY >= dk - 0.95f) return std::max(h, dk);
-        // Cabin roof walkable surface if jumping/falling onto cabin roof
+        if (dk > -1e8f && curY >= dk - 0.95f) h = std::max(h, dk);
+        // Solid walkable tops on rocks, ore nodes, and berry bushes (prevents sinking inside when jumping on top)
+        int cx0 = int(std::floor(x / ChunkSize)), cz0 = int(std::floor(z / ChunkSize));
+        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+            auto it = chunks.find(ChunkKey(cx0 + dx, cz0 + dz));
+            if (it == chunks.end()) continue;
+            for (const auto& o : it->second.objs) {
+                float surf = ObjectTopSurface(o, x, z);
+                if (surf > -1e8f && curY >= surf - 0.52f) h = std::max(h, surf);
+            }
+        }
         for (const auto& p : placed) {
-            if (p.id != "perahu") continue;
             float sy = std::sin(p.ry), cy = std::cos(p.ry);
             float dx = x - p.x, dz = z - p.z;
             float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
-            float roofY = p.y + 2.71f;
-            if (std::abs(locX) < 1.18f && locZ > -2.55f && locZ < 0.08f && curY >= roofY - 0.45f) {
-                h = std::max(h, roofY);
+            if (p.id == "perahu") {
+                float roofY = p.y + 2.71f;
+                if (std::abs(locX) < 1.18f && locZ > -2.55f && locZ < 0.08f && curY >= roofY - 0.45f) {
+                    h = std::max(h, roofY);
+                }
+            } else if (p.id == "meja_kerja") {
+                float topY = p.y + 0.98f;
+                if (std::abs(locX) < 0.74f && std::abs(locZ) < 0.74f && curY >= topY - 0.46f) {
+                    h = std::max(h, topY);
+                }
+            } else if (p.id == "tenda") {
+                float roofY = TentRoofY(p, locX, locZ);
+                if (roofY > -1e8f && curY >= roofY - 0.46f) {
+                    h = std::max(h, roofY);
+                }
             }
         }
         return h;
@@ -256,28 +292,37 @@ public:
             if (it == chunks.end()) continue;
             for (const auto& o : it->second.objs) {
                 if (o.radius <= 0.01f) continue;
-                float r = o.radius + 0.32f;
-                if ((nx - o.x)*(nx - o.x) + (nz - o.z)*(nz - o.z) < r * r) {
-                    const ObjDef& def = GameData::Get().objects.at(int(o.type));
-                    if (y < o.y + def.height * o.scale) return false;
+                float surf = ObjectTopSurface(o, nx, nz);
+                if (surf > -1e8f) {
+                    if (y < surf - 0.36f) return false;
+                } else {
+                    float r = o.radius + 0.32f;
+                    if ((nx - o.x)*(nx - o.x) + (nz - o.z)*(nz - o.z) < r * r) {
+                        const ObjDef& def = GameData::Get().objects.at(int(o.type));
+                        if (y < o.y + def.height * o.scale) return false;
+                    }
                 }
             }
         }
         for (const auto& p : placed) {
             if (p.id == "api") {
-                if ((nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.7f * 0.7f) return false;
+                if ((nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.72f * 0.72f && y < p.y + 0.75f) return false;
+            } else if (p.id == "obor") {
+                if ((nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.30f * 0.30f && y < p.y + 1.35f) return false;
             } else if (p.id == "meja_kerja") {
                 float sy = std::sin(p.ry), cy = std::cos(p.ry);
                 float dx = nx - p.x, dz = nz - p.z;
                 float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
-                if (std::abs(locX) < 0.76f && std::abs(locZ) < 0.76f && y < p.y + 0.96f) return false;
+                if (std::abs(locX) < 0.78f && std::abs(locZ) < 0.78f && y < p.y + 0.82f) return false;
             } else if (p.id == "tenda") {
                 float sy = std::sin(p.ry), cy = std::cos(p.ry);
                 float dx = nx - p.x, dz = nz - p.z;
                 float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
-                if (y < p.y + 1.85f && locZ > -2.1f && locZ < 1.25f) {
-                    if (std::abs(locX) > 1.38f && std::abs(locX) < 2.02f) return false; // tent side canvas walls
-                    if (locZ < -1.55f && std::abs(locX) < 2.02f) return false; // rear wall
+                float roofY = TentRoofY(p, locX, locZ);
+                if (roofY > -1e8f && y < roofY - 0.25f) {
+                    if (locZ >= -2.35f && locZ <= 1.85f && std::abs(locX) >= 1.28f && std::abs(locX) <= 2.02f) return false; // side walls
+                    if (locZ >= -2.42f && locZ <= -1.62f && std::abs(locX) <= 2.02f) return false; // back wall
+                    if (locZ >= 1.45f && locZ <= 2.35f && std::abs(locX) >= 0.86f && std::abs(locX) <= 2.02f) return false; // front side flaps
                 }
             } else if (p.id == "perahu") {
                 float sy = std::sin(p.ry), cy = std::cos(p.ry);
@@ -289,9 +334,7 @@ public:
                     if (std::abs(locX) <= bm + 0.34f && y < p.y + 2.45f) {
                         bool onDeckHeight = (y >= p.y + 0.62f);
                         bool insideCockpit = (std::abs(locX) < bm * 0.78f && locZ > -3.02f && locZ < 4.02f);
-                        // Outer hull & gunwale railing block both external swimmers and edge clipping (unless jumping above gunwale!)
                         if (!onDeckHeight || (!insideCockpit && y < gunY - 0.05f)) return false;
-                        // Solid deck features: cabin side walls, front console/windshield, bow mast, forward hatch
                         if (locZ >= -2.42f && locZ <= -0.18f && std::abs(locX) >= 0.62f && std::abs(locX) <= 1.02f) return false;
                         if (locZ >= -0.78f && locZ <= -0.14f && std::abs(locX) <= 0.96f) return false;
                         if (std::abs(locX) < 0.56f && locZ > 0.28f && locZ < 1.32f && y < p.y + 0.96f) return false;
@@ -301,6 +344,69 @@ public:
             }
         }
         return true;
+    }
+
+    // Emergency radial push-out so player can never become trapped inside an obstacle or placement
+    void PushOut(float& x, float& z, float y) const {
+        for (int pass = 0; pass < 2; ++pass) {
+            int cx0 = int(std::floor(x / ChunkSize)), cz0 = int(std::floor(z / ChunkSize));
+            for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+                auto it = chunks.find(ChunkKey(cx0 + dx, cz0 + dz));
+                if (it == chunks.end()) continue;
+                for (const auto& o : it->second.objs) {
+                    if (o.radius <= 0.01f) continue;
+                    float surf = ObjectTopSurface(o, x, z);
+                    if (surf > -1e8f && y >= surf - 0.36f) continue;
+                    const ObjDef& def = GameData::Get().objects.at(int(o.type));
+                    if (surf <= -1e8f && y >= o.y + def.height * o.scale) continue;
+                    float r = (surf > -1e8f) ? (o.radius * (o.type == ObjType::Bush ? 1.0f : 0.96f) * o.scale + 0.28f)
+                                             : (o.radius + 0.34f);
+                    float ox = x - o.x, oz = z - o.z;
+                    float d2 = ox * ox + oz * oz;
+                    if (d2 < r * r) {
+                        float d = std::sqrt(d2);
+                        if (d < 0.001f) { ox = 1.0f; oz = 0.0f; d = 1.0f; }
+                        float push = (r + 0.03f) / d;
+                        x = o.x + ox * push;
+                        z = o.z + oz * push;
+                    }
+                }
+            }
+            for (const auto& p : placed) {
+                if (p.id == "api" || p.id == "obor" || p.id == "meja_kerja") {
+                    float minR = (p.id == "api") ? 0.75f : (p.id == "obor" ? 0.33f : 0.86f);
+                    float maxH = (p.id == "api") ? 0.75f : (p.id == "obor" ? 1.35f : 0.82f);
+                    if (y >= p.y + maxH) continue;
+                    float ox = x - p.x, oz = z - p.z;
+                    float d2 = ox * ox + oz * oz;
+                    if (d2 < minR * minR) {
+                        float d = std::sqrt(d2);
+                        if (d < 0.001f) { ox = 0.0f; oz = 1.0f; d = 1.0f; }
+                        x = p.x + ox * (minR + 0.03f) / d;
+                        z = p.z + oz * (minR + 0.03f) / d;
+                    }
+                } else if (p.id == "tenda") {
+                    float sy = std::sin(p.ry), cy = std::cos(p.ry);
+                    float dx = x - p.x, dz = z - p.z;
+                    float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+                    float roofY = TentRoofY(p, locX, locZ);
+                    if (roofY > -1e8f && y < roofY - 0.25f) {
+                        bool inSide = (locZ >= -2.35f && locZ <= 1.85f && std::abs(locX) >= 1.28f && std::abs(locX) <= 2.02f);
+                        bool inBack = (locZ >= -2.42f && locZ <= -1.62f && std::abs(locX) <= 2.02f);
+                        bool inFlap = (locZ >= 1.45f && locZ <= 2.35f && std::abs(locX) >= 0.86f && std::abs(locX) <= 2.02f);
+                        if (inSide || inBack || inFlap) {
+                            if (inBack && locZ > -1.85f && std::abs(locX) < 1.25f) locZ = -1.60f;
+                            else if (inBack) locZ = -2.46f;
+                            else if (inFlap && std::abs(locX) < 1.10f) locX = (locX >= 0 ? 0.82f : -0.82f);
+                            else if (inSide && std::abs(locX) < 1.45f) locX = (locX >= 0 ? 1.24f : -1.24f);
+                            else locX = (locX >= 0 ? 2.06f : -2.06f);
+                            x = p.x + locX * cy + locZ * sy;
+                            z = p.z - locX * sy + locZ * cy;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     bool IsBoatClear(int selfIdx, float bx, float bz, float bry, float boatY, std::string& outReason) const {
@@ -402,7 +508,7 @@ public:
     void SpawnDrop(const std::string& id, int n, const Vec3& pos, const Vec3& vel, float pd = 0.5f) {
         if (n <= 0) return;
         if (drops.size() >= 120) drops.erase(drops.begin());
-        drops.push_back({id, n, pos, vel, 0.0f, pd, rng.Next() * kTau, false});
+        drops.push_back({id, n, pos, vel, 0.0f, 0.0f, pd, rng.Next() * kTau, false});
     }
 
     static float Footprint(const std::string& id) { return id == "tenda" ? 5.0f : 1.0f; }

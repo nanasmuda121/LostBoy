@@ -20,6 +20,12 @@ public:
     bool grillFlipHint = false, grillLiftHint = false;
     float timeScale = 1.0f, shake = 0, camBlend = 0;
 
+    // "99 Nights" oscillating needle-tap fishing state
+    float needlePos = 0.5f, needleDir = 1.0f, needleSpeed = 0.92f;
+    float zoneStart = 0.34f, zoneEnd = 0.62f;
+    float catchProgress = 0.25f, strain = 0.0f, pullAnimT = 0.0f, feedbackT = 0.0f;
+    int hitFeedback = 0, outVib = 0;
+
     // Visual meshes
     GPUMesh rodSegMesh, bobberMesh, fishBodyMesh, fishTailMesh, lineMesh, shadeMesh, spitStickMesh, spitPostMesh;
     bool rodVisible = false, bobVisible = false, fishVisible = false, lineVisible = false, shadeVisible = false;
@@ -27,8 +33,8 @@ public:
     float tailYawDeg = 0;
     float rodJointAng[5]{}, rodBasePitch = 0, rodBaseYaw = 0;
     Vec3 rodTipPos{};
-    bool hasRodPose = false, twoHand = false, legPose = false;
-    Quat poseArmR = Quat::Identity(), poseForeR = Quat::Identity(), poseArmL = Quat::Identity(), poseForeL = Quat::Identity();
+    bool hasRodPose = false, twoHand = false, legPose = false, spinePose = false;
+    Quat poseSpine = Quat::Identity(), poseArmR = Quat::Identity(), poseForeR = Quat::Identity(), poseArmL = Quat::Identity(), poseForeL = Quat::Identity();
     float poseKneeDeg = 0;
 
     // Grilling visual state
@@ -61,7 +67,45 @@ public:
     void Reset(const std::string& msg) {
         state = State::Idle; fightActive = false; timeScale = 1.0f;
         bobVisible = fishVisible = lineVisible = shadeVisible = false;
+        needlePos = 0.5f; catchProgress = 0.0f; strain = 0.0f; pullAnimT = 0.0f; hitFeedback = 0; feedbackT = 0.0f;
         infoText = msg;
+    }
+
+    // "99 Nights" needle-tap reel strike during Fight state
+    void TapFight(const PlayerState& ps, WaterSystem& water, const Boats& boats, RimbaAudio& audio, std::string& toast) {
+        if (state != State::Fight || !fightActive) return;
+        bool hit = (needlePos >= zoneStart - 0.028f && needlePos <= zoneEnd + 0.028f);
+        if (hit) {
+            float mid = (zoneStart + zoneEnd) * 0.5f;
+            float halfW = std::max(0.04f, (zoneEnd - zoneStart) * 0.5f);
+            bool perfect = std::abs(needlePos - mid) <= halfW * 0.38f;
+            float gain = Clamp(0.24f + (curRod.tier - 1) * 0.055f - std::min(0.11f, fWeight * 0.0014f), 0.14f, 0.34f);
+            if (perfect) { gain *= 1.32f; infoText = "TEPAT SEMPURNA! Ikan tertarik!"; }
+            else { infoText = "BAGUS! Tarik terus!"; }
+            catchProgress = std::min(1.0f, catchProgress + gain);
+            strain = std::max(0.0f, strain - 0.22f);
+            fD = std::max(1.3f, fD - std::max(1.1f, fD * gain * 1.15f));
+            pullAnimT = 0.44f; rodKick = 0.85f; shake = 0.26f; outVib = 25;
+            hitFeedback = 1; feedbackT = 0.38f;
+            audio.Play("reel");
+            water.Splash(fishPos.x, fishPos.z, 0.35f, boats.waveTime);
+            // Move target zone to a fresh segment along the bar
+            float w = zoneEnd - zoneStart;
+            float cand = 0.07f + rng.Next() * (0.86f - w);
+            if (std::abs(cand - zoneStart) < 0.15f) {
+                cand = (zoneStart < 0.45f) ? std::min(0.88f - w, zoneStart + 0.24f) : std::max(0.07f, zoneStart - 0.24f);
+            }
+            zoneStart = cand; zoneEnd = cand + w;
+        } else {
+            catchProgress = std::max(0.0f, catchProgress - 0.08f);
+            float penalty = (curSpecies.id == "hiu" && curRod.tier < 3) ? 0.34f : 0.24f;
+            strain = std::min(1.0f, strain + penalty);
+            fD = std::min(curRod.castDist + 8.0f, fD + 1.0f);
+            hitFeedback = -1; feedbackT = 0.38f; outVib = 45;
+            infoText = "Meleset! Tunggu jarum masuk zona hijau!";
+            audio.Play("hit");
+        }
+        (void)ps; (void)toast;
     }
 
     void Press(const std::string& heldRodId, const PlayerState& ps, const World& world,
@@ -148,8 +192,10 @@ public:
     void Step(float dt, float now, PlayerState& ps, World& world, WaterSystem& water, Boats& boats,
               Inventory& inv, RimbaAudio& audio, bool inLeft, bool inRight, bool inReel, bool busy,
               std::string& toast, float& outFov) {
-        hasRodPose = false; twoHand = false; legPose = false;
+        hasRodPose = false; twoHand = false; legPose = false; spinePose = false;
+        poseSpine = Quat::Identity();
         outFov = 65.0f;
+        (void)inLeft; (void)inRight; (void)inReel; (void)busy;
 
         if (grillActive) {
             if (grillFireIdx < 0 || grillFireIdx >= int(world.placed.size()) || world.placed[grillFireIdx].isOut) {
@@ -189,16 +235,22 @@ public:
         t += dt;
 
         float e = 0.85f, bend = 0.06f, side = 0.0f, yo = 0.0f;
+        if (feedbackT > 0.0f) feedbackT = std::max(0.0f, feedbackT - dt);
+        if (pullAnimT > 0.0f) pullAnimT = std::max(0.0f, pullAnimT - dt);
         if (state == State::Cast) {
-            float k = t / 0.9f;
-            e = k < 0.35f ? Lerp(0.85f, 1.45f, Smooth(k / 0.35f)) : Lerp(1.45f, 0.5f, Smooth(Clamp01((k - 0.35f) / 0.3f)));
-            bend = k < 0.4f ? -0.25f : 0.35f * (1.0f - k);
+            float k = Clamp01(t / 0.92f);
+            float upK = Smooth(Clamp01(k / 0.38f));
+            float whp = Smooth(Clamp01((k - 0.38f) / 0.30f));
+            e = k < 0.38f ? Lerp(0.75f, 1.52f, upK) : Lerp(1.52f, 0.56f, whp);
+            bend = k < 0.38f ? -0.32f * upK : 0.42f * std::sin(whp * kPi) + 0.08f;
+            yo = k < 0.38f ? -0.22f * upK : Lerp(-0.22f, 0.0f, whp);
         } else if (state == State::Wait || state == State::Bite) {
-            e = 0.55f;
+            e = state == State::Bite ? 0.62f + std::sin(now * 24.0f) * 0.06f : 0.58f + std::sin(now * 2.1f) * 0.025f;
+            bend = state == State::Bite ? 0.48f + std::max(0.0f, std::sin(now * 22.0f)) * 0.25f : 0.10f;
         } else if (state == State::Fight) {
-            FightStep(dt, now, ps, world, water, boats, audio, inLeft, inRight, inReel, e, bend, side, yo, toast);
+            FightStep(dt, now, ps, world, water, boats, audio, e, bend, side, yo, toast);
         } else if (state == State::Leap) {
-            float D = 0.7f + std::min(0.5f, std::max(0.0f, leapDist - 2.5f) * 0.07f);
+            float D = 0.72f + std::min(0.5f, std::max(0.0f, leapDist - 2.5f) * 0.07f);
             float k = std::min(1.0f, t / D), a = Smooth(Clamp01(k / 0.25f)), b = Smooth(Clamp01((k - 0.62f) / 0.38f)), ey = Smooth(k);
             bool big = fWeight > 60.0f, mid = fWeight > 12.0f;
             timeScale = k < 0.14f ? 0.65f : k < 0.8f ? 0.24f : 0.6f;
@@ -216,7 +268,8 @@ public:
             tailYawDeg = std::sin(now * 38.0f) * (0.9f - 0.4f * b) * kRad2Deg;
             outFov = Lerp(65.0f, 52.0f, std::sin(std::min(1.0f, k * 1.8f) * kPi * 0.5f) * (1.0f - b));
 
-            hasRodPose = true; twoHand = true; legPose = true;
+            hasRodPose = true; twoHand = true; legPose = true; spinePose = true;
+            poseSpine = Quat::EulerDeg(Lerp(-18.0f, 8.0f, b), 0, 0);
             poseArmR = Quat::EulerDeg(Lerp(Lerp(-46, -123, a), -72, b), 0, -8);
             poseForeR = Quat::EulerDeg(Lerp(-20, -40, b), 0, 0);
             poseArmL = Quat::EulerDeg(Lerp(Lerp(-34, -112, a), -72, b), 0, 8);
@@ -234,7 +287,8 @@ public:
             bool big = fWeight > 60.0f, mid = fWeight > 12.0f;
             float lift = Smooth(Clamp01(t / 0.45f)), bo = std::sin(t * 7.0f) * std::exp(-t * 2.5f);
             e = 0.3f; bend = 0.0f;
-            hasRodPose = true; twoHand = true; legPose = true;
+            hasRodPose = true; twoHand = true; legPose = true; spinePose = true;
+            poseSpine = Quat::EulerDeg(-6.0f + bo * 4.0f, 0, 0);
             if (big) {
                 Vec3 c0 = Vec3{ps.x, ps.y, ps.z} + Quat::EulerDeg(0, ps.ry * kRad2Deg, 0).Rotate({0.2f, 0, 1.9f});
                 c0.y = std::max(world.Ground(c0.x, c0.z, c0.y), -0.35f) + 0.18f * fishScale;
@@ -258,13 +312,57 @@ public:
 
         if (state != State::Leap && state != State::Show) {
             hasRodPose = true;
-            twoHand = (state == State::Fight);
-            float sw = state == State::Idle ? std::sin(now * 1.7f) * 0.05f + std::sin(ps.wk * 0.5f) * 0.14f * std::min(1.0f, ps.mv) : 0;
-            poseArmR = Quat::EulerDeg((-0.75f - std::max(0.0f, e - 0.85f) * 0.6f + sw) * kRad2Deg, 0, -3.0f);
-            poseForeR = Quat::EulerDeg((-0.85f + sw * 0.6f) * kRad2Deg, 0, 0);
-            if (twoHand) {
-                poseArmL = Quat::EulerDeg(-40.0f, 0, 14.0f);
-                poseForeL = Quat::EulerDeg(-63.0f, 0, 0);
+            if (state == State::Cast) {
+                float k = Clamp01(t / 0.92f);
+                float upK = Smooth(Clamp01(k / 0.38f));
+                float whp = Smooth(Clamp01((k - 0.38f) / 0.30f));
+                float setK = Smooth(Clamp01((k - 0.68f) / 0.24f));
+                spinePose = true;
+                if (k < 0.38f) {
+                    poseSpine = Quat::EulerDeg(Lerp(0.0f, -12.0f, upK), Lerp(0.0f, 22.0f, upK), 0);
+                    poseArmR  = Quat::EulerDeg(Lerp(-40.0f, -146.0f, upK), Lerp(0.0f, 10.0f, upK), -6.0f);
+                    poseForeR = Quat::EulerDeg(Lerp(-52.0f, -26.0f, upK), 0, 0);
+                    poseArmL  = Quat::EulerDeg(Lerp(-8.0f, -42.0f, upK), 0, 12.0f);
+                    poseForeL = Quat::EulerDeg(Lerp(-14.0f, -55.0f, upK), 0, 0);
+                    twoHand = true;
+                } else if (k < 0.68f) {
+                    poseSpine = Quat::EulerDeg(Lerp(-12.0f, 18.0f, whp), Lerp(22.0f, -16.0f, whp), 0);
+                    poseArmR  = Quat::EulerDeg(Lerp(-146.0f, -58.0f, whp), Lerp(10.0f, -4.0f, whp), -4.0f);
+                    poseForeR = Quat::EulerDeg(Lerp(-26.0f, -66.0f, whp), 0, 0);
+                    poseArmL  = Quat::EulerDeg(Lerp(-42.0f, -24.0f, whp), 0, 14.0f);
+                    poseForeL = Quat::EulerDeg(Lerp(-55.0f, -72.0f, whp), 0, 0);
+                    twoHand = true;
+                } else {
+                    poseSpine = Quat::EulerDeg(Lerp(18.0f, 3.0f, setK), Lerp(-16.0f, 0.0f, setK), 0);
+                    poseArmR  = Quat::EulerDeg(Lerp(-58.0f, -44.0f, setK), 0, -4.0f);
+                    poseForeR = Quat::EulerDeg(Lerp(-66.0f, -56.0f, setK), 0, 0);
+                    poseArmL  = Quat::EulerDeg(Lerp(-24.0f, -36.0f, setK), 0, 14.0f);
+                    poseForeL = Quat::EulerDeg(Lerp(-72.0f, -68.0f, setK), 0, 0);
+                    twoHand = true;
+                }
+            } else if (state == State::Fight) {
+                twoHand = true; legPose = true; spinePose = true;
+                float yank = std::sin(Clamp01(pullAnimT / 0.44f) * kPi);
+                float crank = t * 14.0f;
+                poseSpine = Quat::EulerDeg(-13.0f - yank * 13.0f, fFd * (fRun ? -10.0f : -4.0f), fFd * -5.0f);
+                poseArmR  = Quat::EulerDeg(-58.0f - yank * 34.0f - std::max(0.0f, e - 0.85f) * 28.0f, fFd * 6.0f, -6.0f);
+                poseForeR = Quat::EulerDeg(-64.0f + yank * 18.0f, 0, 0);
+                poseArmL  = Quat::EulerDeg(-46.0f - yank * 18.0f + std::sin(crank) * (5.0f + yank * 7.0f), 10.0f, 15.0f);
+                poseForeL = Quat::EulerDeg(-76.0f + std::cos(crank) * (8.0f + yank * 10.0f), 0, 0);
+                poseKneeDeg = 28.0f + yank * 12.0f;
+            } else if (state == State::Wait || state == State::Bite) {
+                twoHand = true; spinePose = true;
+                float tw = (state == State::Bite) ? std::sin(now * 26.0f) * 7.0f : std::sin(now * 2.0f) * 2.0f;
+                poseSpine = Quat::EulerDeg(state == State::Bite ? 10.0f : 3.0f, 0, 0);
+                poseArmR  = Quat::EulerDeg(-45.0f + tw, 2.0f, -4.0f);
+                poseForeR = Quat::EulerDeg(-56.0f - tw * 0.6f, 0, 0);
+                poseArmL  = Quat::EulerDeg(-36.0f + tw * 0.4f, 8.0f, 14.0f);
+                poseForeL = Quat::EulerDeg(-70.0f, 0, 0);
+            } else {
+                // Idle carrying fishing rod
+                float sw = std::sin(now * 1.7f) * 2.5f + std::sin(ps.wk * 0.5f) * 9.0f * std::min(1.0f, ps.mv);
+                poseArmR = Quat::EulerDeg(-38.0f + sw, 4.0f, -5.0f);
+                poseForeR = Quat::EulerDeg(-54.0f + sw * 0.5f, 0, 0);
             }
         }
 
@@ -345,9 +443,9 @@ private:
     RodDef curRod{};
     FishSpecies curSpecies{};
     Vec2 bx{};
-    float t = 0, biteT = 5.0f, rodKick = 0, splT = 0, reelT = 0, fTimeAccum = 0;
-    float fWeight = 1, fF = 1, fS = 1, fS0 = 1, fD = 5, fA0 = 0, fA = 0, fFd = 1, fTn = 0.25f;
-    float fModeT = 2, fBt = 0, fLt = 0, fJt = 0;
+    float t = 0, biteT = 5.0f, rodKick = 0, splT = 0, fTimeAccum = 0;
+    float fWeight = 1, fD = 5, fA0 = 0, fA = 0, fFd = 1, fTn = 0.25f;
+    float fModeT = 2, fJt = 0;
     float fPx = 0, fPz = 0;
     bool fRun = true;
     float leapDist = 3, fishScale = 1, leapStartRy = 0;
@@ -393,70 +491,59 @@ private:
         float dx = bx.x - ps.x, dz = bx.y - ps.z;
         fD = std::max(3.5f, std::sqrt(dx * dx + dz * dz));
         fA0 = std::atan2(dx, dz); fA = 0; fFd = rng.Next() < 0.5f ? -1.0f : 1.0f;
-        fF = fWeight <= 5.0f ? 2.2f + fWeight * 0.45f : fWeight <= 30.0f ? 4.45f + (fWeight - 5.0f) * 0.25f : 10.7f + (fWeight - 30.0f) * 0.09f;
-        fS = fS0 = std::max(14.0f, std::min(75.0f, 12.0f + fWeight * 0.5f));
         fTn = 0.28f; fRun = true; fModeT = 1.6f + rng.Next() * 1.4f;
-        fBt = 0; fLt = 0; fJt = 0;
+        fJt = 0;
         fPx = ps.x; fPz = ps.z;
 
+        // "99 Nights" oscillating needle-tap setup
+        float w = Clamp(0.32f + (curRod.tier - 1) * 0.055f - std::min(0.16f, fWeight * 0.0022f), 0.15f, 0.38f);
+        zoneStart = 0.10f + rng.Next() * (0.80f - w);
+        zoneEnd = zoneStart + w;
+        needlePos = 0.08f; needleDir = 1.0f;
+        needleSpeed = Clamp(0.76f + fWeight * 0.0085f - (curRod.tier - 1) * 0.10f, 0.70f, 1.55f);
+        catchProgress = 0.26f; strain = 0.0f; pullAnimT = 0.0f; hitFeedback = 0; feedbackT = 0.0f;
+
         state = State::Fight; fightActive = true; t = 0;
-        fishName = curSpecies.name + (fWeight > 20.0f ? " Besar!" : "");
-        infoText = curSpecies.name + " menyambar! Jangan sampai putus!";
+        char fb[64];
+        std::snprintf(fb, sizeof(fb), "%s ~%.1f kg", curSpecies.name.c_str(), fWeight);
+        fishName = fb;
+        infoText = "TAP TARIK saat jarum di zona HIJAU!";
+        directionText = "Tunggu jarum di zona hijau -> TARIK!";
         audio.Play("splash");
     }
 
     void FightStep(float dt, float now, PlayerState& ps, const World& world, WaterSystem& water, Boats& boats,
-                   RimbaAudio& audio, bool inL, bool inR, bool inReel,
-                   float& e, float& bend, float& side, float& yo, std::string& toast) {
+                   RimbaAudio& audio, float& e, float& bend, float& side, float& yo, std::string& toast) {
         fModeT -= dt;
         if (fModeT <= 0.0f) {
             fRun = !fRun;
-            if (fRun) { fFd = rng.Next() < 0.5f ? -1.0f : 1.0f; fModeT = 1.2f + rng.Next() * 1.8f; if (rng.Next() < 0.45f) fJt = 0.9f; }
-            else fModeT = 0.9f + rng.Next() * 1.1f;
+            if (fRun) { fFd = rng.Next() < 0.5f ? -1.0f : 1.0f; fModeT = 1.1f + rng.Next() * 1.5f; if (rng.Next() < 0.45f) fJt = 0.9f; }
+            else fModeT = 0.8f + rng.Next() * 1.0f;
         }
-        bool tired = fS <= 0.01f;
-        bool run = fRun && !tired;
-        float kDrag = (inL && fFd > 0) || (inR && fFd < 0) ? 1.0f : ((inL && fFd < 0) || (inR && fFd > 0) ? -0.45f : 0.0f);
-        float pull = (run ? fF * (1.0f - 0.5f * kDrag) : fF * 0.22f);
+        bool run = fRun;
+        // Oscillating needle glides cleanly across [0..1]
+        needlePos += needleDir * needleSpeed * dt;
+        if (needlePos >= 1.0f) { needlePos = 1.0f; needleDir = -1.0f; }
+        else if (needlePos <= 0.0f) { needlePos = 0.0f; needleDir = 1.0f; }
 
-        if (inReel) {
-            float gain = curRod.reelSpeed * (tired ? 1.55f : run ? 0.35f : 1.05f);
-            fD = std::max(0.8f, fD - gain * dt);
-            fTn += (run ? 0.68f : 0.24f) * (fF / std::max(2.0f, curRod.capacity)) * dt;
-            reelT -= dt;
-            if (reelT <= 0.0f) { reelT = 0.12f; audio.Play("reel"); }
-        } else {
-            fTn += ((pull / std::max(2.0f, curRod.capacity)) * 0.45f - 0.32f) * dt;
-        }
-        if (run) {
-            fD += 1.4f * (fF / std::max(3.0f, curRod.capacity)) * dt;
-            fA += fFd * (0.55f + fWeight * 0.002f) * dt / std::max(2.5f, fD * 0.25f);
-            fS = std::max(0.0f, fS - (1.8f + (inReel ? 1.4f : 0.0f) + kDrag * 1.5f) * dt);
-        } else {
-            fS = std::min(fS0, fS + dt * 0.6f);
-        }
+        catchProgress = std::max(0.0f, catchProgress - 0.024f * dt);
+        float passiveStrain = (curSpecies.id == "hiu" && curRod.tier < 3) ? 0.095f : 0.042f;
+        strain = std::min(1.0f, strain + passiveStrain * dt);
 
-        fTn = Clamp(fTn, 0.0f, 1.15f);
-        tension = Clamp01(fTn);
-        fishStamina = Clamp01(fS / fS0);
+        fTn = Clamp(0.28f + strain * 0.72f + (pullAnimT > 0.0f ? 0.18f : 0.0f), 0.0f, 1.15f);
+        tension = Clamp01(strain);
+        fishStamina = 1.0f - catchProgress;
         distance = fD;
 
-        if (fTn >= 0.84f) {
-            fBt += dt;
-            if (fBt > 0.75f || fTn >= 1.0f) {
-                rodKick = 1.0f; audio.Play("snap");
-                Reset(curSpecies.id == "hiu" && curRod.tier < 3 ? "Tali putus! Hiu butuh pancing T3" : "Tali putus!");
-                return;
-            }
-        } else fBt = std::max(0.0f, fBt - dt);
+        if (strain >= 1.0f) {
+            rodKick = 1.0f; audio.Play("snap"); outVib = 65;
+            Reset(curSpecies.id == "hiu" && curRod.tier < 3 ? "Tali putus! Hiu butuh pancing T3" : "Ikan lepas! Terlalu tegang!");
+            return;
+        }
 
-        if (fTn < 0.07f) {
-            fLt += dt;
-            if (fLt > 2.6f) { Reset("Ikan lepas dari kail..."); audio.Play("splash"); return; }
-        } else fLt = 0.0f;
-
-        if (fD > curRod.castDist + 18.0f) { rodKick = 1.0f; audio.Play("snap"); Reset("Tali habis, putus!"); return; }
-
+        if (run) {
+            fA += fFd * (0.55f + fWeight * 0.002f) * dt / std::max(2.5f, fD * 0.25f);
+        }
         if (ps.boatIdx < 0) { ps.x = fPx; ps.z = fPz; }
         float ang = fA0 + fA;
         float fx = ps.x + std::sin(ang) * fD, fz = ps.z + std::cos(ang) * fD;
@@ -479,23 +566,24 @@ private:
         shadeScale = {curSpecies.length * fishScale * 0.4f, 1.0f, curSpecies.length * fishScale * 0.95f};
 
         splT -= dt;
-        if (splT <= 0.0f && run && fD < 14.0f) {
+        if (splT <= 0.0f && (run || pullAnimT > 0.0f) && fD < 14.0f) {
             splT = 0.35f;
             water.Ring(fx, fz, 0.3f, 1.5f + fishScale, 0.9f, 0.4f);
             if (rng.Next() < 0.35f) water.Splash(fx, fz, 0.3f, boats.waveTime);
         }
 
-        bend = 0.1f + std::min(fTn, 1.15f) * 1.5f * (curRod.tier == 1 ? 1.15f : curRod.tier == 2 ? 1.0f : 0.8f);
+        float yank = std::sin(Clamp01(pullAnimT / 0.44f) * kPi);
+        bend = 0.25f + (strain * 0.65f + catchProgress * 0.35f + yank * 0.45f) * (curRod.tier == 1 ? 1.15f : curRod.tier == 2 ? 1.0f : 0.8f);
         side = fFd * (run ? 0.18f : 0.05f);
-        e = 0.95f + std::min(fTn, 1.0f) * 0.25f;
+        e = 0.92f + strain * 0.18f + yank * 0.32f;
         yo = -fFd * 0.12f * (run ? 1.0f : 0.0f);
 
-        directionText = run ? (fFd < 0 ? "Ikan lari KIRI, tahan ▶" : "Ikan lari KANAN, tahan ◀") : "Ikan lelah, GULUNG!";
-        if (fD < 5.0f) { char fb[64]; std::snprintf(fb, sizeof(fb), "%s ~%.1f kg", curSpecies.name.c_str(), fWeight); fishName = fb; }
+        bool inZone = (needlePos >= zoneStart - 0.028f && needlePos <= zoneEnd + 0.028f);
+        directionText = inZone ? "TARIK SEKARANG!" : "Tunggu jarum masuk zona hijau...";
 
-        if (fD < 1.6f || (-0.35f - world.H(fx, fz)) < 0.15f) {
+        if (catchProgress >= 1.0f || fD < 1.35f) {
             leapDist = fD; leapStart = fishPos; leapStartRy = hd;
-            state = State::Leap; t = 0; fightActive = false; shadeVisible = false; shake = 0.3f;
+            state = State::Leap; t = 0; fightActive = false; shadeVisible = false; shake = 0.35f;
             bool ok = false;
             Inventory& inv = *activeInvPtr;
             ok = inv.FreeRoom(curSpecies.id) > 0;

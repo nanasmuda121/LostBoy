@@ -41,6 +41,8 @@ struct UIEvents {
     std::function<void()> onDismount;
     std::function<void()> onGrillFlip;
     std::function<void()> onGrillLift;
+    std::function<void()> onFishTap;
+    std::function<void()> onToggleFps;
     std::function<void()> onCloseBag;
     std::function<bool()> onNearCraftTable;
 };
@@ -139,10 +141,16 @@ public:
 
     // Bag / Minecraft Craft state
     bool craft3x3 = false;
-    bool recipeBook = false;
+    bool uiCraftView = false;
+    int recipeFilter = 0; // 0 = Semua, 1 = Siap, 2 = Alat/Zirah
+    std::string previewRecipeId = "meja_kerja";
     int selSlot = -1;
     int mcSplitMode = 0; // 0 = Semua, 1 = /2, 2 = x1
     Vec2 lastPtrPos{390, 220};
+    bool inScrollBuild = false;
+    float scrollClipY0 = 0.0f, scrollClipY1 = 9999.0f;
+    std::vector<WorldEntry> cachedWorlds;
+    bool worldListDirty = true;
 
     FontAtlas font;
     UIEvents ev;
@@ -295,6 +303,7 @@ public:
         } else if (ap.role == R_SLIDER && ap.sliderId >= 0) {
             UpdateSliderDrag(ap.sliderId, x, S);
         } else if (ap.role == R_SCROLL) {
+            if (!ap.moved && std::hypot(x - ap.sx, y - ap.sy) > 6.5f) ap.moved = true;
             scrollY = Clamp(scrollY - (y - ap.ly), 0.0f, std::max(0.0f, maxScroll));
         }
         ap.lx = x; ap.ly = y;
@@ -303,7 +312,8 @@ public:
     void OnPointerUp(int pid, Boats& boats) {
         auto it = ptrs.find(pid);
         if (it == ptrs.end()) return;
-        PtrRole r = it->second.role;
+        ActivePtr ap = it->second;
+        PtrRole r = ap.role;
         ptrs.erase(it);
         if (r == R_JOY) { joyActive = false; joyX = joyY = 0; }
         else if (r == R_ACT) { actHeld = false; aimHeld = false; actBtnOff = {0,0}; if (ev.onActionUp) ev.onActionUp(); }
@@ -312,6 +322,13 @@ public:
         else if (r == R_FISH_L) leftHeld = false;
         else if (r == R_FISH_R) rightHeld = false;
         else if (r == R_FISH_G) reelHeld = false;
+        else if (r == R_SCROLL) {
+            if (!ap.moved && ap.sliderId >= 0 && ap.sliderId < int(hitboxes.size())) {
+                if (audioPtr) audioPtr->Play("ui");
+                auto fn = hitboxes[ap.sliderId].onClick;
+                if (fn) fn();
+            }
+        }
         else if (r == R_CAM) RefreshCamPointers();
     }
 
@@ -380,8 +397,19 @@ private:
     GLuint quadVao = 0, quadVbo = 0, quadEbo = 0;
     Vec2 actBtnOff{0, 0}, jmpBtnOff{0, 0};
 
-    struct HitBox { float x, y, w, h; std::function<void()> onClick; };
+    struct HitBox { float x, y, w, h; std::function<void()> onClick; bool inScroll = false; };
     std::vector<HitBox> hitboxes;
+
+    void PushHit(float x, float y, float w, float h, std::function<void()> onClick) {
+        if (inScrollBuild) {
+            float y0 = std::max(y, scrollClipY0);
+            float y1 = std::min(y + h, scrollClipY1);
+            if (y1 <= y0) return;
+            hitboxes.push_back({x, y0, w, y1 - y0, std::move(onClick), true});
+        } else {
+            hitboxes.push_back({x, y, w, h, std::move(onClick), false});
+        }
+    }
 
     struct SliderHit { int id; float x, y, w, h, minV, maxV; };
     std::vector<SliderHit> sliders;
@@ -454,7 +482,7 @@ private:
                  const std::string& label, const Vec4& bg, const Vec4& fg, float fontSize, std::function<void()> onClick) {
         DrawBox(sh, tx, x, y, w, h, bg, CDark());
         DrawText(sh, tx, label, x + w * 0.5f, y + (h - fontSize * 1.15f) * 0.5f, fontSize, fg, 1);
-        hitboxes.push_back({x, y, w, h, std::move(onClick)});
+        PushHit(x, y, w, h, std::move(onClick));
     }
 
     // ---- Shared HUD Geometry (1:1 matching web style.css in 440p space!) ----
@@ -568,20 +596,25 @@ private:
             DrawText(sh, tx, feedMsg, virtW * 0.5f, safeT + 46.0f, 14.5f, CGold(), 1);
         }
 
-        // Top-right utility buttons (Bag, Craft, Pause) (#tr)
+        // Top-right utility buttons (1P/3P, Bag, Craft, Pause) (#tr)
         float ux = virtW - safeR - 10.0f - 46.0f, uy = safeT + 8.0f;
         auto drawUtil = [&](float x, const char* ic, const Vec4& bg, std::function<void()> cb) {
             DrawBox(sh, tx, x, uy, 46.0f, 46.0f, bg, CGold());
             DrawRect(sh, tx.GetUIIcon(ic), x + 8.0f, uy + 8.0f, 30.0f, 30.0f, {1,1,1,1});
-            hitboxes.push_back({x, uy, 46.0f, 46.0f, std::move(cb)});
+            PushHit(x, uy, 46.0f, 46.0f, std::move(cb));
         };
+        bool is1pNow = int(std::round(S.zoom)) >= 3;
         drawUtil(ux, "gear", CWood(), [&]() { screen = Screen::Pause; });
         drawUtil(ux - 52.0f, "craft", CAmber(), [&]() {
             craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
-            recipeBook = true; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+            uiCraftView = true; selSlot = -1; scrollY = 0; screen = Screen::Bag;
         });
         drawUtil(ux - 104.0f, "bag", CPanel(), [&]() {
-            craft3x3 = false; recipeBook = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+            craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
+            uiCraftView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+        });
+        drawUtil(ux - 156.0f, "eye", is1pNow ? HexColor(0x289098) : CPanel(), [&]() {
+            if (ev.onToggleFps) ev.onToggleFps();
         });
 
         // Bottom Hotbar (#hb) — 9 Minecraft slots
@@ -660,33 +693,52 @@ private:
             }
         }
 
-        // Fishing & Grill HUD
-        if (fishing.state != FishingSystem::State::Idle && !fishing.infoText.empty()) {
-            float iw = 310.0f, ix = (virtW - iw) * 0.5f, iy = safeT + 66.0f;
+        // Fishing & Grill HUD ("99 Nights" Oscillating Needle-Tap Bar!)
+        if (fishing.state != FishingSystem::State::Idle && !fishing.infoText.empty() && !fishing.fightActive) {
+            float iw = 320.0f, ix = (virtW - iw) * 0.5f, iy = safeT + 56.0f;
             DrawBox(sh, tx, ix, iy, iw, 28.0f, {0.04f,0.09f,0.15f,0.85f}, CGold());
             DrawText(sh, tx, fishing.infoText, virtW * 0.5f, iy + 6.0f, 12.5f, CCream(), 1);
         }
         if (fishing.fightActive) {
-            float pw = 320.0f, px = (virtW - pw) * 0.5f, py = safeT + 100.0f;
-            DrawBox(sh, tx, px, py, pw, 94.0f, {0.04f,0.09f,0.15f,0.88f}, CGold());
-            DrawText(sh, tx, fishing.fishName, px + 10.0f, py + 7.0f, 13.0f, CGold());
-            DrawBox(sh, tx, px + 10.0f, py + 30.0f, pw - 20.0f, 12.0f, HexColor(0x1f2b36), CSlot());
-            float tn = Clamp01(fishing.tension);
-            Vec4 tCol = tn > 0.78f ? CRed() : tn > 0.5f ? CAmber() : HexColor(0x4aa3f0);
-            DrawRect(sh, tx.white, px + 10.0f, py + 30.0f, (pw - 20.0f) * tn, 12.0f, tCol);
-            DrawRect(sh, tx.white, px + 10.0f + (pw - 20.0f) * 0.84f, py + 27.0f, 3.0f, 18.0f, {1,1,1,0.85f});
-            DrawBox(sh, tx, px + 10.0f, py + 50.0f, pw - 20.0f, 9.0f, HexColor(0x1f2b36), CSlot());
-            DrawRect(sh, tx.white, px + 10.0f, py + 50.0f, (pw - 20.0f) * Clamp01(fishing.fishStamina), 9.0f, HexColor(0xf2993a));
-            DrawText(sh, tx, fishing.directionText, px + 10.0f, py + 68.0f, 12.0f, CCream());
+            float pw = 360.0f, px = (virtW - pw) * 0.5f, py = safeT + 56.0f;
+            Vec4 flashBorder = fishing.feedbackT > 0.0f
+                ? (fishing.hitFeedback > 0 ? CGreen() : CRed()) : CGold();
+            DrawBox(sh, tx, px, py, pw, 102.0f, {0.04f,0.09f,0.15f,0.92f}, flashBorder);
+            DrawText(sh, tx, fishing.fishName, px + 12.0f, py + 7.0f, 13.0f, CGold());
             char db[24]; std::snprintf(db, sizeof(db), "%.1fm", fishing.distance);
-            DrawText(sh, tx, db, px + pw - 10.0f, py + 68.0f, 12.0f, CCream(), 2);
+            DrawText(sh, tx, db, px + pw - 12.0f, py + 7.0f, 12.0f, CCream(), 2);
 
-            DrawBox(sh, tx, safeL + 22, virtH - safeB - 98, 74, 74, leftHeld ? HexColor(0x4aa3f0) : HexColor(0x2c6fb0), CGold(), true);
-            DrawText(sh, tx, "◀", safeL + 59, virtH - safeB - 72, 20, CCream(), 1);
-            DrawBox(sh, tx, safeL + 108, virtH - safeB - 98, 74, 74, rightHeld ? HexColor(0x4aa3f0) : HexColor(0x2c6fb0), CGold(), true);
-            DrawText(sh, tx, "▶", safeL + 145, virtH - safeB - 72, 20, CCream(), 1);
-            DrawBox(sh, tx, virtW - safeR - 116, virtH - safeB - 118, 92, 92, reelHeld ? HexColor(0x55c46e) : HexColor(0x2f9a4a), CGold(), true);
-            DrawText(sh, tx, "GULUNG", virtW - safeR - 70, virtH - safeB - 80, 14, CCream(), 1);
+            // Oscillating Needle Track Bar
+            float bx0 = px + 14.0f, bw = pw - 28.0f, by0 = py + 29.0f, bh = 24.0f;
+            DrawBox(sh, tx, bx0, by0, bw, bh, HexColor(0x161f29), CSlot());
+            float z0 = bx0 + bw * Clamp01(fishing.zoneStart);
+            float z1 = bx0 + bw * Clamp01(fishing.zoneEnd);
+            DrawRect(sh, tx.white, z0, by0 + 2.0f, std::max(4.0f, z1 - z0), bh - 4.0f, HexColor(0x289948));
+            float zMid = (z0 + z1) * 0.5f, zCore = std::max(6.0f, (z1 - z0) * 0.36f);
+            DrawRect(sh, tx.white, zMid - zCore * 0.5f, by0 + 2.0f, zCore, bh - 4.0f, CGold());
+            bool inZone = (fishing.needlePos >= fishing.zoneStart - 0.028f && fishing.needlePos <= fishing.zoneEnd + 0.028f);
+            float nx = bx0 + bw * Clamp01(fishing.needlePos);
+            DrawRect(sh, tx.white, nx - 4.0f, by0 - 3.0f, 8.0f, bh + 6.0f, inZone ? HexColor(0xaaff88) : CCream());
+            DrawRect(sh, tx.white, nx - 1.5f, by0 - 4.0f, 3.0f, bh + 8.0f, HexColor(0x101418));
+
+            // Dual Bottom Gauges: Catch Progress + Tension
+            float gw = (bw - 12.0f) * 0.5f;
+            DrawText(sh, tx, "TARIKAN", bx0, py + 58.0f, 10.0f, CGreen());
+            DrawBox(sh, tx, bx0, py + 71.0f, gw, 10.0f, HexColor(0x1b242e), CSlot());
+            DrawRect(sh, tx.white, bx0, py + 71.0f, gw * Clamp01(fishing.catchProgress), 10.0f, HexColor(0x52d669));
+
+            DrawText(sh, tx, "TEGANG", bx0 + gw + 12.0f, py + 58.0f, 10.0f, fishing.tension > 0.72f ? CRed() : CAmber());
+            DrawBox(sh, tx, bx0 + gw + 12.0f, py + 71.0f, gw, 10.0f, HexColor(0x1b242e), CSlot());
+            DrawRect(sh, tx.white, bx0 + gw + 12.0f, py + 71.0f, gw * Clamp01(fishing.tension), 10.0f, fishing.tension > 0.72f ? CRed() : CAmber());
+
+            DrawText(sh, tx, fishing.feedbackT > 0.0f ? fishing.infoText : fishing.directionText,
+                     virtW * 0.5f, py + 84.0f, 11.2f, inZone ? CGreen() : CCream(), 1);
+
+            // Big Right-Hand 99-Nights "TARIK!" Tap Button (pulses when needle is inside zone)
+            float tapX = virtW - safeR - 126.0f, tapY = virtH - safeB - 126.0f;
+            DrawBox(sh, tx, tapX, tapY, 102.0f, 102.0f, inZone ? CGreen() : HexColor(0x286aa8), inZone ? CGold() : CCream(), true);
+            DrawRect(sh, tx.GetUIIcon("fish_btn"), tapX + 29.0f, tapY + 14.0f, 44.0f, 44.0f, {1,1,1,1});
+            DrawText(sh, tx, "TARIK!", tapX + 51.0f, tapY + 64.0f, 15.0f, inZone ? CDark() : CCream(), 1);
         }
         if (fishing.grillActive) {
             float pw = 330.0f, px = (virtW - pw) * 0.5f, py = safeT + 96.0f;
@@ -728,7 +780,7 @@ private:
             if (nwPlayer == "Boy" || nwPlayer == "Girl") nwPlayer = (nwGender == 1) ? "Girl" : "Boy";
             screen = Screen::NewWorld;
         });
-        DrawBtn(sh, tx, x + 28, y + 186, 284, 40, "Daftar Dunia", CPanel(), CCream(), 14.5f, [&]() { scrollY = 0; screen = Screen::WorldList; });
+        DrawBtn(sh, tx, x + 28, y + 186, 284, 40, "Daftar Dunia", CPanel(), CCream(), 14.5f, [&]() { scrollY = 0; worldListDirty = true; screen = Screen::WorldList; });
         DrawBtn(sh, tx, x + 28, y + 236, 284, 40, "Pengaturan", CPanel(), CCream(), 14.5f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Settings; });
         DrawBtn(sh, tx, x + 28, y + 286, 284, 40, "Cara Main", CPanel(), CCream(), 14.5f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Help; });
         DrawBtn(sh, tx, x + 28, y + 336, 284, 40, "Keluar", CRed(), CCream(), 14.5f, ev.onQuit);
@@ -783,7 +835,10 @@ private:
         });
     }
 
-    void BeginScroll(float x, float y, float w, float h) const {
+    void BeginScroll(float x, float y, float w, float h) {
+        inScrollBuild = true;
+        scrollClipY0 = y;
+        scrollClipY1 = y + h;
         int sx = int(x * uiScale);
         int sw = int(w * uiScale);
         int sh = int(h * uiScale);
@@ -791,7 +846,19 @@ private:
         glEnable(GL_SCISSOR_TEST);
         glScissor(std::max(0, sx), std::max(0, sy), std::max(1, sw), std::max(1, sh));
     }
-    void EndScroll() const { glDisable(GL_SCISSOR_TEST); }
+    void EndScroll() {
+        inScrollBuild = false;
+        glDisable(GL_SCISSOR_TEST);
+    }
+    void DrawScrollBar(const ShaderBank& sh, const TextureBank& tx, float x, float y, float h) const {
+        if (maxScroll <= 1.0f) return;
+        DrawRect(sh, tx.rounded, x, y, 5.0f, h, {0.1f, 0.06f, 0.03f, 0.72f});
+        float frac = Clamp01(h / (h + maxScroll));
+        float th = std::max(22.0f, h * frac);
+        float u = Clamp01(scrollY / std::max(1.0f, maxScroll));
+        float ty = y + (h - th) * u;
+        DrawRect(sh, tx.rounded, x, ty, 5.0f, th, CGold());
+    }
 
     void RenderWorldList(const ShaderBank& sh, const TextureBank& tx) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
@@ -799,7 +866,11 @@ private:
         DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
         RenderHeader(sh, tx, x, y, w, "DAFTAR DUNIA", [&]() { screen = Screen::MainMenu; });
 
-        auto list = SaveSys::LoadIndex();
+        if (worldListDirty) {
+            cachedWorlds = SaveSys::LoadIndex();
+            worldListDirty = false;
+        }
+        const auto& list = cachedWorlds;
         float bodyY = y + 52, bodyH = h - 110;
         BeginScroll(x + 12, bodyY, w - 24, bodyH);
         const char* diffs[3] = {"Mudah", "Normal", "Sulit"};
@@ -820,7 +891,10 @@ private:
                         screen = Screen::Playing; if (ev.onContinueWorld) ev.onContinueWorld(id);
                     });
                     DrawBtn(sh, tx, x + w - 94, ry + 11, 70, 34, "Hapus", CRed(), CCream(), 13.5f, [&, id, nm]() {
-                        AskConfirm("Hapus dunia \"" + nm + "\"?", [&, id]() { if (ev.onDeleteWorld) ev.onDeleteWorld(id); });
+                        AskConfirm("Hapus dunia \"" + nm + "\"?", [&, id]() {
+                            if (ev.onDeleteWorld) ev.onDeleteWorld(id);
+                            worldListDirty = true;
+                        });
                     });
                 }
                 ry += 64.0f;
@@ -828,6 +902,7 @@ private:
             maxScroll = std::max(0.0f, float(list.size()) * 64.0f - bodyH + 10.0f);
         }
         EndScroll();
+        DrawScrollBar(sh, tx, x + w - 11, bodyY + 2, bodyH - 4);
         DrawBtn(sh, tx, x + (w - 220) * 0.5f, y + h - 48, 220, 38, "+ Buat Dunia Baru", CGreen(), CDark(), 14.5f, [&]() { screen = Screen::NewWorld; });
     }
 
@@ -904,8 +979,8 @@ private:
         tog("Mode Kidal", S.left, [&, pS]() { pS->left = !pS->left; ev.onSaveSettings(); });
         sld(3, "Ukuran Joystick", S.joy, 0.7f, 1.5f);
         sld(4, "Kepekaan Kamera", S.sens, 0.5f, 2.0f);
-        const char* zooms[3] = {"Jauh", "Normal", "Dekat"};
-        chc("Zoom Kamera", zooms[int(Clamp(std::round(S.zoom), 0, 2))], [&, pS]() { pS->zoom = float((int(std::round(pS->zoom)) + 1) % 3); ev.onSaveSettings(); });
+        const char* zooms[4] = {"Jauh", "Normal", "Dekat", "Orang Pertama"};
+        chc("Mode / Zoom Kamera", zooms[int(Clamp(std::round(S.zoom), 0, 3))], [&, pS]() { pS->zoom = float((int(std::round(pS->zoom)) + 1) % 4); ev.onSaveSettings(); });
 
         sec("— UMUM —");
         tog("Simpan Otomatis", S.autoSave, [&, pS]() { pS->autoSave = !pS->autoSave; ev.onSaveSettings(); });
@@ -913,6 +988,7 @@ private:
 
         maxScroll = std::max(0.0f, (ry + scrollY - bodyY) - bodyH + 12.0f);
         EndScroll();
+        DrawScrollBar(sh, tx, x + w - 11, bodyY + 2, bodyH - 4);
         DrawBtn(sh, tx, x + (w - 220) * 0.5f, y + h - 46, 220, 36, "Hapus Semua Dunia", CRed(), CCream(), 13.5f, [&]() {
             AskConfirm("Hapus SEMUA dunia tersimpan? Pengaturan aman.", ev.onDeleteAllWorlds);
         });
@@ -941,7 +1017,8 @@ private:
             "— MEMANCING & KAPAL —",
             "· Pegang pancing menghadap air dalam lalu tekan Aksi.",
             "· Saat SAMBAR, tekan Aksi lagi untuk bertarung.",
-            "· Tahan ◀ / ▶ berlawanan arah ikan, lalu tahan GULUNG.",
+            "· Ketuk TARIK! tepat saat jarum berada di zona HIJAU.",
+            "· Ketuk tombol Mata di kanan atas untuk mode 1P (Orang Pertama).",
             "· Pegang ikan dekat api unggun untuk memanggang.",
             "· Letakkan Kapal Nelayan di laut lalu naiki untuk berlayar."
         };
@@ -957,6 +1034,7 @@ private:
         }
         maxScroll = std::max(0.0f, float(lines.size()) * 23.0f - bodyH + 14.0f);
         EndScroll();
+        DrawScrollBar(sh, tx, x + w - 11, bodyY + 2, bodyH - 4);
     }
 
     void RenderPause(const ShaderBank& sh, const TextureBank& tx, const std::string& wName) {
@@ -974,242 +1052,519 @@ private:
         });
     }
 
+    void DrawBeveledSlot(const ShaderBank& sh, const TextureBank& tx, float sx, float sy, float sz,
+                         const Slot& sl, const Vec4& bg, const Vec4& bd, const char* ghostIcon,
+                         bool locked, std::function<void()> onTap) {
+        DrawBox(sh, tx, sx, sy, sz, sz, bg, bd);
+        // Classic Minecraft 3D-beveled inner recess
+        DrawRect(sh, tx.white, sx + 1.5f, sy + 1.5f, sz - 3.0f, 2.0f, {0, 0, 0, 0.35f});
+        DrawRect(sh, tx.white, sx + 1.5f, sy + 1.5f, 2.0f, sz - 3.0f, {0, 0, 0, 0.35f});
+        DrawRect(sh, tx.white, sx + 1.5f, sy + sz - 3.5f, sz - 3.0f, 2.0f, {1, 1, 1, 0.14f});
+        DrawRect(sh, tx.white, sx + sz - 3.5f, sy + 1.5f, 2.0f, sz - 3.0f, {1, 1, 1, 0.14f});
+        if (!sl.empty()) {
+            DrawRect(sh, tx.GetIcon(sl.id), sx + 4.0f, sy + 4.0f, sz - 8.0f, sz - 8.0f, {1, 1, 1, locked ? 0.45f : 1.0f});
+            if (sl.n > 1) DrawText(sh, tx, std::to_string(sl.n), sx + sz - 3.0f, sy + sz - 15.0f, 11.0f, CCream(), 2);
+        } else if (ghostIcon) {
+            DrawRect(sh, tx.GetIcon(ghostIcon), sx + 6.0f, sy + 6.0f, sz - 12.0f, sz - 12.0f, {1, 1, 1, locked ? 0.18f : 0.42f});
+        }
+        if (locked) {
+            DrawRect(sh, tx.white, sx + 2.0f, sy + 2.0f, sz - 4.0f, sz - 4.0f, {0.06f, 0.04f, 0.03f, 0.48f});
+        }
+        if (onTap) PushHit(sx, sy, sz, sz, std::move(onTap));
+    }
+
+    void DrawPaperDoll(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, float h,
+                       const PlayerState& ps, const Inventory& inv) const {
+        DrawBox(sh, tx, x, y, w, h, HexColor(0x1b120b), CPanel());
+        float cx = x + 42.0f, baseY = y + 26.0f;
+        Vec4 skin = HexColor(0xd5a486);
+        Vec4 hair = HexColor(ps.gender == 1 ? 0x3b2116 : 0x1e1612);
+        Vec4 shirt = HexColor(ps.gender == 1 ? 0xb54458 : 0x455a3b);
+        Vec4 pants = HexColor(ps.gender == 1 ? 0x2e3b5c : 0x3f392c);
+        Vec4 boot = HexColor(0x231b15);
+        Vec4 steel = HexColor(0xc8d2e0), steelDk = HexColor(0x8894a8), goldTrim = HexColor(0xe6be56);
+
+        // Background glow behind character silhouette
+        DrawRect(sh, tx.circle, cx - 28.0f, baseY + 6.0f, 56.0f, 96.0f, {0.95f, 0.80f, 0.45f, 0.08f});
+
+        // Legs + Pants / Steel Greaves
+        bool hasLegArm = !inv.armor[2].empty();
+        bool hasBootArm = !inv.armor[3].empty();
+        DrawRect(sh, tx.white, cx - 10.0f, baseY + 62.0f, 9.0f, 26.0f, hasLegArm ? steelDk : pants);
+        DrawRect(sh, tx.white, cx + 1.0f,  baseY + 62.0f, 9.0f, 26.0f, hasLegArm ? steelDk : pants);
+        if (hasLegArm) {
+            DrawRect(sh, tx.white, cx - 10.0f, baseY + 62.0f, 20.0f, 5.0f, steel);
+        }
+        // Feet / Boots
+        DrawRect(sh, tx.white, cx - 11.0f, baseY + 86.0f, 10.0f, 9.0f, hasBootArm ? steel : boot);
+        DrawRect(sh, tx.white, cx + 1.0f,  baseY + 86.0f, 10.0f, 9.0f, hasBootArm ? steel : boot);
+
+        // Arms & Shirt / Chestplate
+        bool hasChest = !inv.armor[1].empty();
+        DrawRect(sh, tx.white, cx - 19.0f, baseY + 26.0f, 8.0f, 28.0f, hasChest ? steelDk : shirt);
+        DrawRect(sh, tx.white, cx + 11.0f, baseY + 26.0f, 8.0f, 28.0f, hasChest ? steelDk : shirt);
+        DrawRect(sh, tx.white, cx - 19.0f, baseY + 50.0f, 8.0f, 7.0f, skin);
+        DrawRect(sh, tx.white, cx + 11.0f, baseY + 50.0f, 8.0f, 7.0f, skin);
+
+        // Held item mini icon next to right hand!
+        std::string hid = inv.HeldId();
+        if (!hid.empty()) {
+            DrawRect(sh, tx.GetIcon(hid), cx + 14.0f, baseY + 38.0f, 18.0f, 18.0f, {1, 1, 1, 1});
+        }
+
+        // Torso
+        DrawRect(sh, tx.white, cx - 11.0f, baseY + 26.0f, 22.0f, 36.0f, hasChest ? steel : shirt);
+        if (hasChest) {
+            DrawRect(sh, tx.white, cx - 3.0f, baseY + 34.0f, 6.0f, 10.0f, goldTrim);
+            DrawRect(sh, tx.white, cx - 13.0f, baseY + 26.0f, 26.0f, 6.0f, steelDk);
+        }
+        // Belt
+        DrawRect(sh, tx.white, cx - 11.0f, baseY + 56.0f, 22.0f, 5.0f, HexColor(0x2c1b10));
+        DrawRect(sh, tx.white, cx - 3.0f,  baseY + 56.0f, 6.0f, 5.0f, CGold());
+
+        // Head + Hair / Helmet
+        DrawRect(sh, tx.white, cx - 11.0f, baseY + 4.0f, 22.0f, 22.0f, skin);
+        DrawRect(sh, tx.white, cx - 7.0f, baseY + 13.0f, 4.0f, 4.0f, HexColor(0x201814));
+        DrawRect(sh, tx.white, cx + 3.0f, baseY + 13.0f, 4.0f, 4.0f, HexColor(0x201814));
+        if (!inv.armor[0].empty()) {
+            DrawRect(sh, tx.white, cx - 12.0f, baseY + 1.0f, 24.0f, 11.0f, steel);
+            DrawRect(sh, tx.white, cx - 12.0f, baseY + 10.0f, 4.0f, 12.0f, steelDk);
+            DrawRect(sh, tx.white, cx + 8.0f,  baseY + 10.0f, 4.0f, 12.0f, steelDk);
+            DrawRect(sh, tx.white, cx - 2.0f,  baseY + 1.0f, 4.0f, 12.0f, goldTrim);
+        } else {
+            DrawRect(sh, tx.white, cx - 12.0f, baseY + 2.0f, 24.0f, 9.0f, hair);
+            if (ps.gender == 1) {
+                DrawRect(sh, tx.white, cx - 13.0f, baseY + 8.0f, 4.0f, 17.0f, hair);
+                DrawRect(sh, tx.white, cx + 9.0f,  baseY + 8.0f, 4.0f, 17.0f, hair);
+            }
+        }
+
+        // Right-side Stats inside Paper Doll card
+        float sx = x + 78.0f;
+        DrawText(sh, tx, ps.gender == 1 ? "GIRL" : "BOY", x + w * 0.5f, y + 6.0f, 13.5f, CGold(), 1);
+        DrawRect(sh, tx.GetUIIcon("heart"), sx, y + 32.0f, 14.0f, 14.0f, {1, 1, 1, 1});
+        DrawText(sh, tx, std::to_string(int(std::ceil(ps.hp))), sx + 18.0f, y + 32.0f, 12.0f, CCream());
+        DrawRect(sh, tx.GetUIIcon("shield"), sx, y + 54.0f, 14.0f, 14.0f, {1, 1, 1, 1});
+        DrawText(sh, tx, "+" + std::to_string(inv.TotalDefense()), sx + 18.0f, y + 54.0f, 12.0f, HexColor(0xbad8ff));
+        DrawRect(sh, tx.GetUIIcon("hunger"), sx, y + 76.0f, 14.0f, 14.0f, {1, 1, 1, 1});
+        DrawText(sh, tx, std::to_string(int(std::ceil(ps.hu))) + "%", sx + 18.0f, y + 76.0f, 12.0f, CAmber());
+        char wb[24]; std::snprintf(wb, sizeof(wb), "%.0fkg", inv.BagWeight());
+        DrawRect(sh, tx.GetUIIcon("bag"), sx, y + 98.0f, 14.0f, 14.0f, {1, 1, 1, 1});
+        DrawText(sh, tx, wb, sx + 18.0f, y + 98.0f, 11.5f, CCream());
+    }
+
     void RenderBagModal(const ShaderBank& sh, const TextureBank& tx, const Inventory& inv, const PlayerState& ps) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.62f});
-        float w = 456.0f, h = std::min(416.0f, virtH - 12.0f);
-        float bw = 224.0f;
-        float bx0 = (virtW - (w + bw + 10.0f)) * 0.5f;
-        float x = recipeBook ? std::max(safeL + 8.0f + bw + 10.0f, bx0 + bw + 10.0f) : (virtW - w) * 0.5f;
-        float y = (virtH - h) * 0.5f;
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0, 0, 0, 0.66f});
+        float w = 704.0f, h = std::min(408.0f, virtH - 12.0f);
+        float x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         Inventory* pI = editInvPtr;
         auto closeBag = [&]() {
             screen = Screen::Playing;
             if (ev.onCloseBag) ev.onCloseBag();
         };
 
-        // Optional Left Drawer: Minecraft Recipe Book
-        if (recipeBook) {
-            float rx0 = x - bw - 10.0f;
-            DrawBox(sh, tx, rx0, y, bw, h, CWood(), CGold());
-            DrawText(sh, tx, "BUKU RESEP", rx0 + 12.0f, y + 12.0f, 14.0f, CGold());
-            DrawText(sh, tx, craft3x3 ? "Mode 3x3" : "Ketuk isi grid", rx0 + bw - 10.0f, y + 13.0f, 11.0f, CGreen(), 2);
-            float bodyY = y + 38.0f, bodyH = h - 46.0f;
-            BeginScroll(rx0 + 6.0f, bodyY, bw - 12.0f, bodyH);
-            float ry = bodyY + 2.0f - scrollY;
-            const auto& recs = GameData::Get().recipes;
-            for (const auto& rec : recs) {
+        // Main Stone + Oak Framed Minecraft Container
+        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
+        DrawRect(sh, tx.white, x + 4.0f, y + 40.0f, w - 8.0f, 2.0f, {0, 0, 0, 0.38f});
+
+        // Header Tabs: TAS & BUAT / MEJA KERJA + Weight Pill + Split Mode + Close [X]
+        DrawBtn(sh, tx, x + 12.0f, y + 7.0f, 112.0f, 30.0f, "TAS", !uiCraftView ? CGold() : CPanel(), !uiCraftView ? CDark() : CCream(), 13.5f, [&]() {
+            uiCraftView = false; scrollY = 0; maxScroll = 0;
+        });
+        DrawBtn(sh, tx, x + 130.0f, y + 7.0f, 152.0f, 30.0f, craft3x3 ? "MEJA KERJA 3x3" : "BUAT / RESEP",
+                uiCraftView ? CGold() : CPanel(), uiCraftView ? CDark() : CCream(), 13.0f, [&]() {
+            uiCraftView = true; scrollY = 0;
+        });
+
+        char wb[32]; std::snprintf(wb, sizeof(wb), "%.0f/%.0fkg", inv.BagWeight(), GameData::BagCapacity);
+        DrawBox(sh, tx, x + 292.0f, y + 8.0f, 96.0f, 27.0f, CDark(), CSlot());
+        DrawText(sh, tx, wb, x + 340.0f, y + 14.0f, 11.5f, inv.BagWeight() > GameData::BagCapacity * 0.85f ? CAmber() : CCream(), 1);
+
+        const char* spLbls[3] = {"Semua", "÷2", "x1"};
+        for (int m = 0; m < 3; ++m) {
+            DrawBtn(sh, tx, x + 478.0f + m * 57.0f, y + 7.0f, 53.0f, 29.0f, spLbls[m],
+                    mcSplitMode == m ? CAmber() : CPanel(), mcSplitMode == m ? CDark() : CCream(), 11.5f, [&, m]() {
+                mcSplitMode = m;
+            });
+        }
+        DrawBtn(sh, tx, x + w - 42.0f, y + 7.0f, 30.0f, 29.0f, "X", CRed(), CCream(), 14.0f, closeBag);
+
+        float topY = y + 46.0f;
+
+        if (!uiCraftView) {
+            maxScroll = 0.0f;
+            // === TAB 1: SURVIVAL INVENTORY (ARMOR + PAPER DOLL + 2x2 + DETAIL + BAG + HOTBAR) ===
+
+            // Left: 4 Armor Slots (Helm, Baju, Celana, Sepatu)
+            const char* armKinds[4] = {"helm", "baju", "celana", "sepatu"};
+            const char* armGhost[4] = {"slot_helm", "slot_baju", "slot_celana", "slot_sepatu"};
+            for (int a = 0; a < 4; ++a) {
+                std::string k = armKinds[a];
+                DrawBeveledSlot(sh, tx, x + 14.0f, topY + a * 38.0f, 34.0f, inv.armor[a],
+                                CSlot(), inv.armor[a].empty() ? CPanel() : CGold(), armGhost[a], false, [&, pI, a, k]() {
+                    pI->ClickSlot(pI->armor[a], mcSplitMode, k);
+                });
+            }
+
+            // Center-Left: Live 2D Armor Paper Doll Card
+            DrawPaperDoll(sh, tx, x + 56.0f, topY, 148.0f, 150.0f, ps, inv);
+
+            // Center: 2x2 Quick Survival Craft Box
+            DrawBox(sh, tx, x + 212.0f, topY, 170.0f, 150.0f, HexColor(0x27160b), CPanel());
+            DrawText(sh, tx, "BUAT CEPAT 2x2", x + 297.0f, topY + 5.0f, 11.0f, CGold(), 1);
+            for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c) {
+                int gi = r * 3 + c;
+                DrawBeveledSlot(sh, tx, x + 220.0f + c * 42.0f, topY + 24.0f + r * 42.0f, 38.0f,
+                                inv.craftGrid[gi], CSlot(), CPanel(), nullptr, false, [&, pI, gi]() {
+                    pI->ClickSlot(pI->craftGrid[gi], mcSplitMode);
+                });
+            }
+            DrawText(sh, tx, "▶", x + 306.0f, topY + 54.0f, 15.0f, CGold());
+            const Recipe* m2 = inv.MatchCraft(false);
+            Slot out2 = m2 ? Slot{m2->id, m2->count} : Slot{};
+            DrawBeveledSlot(sh, tx, x + 324.0f, topY + 42.0f, 44.0f, out2,
+                            m2 ? HexColor(0x264b20) : CSlot(), m2 ? CGold() : CPanel(), nullptr, false, [&, pI]() {
+                std::string f;
+                if (pI->TakeCraftOutput(false, false, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                else if (!f.empty()) ShowFeed(f);
+            });
+            if (m2) {
+                DrawBtn(sh, tx, x + 220.0f, topY + 114.0f, 74.0f, 26.0f, "Buat x1", CGreen(), CDark(), 11.0f, [&, pI]() {
+                    std::string f;
+                    if (pI->TakeCraftOutput(false, false, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                    else if (!f.empty()) ShowFeed(f);
+                });
+                DrawBtn(sh, tx, x + 298.0f, topY + 114.0f, 74.0f, 26.0f, "Semua", CAmber(), CDark(), 11.0f, [&, pI]() {
+                    std::string f;
+                    if (pI->TakeCraftOutput(false, true, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                    else if (!f.empty()) ShowFeed(f);
+                });
+            } else {
+                DrawBtn(sh, tx, x + 224.0f, topY + 114.0f, 146.0f, 26.0f, "Bersihkan Grid", CPanel(), CCream(), 11.0f, [&]() {
+                    if (ev.onCloseBag) ev.onCloseBag();
+                });
+            }
+
+            // Right: Detail & Working Actions Card (works for BOTH cursor item OR selected slot!)
+            float ix0 = x + 390.0f, iw0 = 300.0f;
+            DrawBox(sh, tx, ix0, topY, iw0, 150.0f, HexColor(0x24140a), CPanel());
+            const bool hasCur = !inv.cursor.empty();
+            const bool hasSel = (selSlot >= 0 && selSlot < Inventory::Size && !inv.slots[selSlot].empty());
+            const Slot* inspect = hasCur ? &inv.cursor : (hasSel ? &inv.slots[selSlot] : nullptr);
+
+            if (inspect) {
+                const ItemDef* it = GameData::Get().FindItem(inspect->id);
+                std::string nm = it ? it->name : inspect->id;
+                DrawRect(sh, tx.GetIcon(inspect->id), ix0 + 10.0f, topY + 8.0f, 36.0f, 36.0f, {1, 1, 1, 1});
+                DrawText(sh, tx, nm, ix0 + 54.0f, topY + 8.0f, 13.5f, CGold());
+                std::string desc = (hasCur ? "[Di Kursor] x" : "x") + std::to_string(inspect->n);
+                if (it && it->kind == ItemKind::Armor) desc += " · Def +" + std::to_string(it->power);
+                else if (it && it->kind == ItemKind::Tool) desc += " · Atk " + std::to_string(it->power);
+                else if (it && it->kind == ItemKind::Food) {
+                    if (it->hunger != 0) desc += " · Lapar " + std::string(it->hunger > 0 ? "+" : "") + std::to_string(it->hunger);
+                    if (it->thirst != 0) desc += " · Haus " + std::string(it->thirst > 0 ? "+" : "") + std::to_string(it->thirst);
+                }
+                DrawText(sh, tx, desc, ix0 + 54.0f, topY + 27.0f, 11.0f, CCream());
+
+                float bw = (iw0 - 28.0f) * 0.5f;
+                bool isSelHeld = (!hasCur && selSlot >= 0 && selSlot == inv.held);
+                const char* quickLbl = (it && it->kind == ItemKind::Armor) ? "Pakai Zirah" : "Pindah Cepat";
+                DrawBtn(sh, tx, ix0 + 10.0f, topY + 54.0f, bw, 32.0f, quickLbl, CAmber(), CDark(), 11.5f, [&, pI, hasCur]() {
+                    if (!hasCur) {
+                        if (selSlot >= 0 && selSlot < Inventory::Size) { pI->QuickEquipOrMove(selSlot); selSlot = -1; }
+                        return;
+                    }
+                    int as = Inventory::ArmorSlotFor(pI->cursor.id);
+                    if (as >= 0) {
+                        std::swap(pI->armor[as], pI->cursor);
+                    } else {
+                        int lo = (selSlot >= Inventory::Hotbar) ? 0 : Inventory::Hotbar;
+                        int hi = (selSlot >= Inventory::Hotbar) ? Inventory::Hotbar : Inventory::Size;
+                        for (int q = lo; q < hi && !pI->cursor.empty(); ++q) {
+                            if (!pI->slots[q].empty() && pI->slots[q].id == pI->cursor.id && pI->slots[q].n < GameData::MaxStack(pI->slots[q].id)) {
+                                int put = std::min(pI->cursor.n, GameData::MaxStack(pI->slots[q].id) - pI->slots[q].n);
+                                pI->slots[q].n += put; pI->cursor.n -= put;
+                            }
+                        }
+                        for (int q = lo; q < hi && !pI->cursor.empty(); ++q) {
+                            if (pI->slots[q].empty()) { pI->slots[q] = pI->cursor; pI->cursor = Slot{}; break; }
+                        }
+                        if (pI->cursor.n <= 0) pI->cursor = Slot{};
+                    }
+                    pI->dirty = true;
+                });
+
+                DrawBtn(sh, tx, ix0 + 18.0f + bw, topY + 54.0f, bw, 32.0f, isSelHeld ? "Lepas Tangan" : "Pegang", CGreen(), CDark(), 11.5f, [&, pI, hasCur, closeBag]() {
+                    if (hasCur) {
+                        int tgt = (selSlot >= 0 && selSlot < Inventory::Hotbar && pI->slots[selSlot].empty()) ? selSlot : -1;
+                        if (tgt < 0) for (int q = 0; q < Inventory::Hotbar; ++q) if (pI->slots[q].empty()) { tgt = q; break; }
+                        if (tgt < 0) tgt = (pI->held >= 0 && pI->held < Inventory::Hotbar) ? pI->held : 0;
+                        std::swap(pI->slots[tgt], pI->cursor);
+                        if (pI->cursor.empty() || tgt >= 0) { pI->held = tgt; }
+                        if (pI->cursor.n > 0) pI->Add(pI->cursor.id, pI->cursor.n);
+                        pI->cursor = Slot{}; pI->dirty = true;
+                    } else if (selSlot >= 0 && selSlot < Inventory::Size && !pI->slots[selSlot].empty()) {
+                        if (selSlot < Inventory::Hotbar) {
+                            pI->held = (pI->held == selSlot) ? -1 : selSlot;
+                        } else {
+                            int tgt = -1;
+                            for (int q = 0; q < Inventory::Hotbar; ++q) if (pI->slots[q].empty()) { tgt = q; break; }
+                            if (tgt < 0) tgt = (pI->held >= 0 && pI->held < Inventory::Hotbar) ? pI->held : 0;
+                            std::swap(pI->slots[tgt], pI->slots[selSlot]);
+                            pI->held = tgt; pI->dirty = true;
+                        }
+                    }
+                    closeBag();
+                });
+
+                bool canEat = (it && it->kind == ItemKind::Food);
+                std::string iid = inspect->id;
+                if (canEat) {
+                    DrawBtn(sh, tx, ix0 + 10.0f, topY + 94.0f, bw, 32.0f, iid == "gelasA" ? "Minum" : "Makan", HexColor(0x52c462), CDark(), 12.0f, [&, iid, nm, pI, hasCur, closeBag]() {
+                        if (hasCur && !pI->cursor.empty()) {
+                            pI->Add(pI->cursor.id, pI->cursor.n);
+                            pI->cursor = Slot{};
+                            pI->dirty = true;
+                        }
+                        pI->ReturnCraftGrid();
+                        closeBag();
+                        if (iid == "gelasA") { if (ev.onEat) ev.onEat(iid); }
+                        else AskConfirm("Makan " + nm + "?", [&, iid]() { if (ev.onEat) ev.onEat(iid); });
+                    });
+                }
+                float dropX = canEat ? (ix0 + 18.0f + bw) : (ix0 + 10.0f);
+                float dropW = canEat ? bw : (iw0 - 20.0f);
+                DrawBtn(sh, tx, dropX, topY + 94.0f, dropW, 32.0f, "Buang 1", CRed(), CCream(), 11.5f, [&, iid, pI, hasCur]() {
+                    if (hasCur && !pI->cursor.empty()) {
+                        pI->cursor.n -= 1;
+                        if (pI->cursor.n <= 0) pI->cursor = Slot{};
+                        pI->dirty = true;
+                        pI->Add(iid, 1); // balance main.cpp's inv.Remove(id, 1) cleanly!
+                    } else if (selSlot >= 0 && selSlot < Inventory::Size && !pI->slots[selSlot].empty()) {
+                        // Make sure targeted slot loses the 1 item cleanly if multiple stacks exist
+                        if (pI->slots[selSlot].id == iid) {
+                            pI->slots[selSlot].n -= 1;
+                            if (pI->slots[selSlot].n <= 0) { if (pI->held == selSlot) pI->held = -1; pI->slots[selSlot] = Slot{}; }
+                            pI->dirty = true;
+                            pI->Add(iid, 1);
+                        }
+                    }
+                    if (ev.onDropOne) ev.onDropOne(iid);
+                });
+                DrawText(sh, tx, "Ketuk slot lain u/ taruh atau tukar", ix0 + iw0 * 0.5f, topY + 132.0f, 10.0f, HexColor(0xc5b89e), 1);
+            } else {
+                DrawText(sh, tx, "KETUK BARANG", ix0 + 12.0f, topY + 18.0f, 13.0f, CGold());
+                DrawText(sh, tx, "· Angkat & geser ke slot / grid", ix0 + 12.0f, topY + 44.0f, 11.0f, CCream());
+                DrawText(sh, tx, "· Pakai tombol Atas (Semua/÷2/x1)", ix0 + 12.0f, topY + 64.0f, 11.0f, CCream());
+                DrawText(sh, tx, "· Ketuk 'BUAT' u/ lihat Buku Resep", ix0 + 12.0f, topY + 84.0f, 11.0f, CAmber());
+                if (inv.TotalDefense() > 0) {
+                    DrawText(sh, tx, "Pertahanan Zirah: +" + std::to_string(inv.TotalDefense()), ix0 + 12.0f, topY + 114.0f, 11.5f, HexColor(0x9fc8ff));
+                }
+            }
+
+            // Bottom Left: 3x9 Backpack + 1x9 Hotbar (aligned cleanly with gap between bag and hotbar)
+            float bagY = y + 200.0f;
+            DrawText(sh, tx, "TAS PENYIMPANAN (27 SLOT)", x + 16.0f, bagY, 10.5f, CGold());
+            for (int i = 9; i < 36; ++i) {
+                int row = (i - 9) / 9, col = (i - 9) % 9;
+                float sx = x + 16.0f + col * 48.0f, sy = bagY + 14.0f + row * 43.5f;
+                Vec4 bd = (i == selSlot) ? CGold() : CPanel();
+                DrawBeveledSlot(sh, tx, sx, sy, 40.5f, inv.slots[i], CSlot(), bd, nullptr, false, [&, pI, i]() {
+                    selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
+                });
+            }
+            float hbY = bagY + 147.0f;
+            DrawText(sh, tx, "HOTBAR CEPAT", x + 16.0f, hbY, 10.0f, HexColor(0x9fc88a));
+            for (int i = 0; i < 9; ++i) {
+                float sx = x + 16.0f + i * 48.0f, sy = hbY + 12.0f;
+                Vec4 bg = (i == inv.held) ? HexColor(0x284e22) : CSlot();
+                Vec4 bd = (i == selSlot) ? CGold() : (i == inv.held) ? CGreen() : CPanel();
+                DrawBeveledSlot(sh, tx, sx, sy, 41.0f, inv.slots[i], bg, bd, nullptr, false, [&, pI, i]() {
+                    selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
+                });
+            }
+
+            // Bottom Right: Craft & Mode Quick Panel
+            float rx = x + 462.0f, ry = y + 216.0f, rw = 228.0f, rh = 180.0f;
+            DrawBox(sh, tx, rx, ry, rw, rh, HexColor(0x26150a), CPanel());
+            DrawText(sh, tx, "KERAJINAN & INFO", rx + rw * 0.5f, ry + 10.0f, 12.5f, CGold(), 1);
+            DrawText(sh, tx, craft3x3 ? "Meja Kerja 3x3 aktif!" : "Mode grid saku 2x2", rx + 12.0f, ry + 34.0f, 11.2f, craft3x3 ? CGreen() : CCream());
+            DrawText(sh, tx, "Pasang Zirah Besi di kiri atas", rx + 12.0f, ry + 54.0f, 10.5f, HexColor(0xc5b89e));
+            DrawText(sh, tx, "untuk mengurangi serangan!", rx + 12.0f, ry + 70.0f, 10.5f, HexColor(0xc5b89e));
+            DrawBtn(sh, tx, rx + 14.0f, ry + 96.0f, rw - 28.0f, 36.0f, "Buka Buku Resep", CAmber(), CDark(), 13.0f, [&]() {
+                uiCraftView = true; scrollY = 0;
+            });
+            DrawBtn(sh, tx, rx + 14.0f, ry + 138.0f, rw - 28.0f, 32.0f, "Rapikan Grid -> Tas", CPanel(), CCream(), 11.5f, [&]() {
+                if (ev.onCloseBag) ev.onCloseBag();
+            });
+        } else {
+            // === TAB 2: MINECRAFT BUKU RESEP (LEFT) + 3x3 WORKBENCH & BAG MATERIALS (RIGHT) ===
+            float lx = x + 14.0f, lw = 312.0f;
+            const char* fltLbl[3] = {"Semua", "Siap Buat", "Alat/Zirah"};
+            float fw[3] = {96.0f, 104.0f, 104.0f};
+            float fx = lx;
+            for (int f = 0; f < 3; ++f) {
+                DrawBtn(sh, tx, fx, topY, fw[f], 26.0f, fltLbl[f], recipeFilter == f ? CGold() : CPanel(),
+                        recipeFilter == f ? CDark() : CCream(), 11.5f, [&, f]() {
+                    recipeFilter = f; scrollY = 0;
+                });
+                fx += fw[f] + 4.0f;
+            }
+
+            // Build filtered recipe list
+            std::vector<const Recipe*> list;
+            for (const auto& r : GameData::Get().recipes) {
+                bool can = inv.CanCraft(r) && (craft3x3 || (r.gw <= 2 && r.gh <= 2));
+                const ItemDef* rd = GameData::Get().FindItem(r.id);
+                if (recipeFilter == 1 && !can) continue;
+                if (recipeFilter == 2 && (!rd || (rd->kind != ItemKind::Tool && rd->kind != ItemKind::Armor && rd->kind != ItemKind::Rod))) continue;
+                list.push_back(&r);
+            }
+
+            // Scrollable Buku Resep
+            float bodyY = topY + 32.0f, bodyH = 216.0f;
+            DrawBox(sh, tx, lx, bodyY, lw, bodyH, HexColor(0x221208), CPanel());
+            BeginScroll(lx + 4.0f, bodyY + 2.0f, lw - 12.0f, bodyH - 4.0f);
+            float ry = bodyY + 5.0f - scrollY;
+            if (list.empty()) {
+                DrawText(sh, tx, "Tidak ada resep yang cocok.", lx + lw * 0.5f, ry + 70.0f, 12.5f, CCream(), 1);
+            }
+            for (const Recipe* rp : list) {
+                const Recipe& rec = *rp;
                 bool fits2 = (rec.gw <= 2 && rec.gh <= 2);
                 bool can = inv.CanCraft(rec);
                 bool usable = can && (craft3x3 || fits2);
-                if (ry + 50.0f > bodyY && ry < bodyY + bodyH) {
+                bool selected = (previewRecipeId == rec.id);
+                if (ry + 48.0f > bodyY && ry < bodyY + bodyH) {
                     const ItemDef* res = GameData::Get().FindItem(rec.id);
-                    Vec4 rowBg = usable ? HexColor(0x274224) : (can ? HexColor(0x3f2c15) : CSlot());
-                    DrawBox(sh, tx, rx0 + 10.0f, ry, bw - 20.0f, 46.0f, rowBg, usable ? CGreen() : CPanel());
-                    DrawRect(sh, tx.GetIcon(rec.id), rx0 + 14.0f, ry + 7.0f, 30.0f, 30.0f, {1,1,1,1});
+                    Vec4 rowBg = selected ? HexColor(0x3a4822) : (usable ? HexColor(0x233b1d) : CSlot());
+                    Vec4 rowBd = selected ? CGold() : (usable ? CGreen() : CPanel());
+                    DrawBox(sh, tx, lx + 8.0f, ry, lw - 22.0f, 46.0f, rowBg, rowBd);
+                    DrawRect(sh, tx.GetIcon(rec.id), lx + 13.0f, ry + 7.0f, 32.0f, 32.0f, {1, 1, 1, 1});
                     std::string title = (res ? res->name : rec.id) + (rec.count > 1 ? " x" + std::to_string(rec.count) : "");
-                    DrawText(sh, tx, title, rx0 + 49.0f, ry + 5.0f, 11.8f, CGold());
-                    // Tiny mini ingredient list + 2x2/3x3 tag
+                    DrawText(sh, tx, title, lx + 50.0f, ry + 5.0f, 12.0f, CGold());
                     std::string need = fits2 ? "[2x2] " : "[3x3] ";
                     for (size_t k = 0; k < rec.cost.size(); ++k) {
                         const ItemDef* kd = GameData::Get().FindItem(rec.cost[k].first);
                         if (k > 0) need += ", ";
                         need += (kd ? kd->name.substr(0, 6) : rec.cost[k].first) + std::to_string(rec.cost[k].second);
                     }
-                    DrawText(sh, tx, need, rx0 + 49.0f, ry + 23.0f, 10.0f, usable ? CGreen() : (fits2 || craft3x3 ? HexColor(0xff9284) : CAmber()));
+                    DrawText(sh, tx, need, lx + 50.0f, ry + 24.0f, 10.2f,
+                             usable ? CGreen() : (fits2 || craft3x3 ? HexColor(0xff9284) : CAmber()));
                     Recipe copy = rec;
-                    hitboxes.push_back({rx0 + 10.0f, ry, bw - 20.0f, 46.0f, [&, pI, copy]() {
+                    PushHit(lx + 8.0f, ry, lw - 22.0f, 46.0f, [&, pI, copy]() {
+                        previewRecipeId = copy.id;
                         std::string m;
                         if (pI->AutoFillCraft(copy, craft3x3, &m)) {
                             if (audioPtr) audioPtr->Play("pick");
-                            ShowFeed("Pola dimuat ke grid");
-                        } else if (!m.empty()) ShowFeed(m);
-                    }});
+                            ShowFeed("Pola dimasukkan ke grid");
+                        } else if (!m.empty()) {
+                            ShowFeed(m);
+                        }
+                    });
                 }
                 ry += 50.0f;
             }
-            maxScroll = std::max(0.0f, float(recs.size()) * 50.0f - bodyH + 8.0f);
+            maxScroll = std::max(0.0f, float(list.size()) * 50.0f - bodyH + 12.0f);
             EndScroll();
-        } else {
-            maxScroll = 0.0f;
-        }
+            DrawScrollBar(sh, tx, lx + lw - 9.0f, bodyY + 4.0f, bodyH - 8.0f);
 
-        // Main Minecraft Survival Inventory / Workbench Panel
-        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
-        DrawText(sh, tx, craft3x3 ? "MEJA KERJA (3x3)" : "TAS KARAKTER", x + 12.0f, y + 11.0f, 14.5f, CGold());
-        // Toggle Recipe Book icon button
-        DrawBox(sh, tx, x + 178.0f, y + 7.0f, 34.0f, 26.0f, recipeBook ? CGreen() : CPanel(), CGold());
-        DrawRect(sh, tx.GetUIIcon("book"), x + 185.0f, y + 10.0f, 20.0f, 20.0f, {1,1,1,1});
-        hitboxes.push_back({x + 178.0f, y + 7.0f, 34.0f, 26.0f, [&]() { recipeBook = !recipeBook; scrollY = 0; }});
-        // Split / place-one mode toggles (Minecraft mobile touch UX)
-        const char* spLbls[3] = {"Semua", "÷2", "x1"};
-        for (int m = 0; m < 3; ++m) {
-            float sx = x + 220.0f + m * 58.0f;
-            DrawBtn(sh, tx, sx, y + 7.0f, 54.0f, 26.0f, spLbls[m], mcSplitMode == m ? CAmber() : CPanel(), mcSplitMode == m ? CDark() : CCream(), 11.5f, [&, m]() {
-                mcSplitMode = m;
-            });
-        }
-        DrawBtn(sh, tx, x + w - 38.0f, y + 7.0f, 28.0f, 26.0f, "X", CRed(), CCream(), 13.5f, closeBag);
-
-        // Helper for drawing a stackable Minecraft slot
-        auto drawMcSlot = [&](float sx, float sy, float sz, const Slot& sl, const Vec4& bg, const Vec4& bd, const char* emptyIcon, std::function<void()> onTap) {
-            DrawBox(sh, tx, sx, sy, sz, sz, bg, bd);
-            if (!sl.empty()) {
-                DrawRect(sh, tx.GetIcon(sl.id), sx + 4.0f, sy + 4.0f, sz - 8.0f, sz - 8.0f, {1,1,1,1});
-                if (sl.n > 1) DrawText(sh, tx, std::to_string(sl.n), sx + sz - 3.0f, sy + sz - 15.0f, 11.0f, CCream(), 2);
-            } else if (emptyIcon) {
-                DrawRect(sh, tx.GetIcon(emptyIcon), sx + 6.0f, sy + 6.0f, sz - 12.0f, sz - 12.0f, {1,1,1,0.45f});
-            }
-            hitboxes.push_back({sx, sy, sz, sz, std::move(onTap)});
-        };
-
-        float topY = y + 40.0f;
-        if (!craft3x3) {
-            // Left: 4 Minecraft Armor Slots (Helmet, Chestplate, Leggings, Boots)
-            const char* armKinds[4] = {"helm", "baju", "celana", "sepatu"};
-            const char* armGhost[4] = {"slot_helm", "slot_baju", "slot_celana", "slot_sepatu"};
-            for (int a = 0; a < 4; ++a) {
-                std::string k = armKinds[a];
-                drawMcSlot(x + 12.0f, topY + a * 35.0f, 32.0f, inv.armor[a], CSlot(), inv.armor[a].empty() ? CPanel() : CGold(), armGhost[a], [&, pI, a, k]() {
-                    pI->ClickSlot(pI->armor[a], mcSplitMode, k);
+            // Bottom Left: Ghost Blueprint Pattern Preview Card
+            float py0 = bodyY + bodyH + 6.0f;
+            DrawBox(sh, tx, lx, py0, lw, 94.0f, HexColor(0x1f1108), CGold());
+            const Recipe* prevRec = nullptr;
+            for (const auto& r : GameData::Get().recipes) if (r.id == previewRecipeId) { prevRec = &r; break; }
+            if (!prevRec && !GameData::Get().recipes.empty()) prevRec = &GameData::Get().recipes[0];
+            if (prevRec) {
+                for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
+                    float px = lx + 10.0f + c * 26.0f, py = py0 + 8.0f + r * 26.0f;
+                    DrawBox(sh, tx, px, py, 24.0f, 24.0f, CSlot(), CPanel());
+                    if (r < prevRec->gh && c < prevRec->gw) {
+                        const std::string& tok = prevRec->pattern[r * prevRec->gw + c];
+                        if (!tok.empty()) DrawRect(sh, tx.GetIcon(tok), px + 3.0f, py + 3.0f, 18.0f, 18.0f, {1, 1, 1, 0.92f});
+                    }
+                }
+                const ItemDef* pd = GameData::Get().FindItem(prevRec->id);
+                DrawText(sh, tx, pd ? pd->name : prevRec->id, lx + 96.0f, py0 + 8.0f, 12.5f, CGold());
+                bool fits2 = (prevRec->gw <= 2 && prevRec->gh <= 2);
+                bool can = inv.CanCraft(*prevRec);
+                std::string stTxt = (!craft3x3 && !fits2) ? "Butuh Meja Kerja 3x3"
+                                  : (can ? "Siap! Ketuk daftar di atas u/ isi" : "Bahan di tas kurang");
+                DrawText(sh, tx, stTxt, lx + 96.0f, py0 + 30.0f, 10.5f, (can && (craft3x3 || fits2)) ? CGreen() : CAmber());
+                DrawBtn(sh, tx, lx + 96.0f, py0 + 54.0f, 150.0f, 30.0f, "Isi Pola ke Grid",
+                        (can && (craft3x3 || fits2)) ? CGreen() : CPanel(), (can && (craft3x3 || fits2)) ? CDark() : CCream(), 11.5f, [&, pI, prevRec]() {
+                    std::string m;
+                    if (pI->AutoFillCraft(*prevRec, craft3x3, &m)) { if (audioPtr) audioPtr->Play("pick"); ShowFeed("Pola dimasukkan!"); }
+                    else if (!m.empty()) ShowFeed(m);
                 });
+                DrawRect(sh, tx.GetIcon(prevRec->id), lx + 258.0f, py0 + 34.0f, 42.0f, 42.0f, {1, 1, 1, 1});
             }
-            // Center-Left: Player Paper Doll Stats Box
-            DrawBox(sh, tx, x + 50.0f, topY, 108.0f, 137.0f, HexColor(0x20150d), CPanel());
-            DrawText(sh, tx, ps.gender == 1 ? "GIRL" : "BOY", x + 104.0f, topY + 6.0f, 13.5f, CGold(), 1);
-            DrawRect(sh, tx.GetUIIcon("heart"), x + 58.0f, topY + 30.0f, 15.0f, 15.0f, {1,1,1,1});
-            DrawText(sh, tx, std::to_string(int(std::ceil(ps.hp))) + "/100", x + 78.0f, topY + 31.0f, 11.5f, CCream());
-            DrawRect(sh, tx.GetUIIcon("shield"), x + 58.0f, topY + 52.0f, 15.0f, 15.0f, {1,1,1,1});
-            DrawText(sh, tx, "Def +" + std::to_string(inv.TotalDefense()), x + 78.0f, topY + 53.0f, 11.5f, HexColor(0xbad4ff));
-            DrawRect(sh, tx.GetUIIcon("bag"), x + 58.0f, topY + 74.0f, 15.0f, 15.0f, {1,1,1,1});
-            char wb[32]; std::snprintf(wb, sizeof(wb), "%.0f/%.0fkg", inv.BagWeight(), GameData::BagCapacity);
-            DrawText(sh, tx, wb, x + 78.0f, topY + 75.0f, 11.0f, CCream());
-            DrawText(sh, tx, "Ketuk Buku Resep", x + 104.0f, topY + 101.0f, 10.0f, CAmber(), 1);
-            DrawText(sh, tx, "u/ buat Meja 3x3!", x + 104.0f, topY + 115.0f, 10.0f, CGreen(), 1);
 
-            // Personal 2x2 Minecraft Crafting Grid + Output Slot
-            DrawText(sh, tx, "Buat 2x2", x + 168.0f, topY + 2.0f, 11.5f, CGold());
-            for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c) {
-                int gi = r * 3 + c;
-                drawMcSlot(x + 168.0f + c * 39.0f, topY + 20.0f + r * 39.0f, 36.0f, inv.craftGrid[gi], CSlot(), CPanel(), nullptr, [&, pI, gi]() {
-                    pI->ClickSlot(pI->craftGrid[gi], mcSplitMode);
-                });
-            }
-            DrawText(sh, tx, "▶", x + 250.0f, topY + 49.0f, 16.0f, CGold());
-            const Recipe* m2 = inv.MatchCraft(false);
-            Slot out2 = m2 ? Slot{m2->id, m2->count} : Slot{};
-            drawMcSlot(x + 266.0f, topY + 38.0f, 38.0f, out2, m2 ? HexColor(0x284d22) : CSlot(), m2 ? CGold() : CPanel(), nullptr, [&, pI]() {
-                std::string f; if (pI->TakeCraftOutput(false, false, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
-                else if (!f.empty()) ShowFeed(f);
-            });
-            if (m2) {
-                DrawBtn(sh, tx, x + 262.0f, topY + 82.0f, 46.0f, 22.0f, "All", CAmber(), CDark(), 11.0f, [&, pI]() {
-                    std::string f; if (pI->TakeCraftOutput(false, true, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
-                    else if (!f.empty()) ShowFeed(f);
-                });
-            }
-        } else {
-            // 3x3 Meja Kerja Workbench Grid + Big Output Slot
+            // Right Side: 3x3 Workbench + Controls + 4x9 Material Picker
+            float rx = x + 336.0f, rw = 354.0f;
+            DrawBox(sh, tx, rx, topY, rw, 148.0f, HexColor(0x27160b), craft3x3 ? CGold() : CPanel());
+            DrawText(sh, tx, craft3x3 ? "MEJA KERJA 3x3 AKTIF" : "GRID KERAJINAN (SAKU 2x2)", rx + 10.0f, topY + 5.0f, 11.5f, CGold());
             for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
                 int gi = r * 3 + c;
-                drawMcSlot(x + 18.0f + c * 40.0f, topY + 4.0f + r * 40.0f, 37.0f, inv.craftGrid[gi], CSlot(), CPanel(), nullptr, [&, pI, gi]() {
+                bool locked = (!craft3x3 && (r >= 2 || c >= 2));
+                DrawBeveledSlot(sh, tx, rx + 10.0f + c * 41.0f, topY + 23.0f + r * 41.0f, 38.0f,
+                                inv.craftGrid[gi], CSlot(), CPanel(), nullptr, locked, [&, pI, gi, locked]() {
+                    if (locked) { ShowFeed("Gunakan Meja Kerja untuk slot 3x3!"); return; }
                     pI->ClickSlot(pI->craftGrid[gi], mcSplitMode);
                 });
             }
-            DrawText(sh, tx, "▶", x + 144.0f, topY + 52.0f, 18.0f, CGold());
-            const Recipe* m3 = inv.MatchCraft(true);
-            Slot out3 = m3 ? Slot{m3->id, m3->count} : Slot{};
-            drawMcSlot(x + 166.0f, topY + 40.0f, 44.0f, out3, m3 ? HexColor(0x284d22) : CSlot(), m3 ? CGold() : CPanel(), nullptr, [&, pI]() {
-                std::string f; if (pI->TakeCraftOutput(true, false, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+            DrawText(sh, tx, "▶", rx + 139.0f, topY + 72.0f, 17.0f, CGold());
+            const Recipe* mCur = inv.MatchCraft(craft3x3);
+            Slot outCur = mCur ? Slot{mCur->id, mCur->count} : Slot{};
+            DrawBeveledSlot(sh, tx, rx + 160.0f, topY + 58.0f, 48.0f, outCur,
+                            mCur ? HexColor(0x285222) : CSlot(), mCur ? CGold() : CPanel(), nullptr, false, [&, pI]() {
+                std::string f;
+                if (pI->TakeCraftOutput(craft3x3, false, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
                 else if (!f.empty()) ShowFeed(f);
             });
-            if (m3) {
-                DrawBtn(sh, tx, x + 162.0f, topY + 90.0f, 52.0f, 24.0f, "Semua", CAmber(), CDark(), 11.0f, [&, pI]() {
-                    std::string f; if (pI->TakeCraftOutput(true, true, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
-                    else if (!f.empty()) ShowFeed(f);
-                });
-            }
-        }
-
-        // Right-Top Info & Quick Actions Box (Shared for 2x2 & 3x3)
-        float ix0 = craft3x3 ? (x + 226.0f) : (x + 314.0f);
-        float iw0 = (x + w - 10.0f) - ix0;
-        DrawBox(sh, tx, ix0, topY, iw0, 137.0f, CSlot(), CPanel());
-        const Slot* inspect = !inv.cursor.empty() ? &inv.cursor : (selSlot >= 0 && selSlot < Inventory::Size && !inv.slots[selSlot].empty()) ? &inv.slots[selSlot] : nullptr;
-        if (inspect) {
-            const ItemDef* it = GameData::Get().FindItem(inspect->id);
-            std::string nm = it ? it->name : inspect->id;
-            DrawText(sh, tx, nm, ix0 + 8.0f, topY + 6.0f, 12.0f, CGold());
-            std::string desc = (!inv.cursor.empty() ? "[Di Tangan] " : "") + std::string("x") + std::to_string(inspect->n);
-            if (it && it->kind == ItemKind::Armor) desc += " · Def +" + std::to_string(it->power);
-            else if (it && it->kind == ItemKind::Tool) desc += " · Atk " + std::to_string(it->power);
-            DrawText(sh, tx, desc, ix0 + 8.0f, topY + 25.0f, 10.5f, CCream());
-
-            float bwBtn = (iw0 - 20.0f) * 0.5f;
-            if (selSlot >= 0 && selSlot < Inventory::Size && !inv.slots[selSlot].empty()) {
-                DrawBtn(sh, tx, ix0 + 7.0f, topY + 46.0f, bwBtn, 26.0f, "Cepat", CAmber(), CDark(), 11.0f, [&, pI]() {
-                    pI->QuickEquipOrMove(selSlot); selSlot = -1;
-                });
-                DrawBtn(sh, tx, ix0 + 13.0f + bwBtn, topY + 46.0f, bwBtn, 26.0f, selSlot == inv.held ? "Lepas" : "Pegang", CGreen(), CDark(), 11.0f, [&, pI, closeBag]() {
-                    pI->held = (selSlot == pI->held) ? -1 : selSlot; closeBag();
-                });
-            }
-            if (it && it->kind == ItemKind::Food) {
-                std::string eid = inspect->id;
-                DrawBtn(sh, tx, ix0 + 7.0f, topY + 76.0f, bwBtn, 26.0f, eid == "gelasA" ? "Minum" : "Makan", CGreen(), CDark(), 11.0f, [&, eid, nm, pI, closeBag]() {
-                    pI->ReturnCraftGrid(); closeBag();
-                    if (eid == "gelasA") { if (ev.onEat) ev.onEat(eid); }
-                    else AskConfirm("Makan " + nm + "?", [&, eid]() { if (ev.onEat) ev.onEat(eid); });
-                });
-            }
-            std::string did = inspect->id;
-            DrawBtn(sh, tx, ix0 + (it && it->kind == ItemKind::Food ? (13.0f + bwBtn) : 7.0f), topY + 76.0f, bwBtn, 26.0f, "Buang 1", CRed(), CCream(), 11.0f, [&, did, pI]() {
-                if (!pI->cursor.empty()) {
-                    pI->cursor.n -= 1;
-                    if (pI->cursor.n <= 0) pI->cursor = Slot{};
-                    pI->dirty = true;
-                }
-                if (ev.onDropOne) ev.onDropOne(did);
+            DrawBtn(sh, tx, rx + 220.0f, topY + 24.0f, 122.0f, 34.0f, "BUAT x1",
+                    mCur ? CGreen() : CPanel(), mCur ? CDark() : CCream(), 12.5f, [&, pI]() {
+                std::string f;
+                if (pI->TakeCraftOutput(craft3x3, false, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                else ShowFeed(f.empty() ? "Susun pola bahan dulu!" : f);
             });
-            DrawText(sh, tx, "Ketuk Resep/Grid", ix0 + 8.0f, topY + 111.0f, 10.0f, HexColor(0xc5b89e));
-        } else {
-            DrawText(sh, tx, "Ketuk barang u/ angkat", ix0 + 8.0f, topY + 24.0f, 10.8f, CCream());
-            DrawText(sh, tx, "Taruh di grid 2x2/3x3", ix0 + 8.0f, topY + 42.0f, 10.8f, CCream());
-            DrawText(sh, tx, "Atau pakai ÷2 / x1", ix0 + 8.0f, topY + 60.0f, 10.8f, CAmber());
-            if (!inv.armor[0].empty() || !inv.armor[1].empty() || !inv.armor[2].empty() || !inv.armor[3].empty()) {
-                DrawText(sh, tx, "Armor aktif: +" + std::to_string(inv.TotalDefense()), ix0 + 8.0f, topY + 86.0f, 11.0f, HexColor(0x9fc8ff));
+            DrawBtn(sh, tx, rx + 220.0f, topY + 64.0f, 122.0f, 34.0f, "BUAT SEMUA",
+                    mCur ? CAmber() : CPanel(), mCur ? CDark() : CCream(), 12.0f, [&, pI]() {
+                std::string f;
+                if (pI->TakeCraftOutput(craft3x3, true, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                else ShowFeed(f.empty() ? "Susun pola bahan dulu!" : f);
+            });
+            DrawBtn(sh, tx, rx + 220.0f, topY + 104.0f, 122.0f, 32.0f, "Bersihkan Grid",
+                    CPanel(), CCream(), 11.5f, [&]() { if (ev.onCloseBag) ev.onCloseBag(); });
+
+            // Bottom Right: Compact 3x9 Backpack + 1x9 Hotbar Material Picker
+            float matY = topY + 154.0f;
+            DrawText(sh, tx, "STOK TAS & HOTBAR (KETUK TARUH)", rx + 4.0f, matY, 10.5f, CGold());
+            for (int i = 9; i < 36; ++i) {
+                int row = (i - 9) / 9, col = (i - 9) % 9;
+                float sx = rx + 6.0f + col * 38.0f, sy = matY + 15.0f + row * 38.0f;
+                Vec4 bd = (i == selSlot) ? CGold() : CPanel();
+                DrawBeveledSlot(sh, tx, sx, sy, 35.0f, inv.slots[i], CSlot(), bd, nullptr, false, [&, pI, i]() {
+                    selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
+                });
             }
-        }
-
-        // Main Backpack 3x9 (slots 9..35)
-        float bagY = topY + 144.0f;
-        DrawText(sh, tx, "TAS (27 SLOT)", x + 14.0f, bagY, 11.0f, CGold());
-        for (int i = 9; i < 36; ++i) {
-            int row = (i - 9) / 9, col = (i - 9) % 9;
-            float sx = x + 14.0f + col * 48.0f, sy = bagY + 16.0f + row * 45.0f;
-            Vec4 bd = (i == selSlot) ? CGold() : CPanel();
-            drawMcSlot(sx, sy, 42.0f, inv.slots[i], CSlot(), bd, nullptr, [&, pI, i]() {
-                selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
-            });
-        }
-
-        // Bottom Hotbar (slots 0..8)
-        float hbY = bagY + 154.0f;
-        DrawText(sh, tx, "HOTBAR", x + 14.0f, hbY, 11.0f, CGold());
-        for (int i = 0; i < 9; ++i) {
-            float sx = x + 14.0f + i * 48.0f, sy = hbY + 15.0f;
-            Vec4 bg = (i == inv.held) ? HexColor(0x2f5a27) : CSlot();
-            Vec4 bd = (i == selSlot) ? CGold() : (i == inv.held) ? CGreen() : CPanel();
-            drawMcSlot(sx, sy, 42.0f, inv.slots[i], bg, bd, nullptr, [&, pI, i]() {
-                selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
-            });
+            float mhbY = matY + 134.0f;
+            for (int i = 0; i < 9; ++i) {
+                float sx = rx + 6.0f + i * 38.0f;
+                Vec4 bg = (i == inv.held) ? HexColor(0x284e22) : CSlot();
+                Vec4 bd = (i == selSlot) ? CGold() : (i == inv.held) ? CGreen() : CPanel();
+                DrawBeveledSlot(sh, tx, sx, mhbY, 35.0f, inv.slots[i], bg, bd, nullptr, false, [&, pI, i]() {
+                    selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
+                });
+            }
         }
 
         // Floating Minecraft Item Stack on Touch Cursor
         if (!inv.cursor.empty()) {
             float fx = Clamp(lastPtrPos.x - 19.0f, x, x + w - 40.0f);
             float fy = Clamp(lastPtrPos.y - 44.0f, y, y + h - 40.0f);
-            DrawBox(sh, tx, fx, fy, 38.0f, 38.0f, {0.15f, 0.09f, 0.04f, 0.92f}, CGold());
-            DrawRect(sh, tx.GetIcon(inv.cursor.id), fx + 4.0f, fy + 4.0f, 30.0f, 30.0f, {1,1,1,1});
+            DrawBox(sh, tx, fx, fy, 38.0f, 38.0f, {0.15f, 0.09f, 0.04f, 0.94f}, CGold());
+            DrawRect(sh, tx.GetIcon(inv.cursor.id), fx + 4.0f, fy + 4.0f, 30.0f, 30.0f, {1, 1, 1, 1});
             if (inv.cursor.n > 1) DrawText(sh, tx, std::to_string(inv.cursor.n), fx + 35.0f, fy + 24.0f, 11.5f, CGold(), 2);
         }
     }
@@ -1240,16 +1595,8 @@ private:
 
     // ---- Hit Tests ---------------------------------------------------
     void HandleModalDown(int pid, float x, float y, const SettingsData& S) {
+        (void)S;
         lastPtrPos = {x, y};
-        for (int i = int(hitboxes.size()) - 1; i >= 0; --i) {
-            const auto& h = hitboxes[i];
-            if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
-                if (audioPtr) audioPtr->Play("ui");
-                auto fn = h.onClick;
-                if (fn) fn();
-                return;
-            }
-        }
         if (screen == Screen::Settings) {
             for (const auto& s : sliders) {
                 if (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) {
@@ -1259,17 +1606,40 @@ private:
                 }
             }
         }
+        int hitIdx = -1;
+        for (int i = int(hitboxes.size()) - 1; i >= 0; --i) {
+            const auto& h = hitboxes[i];
+            if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
+                hitIdx = i;
+                break;
+            }
+        }
+        if (hitIdx >= 0 && !hitboxes[hitIdx].inScroll) {
+            if (audioPtr) audioPtr->Play("ui");
+            auto fn = hitboxes[hitIdx].onClick;
+            if (fn) fn();
+            return;
+        }
         if (screen == Screen::WorldList || screen == Screen::Settings || screen == Screen::Help || screen == Screen::Bag) {
-            ptrs[pid] = {R_SCROLL, x, y, x, y, 0, 0, -1, false};
+            ptrs[pid] = {R_SCROLL, x, y, x, y, 0, 0, hitIdx, false};
+            return;
+        }
+        if (hitIdx >= 0) {
+            if (audioPtr) audioPtr->Play("ui");
+            auto fn = hitboxes[hitIdx].onClick;
+            if (fn) fn();
         }
     }
 
     bool HandleHudDown(int pid, float x, float y, const SettingsData& S, const Inventory& inv,
                        const Boats& boats, const FishingSystem& fishing, bool onBoat) {
         if (fishing.fightActive) {
-            if (std::hypot(x - (safeL + 59), y - (virtH - safeB - 61)) < 42) { leftHeld = true; ptrs[pid] = {R_FISH_L, x,y,x,y}; return true; }
-            if (std::hypot(x - (safeL + 145), y - (virtH - safeB - 61)) < 42) { rightHeld = true; ptrs[pid] = {R_FISH_R, x,y,x,y}; return true; }
-            if (std::hypot(x - (virtW - safeR - 70), y - (virtH - safeB - 72)) < 50) { reelHeld = true; ptrs[pid] = {R_FISH_G, x,y,x,y}; return true; }
+            float tapCx = virtW - safeR - 126.0f + 51.0f, tapCy = virtH - safeB - 126.0f + 51.0f;
+            if (std::hypot(x - tapCx, y - tapCy) < 58.0f) {
+                reelHeld = true; ptrs[pid] = {R_FISH_G, x, y, x, y};
+                if (ev.onFishTap) ev.onFishTap();
+                return true;
+            }
         }
         for (int i = int(hitboxes.size()) - 1; i >= 0; --i) {
             const auto& h = hitboxes[i];

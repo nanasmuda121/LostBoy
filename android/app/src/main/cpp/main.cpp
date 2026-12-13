@@ -23,6 +23,7 @@
 #include "rimba_ui.hpp"
 
 #include <chrono>
+#include <thread>
 #include <mutex>
 #include <queue>
 #include <vector>
@@ -93,7 +94,9 @@ public:
     Vec2 bedSpawn{};
 
     float actionCd = 0, walkAccum = 0, saveTimer = 0, sleepT = 0, simNow = 0, waterDripTimer = 0, drownTimer = 0;
-    bool askedFood = false, sleeping = false;
+    bool askedFood = false, sleeping = false, cachedHasWorlds = false, paused = false;
+    float appliedRes = -1.0f;
+    int rawWinW = 0, rawWinH = 0;
     int sleepTentIdx = -1;
     Vec3 sleepFrom{};
     Vec3 camPos{0, 5, -10}, camTarget{0, 1, 0};
@@ -127,6 +130,7 @@ public:
         ps.x = spawn.x; ps.z = spawn.y; ps.y = world.H(ps.x, ps.z);
         weather.Init();
         weather.Reset(settings.dc, settings.wc);
+        cachedHasWorlds = !SaveSys::LoadIndex().empty();
         ui.screen = RimbaUI::Screen::MainMenu;
     }
 
@@ -162,11 +166,16 @@ public:
         if (!eglChooseConfig(display, cfgAttribs, &config, 1, &numCfg) || numCfg == 0) {
             eglChooseConfig(display, cfgAttribs16, &config, 1, &numCfg);
         }
-        int nw = app->window ? ANativeWindow_getWidth(app->window) : 0;
-        int nh = app->window ? ANativeWindow_getHeight(app->window) : 0;
-        if (nw > 0 && nh > 0 && std::min(nw, nh) > 780) {
-            float sc = 780.0f / float(std::min(nw, nh));
-            ANativeWindow_setBuffersGeometry(app->window, int(nw * sc + 0.5f), int(nh * sc + 0.5f), 0);
+        rawWinW = app->window ? ANativeWindow_getWidth(app->window) : 0;
+        rawWinH = app->window ? ANativeWindow_getHeight(app->window) : 0;
+        appliedRes = Clamp(settings.res, 0.55f, 1.0f);
+        if (rawWinW > 0 && rawWinH > 0) {
+            float maxShort = 660.0f * appliedRes;
+            int minSide = std::min(rawWinW, rawWinH);
+            if (float(minSide) > maxShort) {
+                float sc = maxShort / float(minSide);
+                ANativeWindow_setBuffersGeometry(app->window, std::max(320, int(rawWinW * sc + 0.5f)), std::max(240, int(rawWinH * sc + 0.5f)), 0);
+            }
         }
         if (context == EGL_NO_CONTEXT) {
             const EGLint ctxAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
@@ -178,8 +187,8 @@ public:
 
         eglQuerySurface(display, surface, EGL_WIDTH, &winW);
         eglQuerySurface(display, surface, EGL_HEIGHT, &winH);
-        touchScaleX = (nw > 0 && winW > 0) ? (float(winW) / float(nw)) : 1.0f;
-        touchScaleY = (nh > 0 && winH > 0) ? (float(winH) / float(nh)) : 1.0f;
+        touchScaleX = (rawWinW > 0 && winW > 0) ? (float(winW) / float(rawWinW)) : 1.0f;
+        touchScaleY = (rawWinH > 0 && winH > 0) ? (float(winH) / float(rawWinH)) : 1.0f;
         eglSwapInterval(display, 1);
 
         if (!shaders.CompileAll()) return false;
@@ -195,7 +204,7 @@ public:
         LoadPlayerModelsAsset();
         LoadUserModelsAsset();
         ui.InitGL();
-        BuildShadowFBO(gfxInit >= 3 ? 1280 : 1024);
+        BuildShadowFBO(gfxInit >= 3 ? 1024 : 768);
         BakeNativeFontAtlas();
 
         int insets[4] = {0, 0, 0, 0};
@@ -283,11 +292,17 @@ public:
         // Apply accumulated touch camera deltas
         if (ui.yawDelta != 0 || ui.pitchDelta != 0) {
             yaw += ui.yawDelta;
-            pitch = Clamp(pitch + ui.pitchDelta, -0.78f, 1.32f);
+            pitch = Clamp(pitch + ui.pitchDelta, FirstPersonNow() ? -1.18f : -0.82f, 1.36f);
             ui.yawDelta = ui.pitchDelta = 0;
         }
         if (ui.zoomMulFactor != 1.0f) {
-            zoomMul = Clamp(zoomMul * ui.zoomMulFactor, 0.03f, 2.5f);
+            int zNow = int(Clamp(std::round(settings.zoom), 0, 3));
+            if (zNow >= 3 && ui.zoomMulFactor > 1.06f) {
+                // Pinching out from 1P smoothly exits back to 3P Dekat
+                settings.zoom = 2.0f; zoomMul = 1.0f;
+            } else {
+                zoomMul = Clamp(zoomMul * ui.zoomMulFactor, 0.03f, 2.5f);
+            }
             ui.zoomMulFactor = 1.0f;
         }
 
@@ -305,14 +320,30 @@ public:
             weather.Step(dt, dummyT, dummyDay, fday, audio, water, {ps.x, ps.y, ps.z}, Biome::Grassland, false, false, 0, settings.dark, int(std::round(settings.gfx)), seed);
             water.Step(dt, boats.waveTime);
             ps.gender = settings.gender;
-            boy.UpdateAnimation(ps, world, dt, simNow, true, 0, false, false, false, {},{},{},{}, 0);
+            boy.UpdateAnimation(ps, world, dt, simNow, true, 0, false, false, false, false, {},{},{},{},{}, 0);
         } else {
             StepGame(dt);
         }
 
+        // Apply live resolution changes cleanly without wasting shader work
+        float targetRes = Clamp(settings.res, 0.55f, 1.0f);
+        if (rawWinW > 0 && rawWinH > 0 && app->window && std::abs(targetRes - appliedRes) > 0.04f) {
+            appliedRes = targetRes;
+            float maxShort = 660.0f * appliedRes;
+            int minSide = std::min(rawWinW, rawWinH);
+            int bw = (float(minSide) > maxShort) ? std::max(320, int(rawWinW * (maxShort / float(minSide)) + 0.5f)) : rawWinW;
+            int bh = (float(minSide) > maxShort) ? std::max(240, int(rawWinH * (maxShort / float(minSide)) + 0.5f)) : rawWinH;
+            ANativeWindow_setBuffersGeometry(app->window, bw, bh, 0);
+            eglQuerySurface(display, surface, EGL_WIDTH, &winW);
+            eglQuerySurface(display, surface, EGL_HEIGHT, &winH);
+            touchScaleX = (winW > 0) ? (float(winW) / float(rawWinW)) : 1.0f;
+            touchScaleY = (winH > 0) ? (float(winH) / float(rawWinH)) : 1.0f;
+            int insets[4] = {0, 0, 0, 0}; QuerySafeInsets(insets);
+            ui.Resize(winW, winH, insets[0], insets[1], insets[2], insets[3]);
+        }
+
         RenderScene(dt);
-        auto list = SaveSys::LoadIndex();
-        ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), !list.empty(), worldName, &weather.screenDrops);
+        ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, &weather.screenDrops);
         eglSwapBuffers(display, surface);
     }
 
@@ -475,10 +506,15 @@ private:
             std::string target = (id == "__CURRENT__") ? worldId : id;
             if (!target.empty()) SaveSys::DeleteWorld(target);
             if (id == "__CURRENT__") { started = false; worldId.clear(); }
+            cachedHasWorlds = !SaveSys::LoadIndex().empty();
+            ui.worldListDirty = true;
         };
         ui.ev.onDeleteAllWorlds = [&]() {
             for (const auto& w : SaveSys::LoadIndex()) SaveSys::DeleteWorld(w.id);
-            started = false; worldId.clear(); ui.screen = RimbaUI::Screen::MainMenu;
+            started = false; worldId.clear();
+            cachedHasWorlds = false;
+            ui.worldListDirty = true;
+            ui.screen = RimbaUI::Screen::MainMenu;
         };
         ui.ev.onSave = [&]() { SaveCurrentWorld(); };
         ui.ev.onSaveSettings = [&]() {
@@ -559,8 +595,34 @@ private:
         ui.ev.onDismount = [&]() { std::string t; boats.Dismount(world, ps, audio, t); ui.ShowFeed(t); };
         ui.ev.onGrillFlip = [&]() { fishing.Flip(audio); };
         ui.ev.onGrillLift = [&]() { std::string t; fishing.Lift(inv, ps, audio, t); ui.ShowFeed(t); };
+        ui.ev.onFishTap = [&]() {
+            std::string t;
+            fishing.TapFight(ps, water, boats, audio, t);
+            if (fishing.outVib > 0) { Vibrate(fishing.outVib); fishing.outVib = 0; }
+            if (!t.empty()) ui.ShowFeed(t);
+        };
+        ui.ev.onToggleFps = [&]() {
+            if (int(std::round(settings.zoom)) >= 3) {
+                settings.zoom = 1.0f; zoomMul = 1.0f; zs = 1.0f;
+                ui.ShowFeed("Kamera Orang Ketiga (3P)");
+            } else {
+                settings.zoom = 3.0f; zoomMul = 1.0f; zs = 1.0f;
+                ui.ShowFeed("Kamera Orang Pertama (1P)");
+            }
+            SaveSys::SaveSettings(settings);
+        };
         ui.ev.onCloseBag = [&]() {
             Vec2 fw{std::sin(ps.ry), std::cos(ps.ry)};
+            if (!inv.cursor.empty()) {
+                int rm = inv.FreeRoom(inv.cursor.id);
+                int keep = std::min(inv.cursor.n, rm);
+                if (keep > 0) inv.Add(inv.cursor.id, keep);
+                int left = inv.cursor.n - keep;
+                if (left > 0) {
+                    world.SpawnDrop(inv.cursor.id, left, {ps.x + fw.x * 0.8f, ps.y + 1.2f, ps.z + fw.y * 0.8f}, {fw.x * 2.5f, 2.5f, fw.y * 2.5f}, 1.5f);
+                }
+                inv.cursor = Slot{}; inv.dirty = true;
+            }
             inv.ReturnCraftGrid([&](const std::string& did, int cnt) {
                 world.SpawnDrop(did, cnt, {ps.x + fw.x * 0.8f, ps.y + 1.2f, ps.z + fw.y * 0.8f}, {fw.x * 2.5f, 2.5f, fw.y * 2.5f}, 1.5f);
             });
@@ -594,6 +656,8 @@ private:
         auto idx = SaveSys::LoadIndex();
         idx.insert(idx.begin(), {worldId, worldName, playerName, 1, difficulty, gender, std::time(nullptr)});
         SaveSys::SaveIndex(idx);
+        cachedHasWorlds = true;
+        ui.worldListDirty = true;
         started = true;
         SaveCurrentWorld();
         ui.ShowFeed("Selamat datang, " + playerName);
@@ -630,12 +694,22 @@ private:
     }
 
 public:
+    bool FirstPersonNow() const {
+        int zIdx = int(Clamp(std::round(settings.zoom), 0, 3));
+        if (ps.sl > 0.0f || ps.hp <= 0.0f) return false;
+        if (fishing.state == FishingSystem::State::Leap || fishing.state == FishingSystem::State::Show) return false;
+        float baseD = zIdx == 0 ? 10.0f : zIdx == 1 ? 7.0f : 4.5f;
+        return (zIdx >= 3) || (baseD * zs * (ps.boatIdx >= 0 ? 1.7f : (ps.mountIdx >= 0 ? 1.25f : 1.0f)) < 0.95f);
+    }
+
     void SaveCurrentWorld() {
         SaveSys::SaveSettings(settings);
         if (!started || worldId.empty()) return;
         auto idx = SaveSys::LoadIndex();
         for (auto& w : idx) if (w.id == worldId) { w.day = day; w.name = worldName; w.playerName = playerName; w.diff = difficulty; w.gender = ps.gender; w.timestamp = std::time(nullptr); }
         SaveSys::SaveIndex(idx);
+        cachedHasWorlds = !idx.empty();
+        ui.worldListDirty = true;
 
         WorldSave d;
         d.seed = seed; d.px = ps.x; d.pz = ps.z; d.hp = ps.hp; d.hu = ps.hu; d.th = ps.th;
@@ -710,7 +784,18 @@ private:
         Vec2 fw{std::sin(ps.ry), std::cos(ps.ry)};
 
         if (it && it->kind == ItemKind::Rod) {
-            if (first) { std::string t; fishing.Press(id, ps, world, water, boats, audio, t); if (!t.empty()) ui.ShowFeed(t); }
+            if (first) {
+                if (fishing.state == FishingSystem::State::Fight) {
+                    std::string t;
+                    fishing.TapFight(ps, water, boats, audio, t);
+                    if (fishing.outVib > 0) { Vibrate(fishing.outVib); fishing.outVib = 0; }
+                    if (!t.empty()) ui.ShowFeed(t);
+                } else {
+                    std::string t;
+                    fishing.Press(id, ps, world, water, boats, audio, t);
+                    if (!t.empty()) ui.ShowFeed(t);
+                }
+            }
             return;
         }
         if (fishing.Busy()) return;
@@ -830,7 +915,7 @@ private:
         if (first && !isAxe) {
             for (const auto& p : world.placed) {
                 if (p.id == "meja_kerja" && (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z) < 12.25f) {
-                    ui.craft3x3 = true; ui.recipeBook = true; ui.selSlot = -1; ui.scrollY = 0;
+                    ui.craft3x3 = true; ui.uiCraftView = true; ui.selSlot = -1; ui.scrollY = 0;
                     ui.screen = RimbaUI::Screen::Bag;
                     audio.Play("ui");
                     return;
@@ -984,6 +1069,7 @@ private:
         float sdt = dt * fishing.timeScale;
         boats.waveTime += sdt;
 
+        float prevGameClock = float(day) + gameT;
         TerrainInfo ti = WorldGen::Info(ps.x, ps.z, seed);
         bool snowB = (ti.biome == Biome::Snow || GameData::AmbientTemp(ti.biome) < 0);
         bool shel = world.TentCover(ps.x, ps.z);
@@ -993,6 +1079,7 @@ private:
         if (fDayMsg > 0.5f) ui.ShowFeed("Hari ke-" + std::to_string(day));
 
         if (sleeping) StepSleep(sdt);
+        float dGameDays = std::max(0.0f, (float(day) + gameT) - prevGameClock);
         actionCd -= sdt;
 
         bool busy = ui.IsBusy() || sleeping;
@@ -1021,7 +1108,7 @@ private:
                     float sneakMul = 1.0f - 0.52f * ps.sneakA;
                     float sp = 5.0f * mg * sneakMul * mountMul * (1 - 0.85f * ps.sitA) * (ps.sw ? 0.5f : 1 - 0.45f * ps.wd) * (1 - 0.35f * inv.BagK()) * (run ? 1.7f : 1.0f);
                     tvx = ux * sp; tvz = uz * sp;
-                    ps.ry += WrapAngle(std::atan2(vx, vz) - ps.ry) * std::min(1.0f, sdt * 12.0f);
+                    if (!FirstPersonNow()) ps.ry += WrapAngle(std::atan2(vx, vz) - ps.ry) * std::min(1.0f, sdt * 12.0f);
                     ps.wk += sdt * 10.0f * (run ? 1.45f : (ps.sneak ? 0.68f : 1.0f));
                 } else ps.wk = 0;
 
@@ -1157,7 +1244,10 @@ private:
                     drownTimer = 0.0f;
                 }
             }
-            if (ui.aimHeld && ps.boatIdx < 0 && !ps.sit) ps.ry += WrapAngle(yaw - ps.ry) * std::min(1.0f, sdt * 12.0f);
+            if (ps.boatIdx < 0 && ps.mountIdx < 0) world.PushOut(ps.x, ps.z, ps.y);
+            if ((ui.aimHeld || FirstPersonNow()) && ps.boatIdx < 0 && !ps.sit && fishing.state != FishingSystem::State::Fight) {
+                ps.ry += WrapAngle(yaw - ps.ry) * std::min(1.0f, sdt * 16.0f);
+            }
             if (ui.actHeld && actionCd <= 0.0f) DoAction(false);
         }
 
@@ -1187,8 +1277,13 @@ private:
             if (f.rest > 2.2f) world.falling.erase(world.falling.begin() + i);
         }
         for (int i = int(world.drops.size()) - 1; i >= 0; --i) {
-            auto& d = world.drops[i]; d.age += sdt;
-            if (d.age > 900.0f) { world.drops.erase(world.drops.begin() + i); continue; }
+            auto& d = world.drops[i];
+            d.age += sdt;
+            d.gameAge += dGameDays;
+            if ((settings.dc && d.gameAge >= 1.0f) || (!settings.dc && d.age >= 300.0f)) {
+                world.drops.erase(world.drops.begin() + i);
+                continue;
+            }
             float gh = world.H(d.pos.x, d.pos.z);
             d.vel.y -= 18.0f * sdt; d.pos += d.vel * sdt;
             if (gh < -0.35f && !GameData::IsHeavy(d.id)) {
@@ -1238,11 +1333,14 @@ private:
 
         boy.RebuildHeld(ps.boatIdx >= 0 ? "" : inv.HeldId());
         fishing.Step(sdt, simNow, ps, world, water, boats, inv, audio, ui.leftHeld, ui.rightHeld, ui.reelHeld, busy, fireMsg, fovDeg);
+        if (fishing.outVib > 0) { Vibrate(fishing.outVib); fishing.outVib = 0; }
         if (!fireMsg.empty()) ui.ShowFeed(fireMsg);
 
+        bool isFpsNow = FirstPersonNow();
         boy.UpdateAnimation(ps, world, sdt, simNow, busy, boats.wheelAngle,
-                            fishing.hasRodPose, fishing.twoHand, fishing.legPose,
-                            fishing.poseArmR, fishing.poseForeR, fishing.poseArmL, fishing.poseForeL, fishing.poseKneeDeg);
+                            fishing.hasRodPose, fishing.twoHand, fishing.legPose, fishing.spinePose,
+                            fishing.poseSpine, fishing.poseArmR, fishing.poseForeR, fishing.poseArmL, fishing.poseForeL,
+                            fishing.poseKneeDeg, isFpsNow, pitch);
 
         int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio);
         if (mobDmg > 0 && ps.hp > 0) {
@@ -1265,17 +1363,18 @@ private:
 
         world.UpdateGhost(ps.boatIdx >= 0 ? "" : inv.HeldId(), {ps.x, ps.y, ps.z}, {std::sin(ps.ry), std::cos(ps.ry)}, ps.ry);
 
-        // Camera Update (always locked on character target + spring-arm terrain/object collision)
+        // Camera Update (always locked on character target + spring-arm terrain/object collision + 1P eye camera)
         zs += (zoomMul - zs) * std::min(1.0f, dt * 12.0f);
-        int zIdx = int(Clamp(std::round(settings.zoom), 0, 2));
+        int zIdx = int(Clamp(std::round(settings.zoom), 0, 3));
         float baseD = zIdx == 0 ? 10.0f : zIdx == 1 ? 7.0f : 4.5f;
-        float d0 = baseD * zs * (ps.boatIdx >= 0 ? 1.7f : (ps.mountIdx >= 0 ? 1.25f : 1.0f));
-        float ty = ps.y + 1.6f - 0.78f * Smooth(ps.sitA) - 0.44f * Smooth(ps.sneakA) - 0.55f * Smooth(ps.lieA) + (ps.boatIdx >= 0 ? 0.9f : (ps.mountIdx >= 0 ? 0.65f : 0));
-        if (d0 < 1.0f) {
+        float d0 = (zIdx >= 3) ? 0.5f : (baseD * zs * (ps.boatIdx >= 0 ? 1.7f : (ps.mountIdx >= 0 ? 1.25f : 1.0f)));
+        float ty = ps.y + 1.56f - 0.78f * Smooth(ps.sitA) - 0.44f * Smooth(ps.sneakA) - 0.55f * Smooth(ps.lieA) + (ps.boatIdx >= 0 ? 0.9f : (ps.mountIdx >= 0 ? 0.65f : 0));
+        if (FirstPersonNow()) {
             float cp = std::cos(pitch);
-            camPos = {ps.x + std::sin(yaw) * 0.12f, ty, ps.z + std::cos(yaw) * 0.12f};
+            float eyeFwd = (ps.boatIdx >= 0 || ps.mountIdx >= 0) ? 0.18f : Lerp(0.20f, 0.28f, Clamp01((pitch - 0.15f) / 1.0f));
+            camPos = {ps.x + std::sin(yaw) * eyeFwd, ty + 0.04f, ps.z + std::cos(yaw) * eyeFwd};
             camTarget = camPos + Vec3{std::sin(yaw) * cp, -std::sin(pitch), std::cos(yaw) * cp};
-            camArmDist = 1.0f;
+            camArmDist = 0.5f;
         } else {
             float dDesired = Clamp(d0, 1.2f, 24.0f);
             float cp = std::cos(pitch), sp = std::sin(pitch);
@@ -1361,7 +1460,7 @@ private:
     void RenderScene(float dt) {
         int gfx = Clamp(int(std::round(settings.gfx)), 0, 3);
         textures.SetTreeDetail(gfx >= 3);
-        int targetShRes = (gfx >= 3) ? 1280 : 1024;
+        int targetShRes = (gfx >= 3) ? 1024 : 768;
         if (hasShadowFbo && shadowRes != targetShRes) BuildShadowFBO(targetShRes);
         bool useShadows = (gfx >= 2 && hasShadowFbo);
         float useAces = (gfx >= 3) ? 1.0f : 0.0f;
@@ -1385,10 +1484,10 @@ private:
             for (const auto& kv : world.chunks) {
                 float chX = kv.second.cx * float(World::ChunkSize) + 8.0f;
                 float chZ = kv.second.cz * float(World::ChunkSize) + 8.0f;
-                if (std::abs(chX - qx) > 46.0f || std::abs(chZ - qz) > 46.0f) continue;
+                if (std::abs(chX - qx) > 30.0f || std::abs(chZ - qz) > 30.0f) continue;
                 for (const auto& o : kv.second.objs) {
                     if (o.type == ObjType::Grass) continue;
-                    if (std::abs(o.x - qx) > 36.0f || std::abs(o.z - qz) > 36.0f) continue;
+                    if (std::abs(o.x - qx) > 22.0f || std::abs(o.z - qz) > 22.0f) continue;
                     Mat4 M = Mat4::TRS({o.x, o.y, o.z}, Quat::EulerDeg(0, o.rotY * kRad2Deg, o.shakeRot), {o.scale, o.scale, o.scale});
                     if (o.type == ObjType::Tree) { shDraw(objMeshes.trunkTree, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownTree, M); glEnable(GL_CULL_FACE); }
                     else if (o.type == ObjType::Birch) { shDraw(objMeshes.trunkBirch, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownBirch, M); glEnable(GL_CULL_FACE); }
@@ -1397,7 +1496,7 @@ private:
                     else if (o.type == ObjType::Cactus) { shDraw(objMeshes.cactus[o.variant % 3], M); }
                     else if (o.type == ObjType::Rock) shDraw(objMeshes.rock, M);
                     else if (o.type == ObjType::Ore) shDraw(objMeshes.ore, M);
-                    else if (o.type == ObjType::Bush) { shDraw(objMeshes.bushWood, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.bushLeaves, M); glEnable(GL_CULL_FACE); }
+                    else if (o.type == ObjType::Bush) shDraw(objMeshes.bushWood, M);
                 }
             }
             for (const auto& p : world.placed) {
@@ -1591,6 +1690,8 @@ private:
         static std::vector<ObjDrawItem> buckets[9];
         for (int b = 0; b < 9; ++b) buckets[b].clear();
 
+        float grassMaxDist = (gfx >= 3) ? 26.0f : (gfx == 2) ? 20.0f : (gfx == 1) ? 14.0f : 10.0f;
+        float grassLim2 = std::min(fogLim2 * 0.56f, grassMaxDist * grassMaxDist);
         for (const auto& kv : world.chunks) {
             float chX = kv.second.cx * float(World::ChunkSize) + 8.0f;
             float chZ = kv.second.cz * float(World::ChunkSize) + 8.0f;
@@ -1598,8 +1699,9 @@ private:
             for (const auto& o : kv.second.objs) {
                 float d2 = (o.x - ps.x)*(o.x - ps.x) + (o.z - ps.z)*(o.z - ps.z);
                 if (d2 > fogLim2) continue;
+                if (o.type == ObjType::Grass && d2 > grassLim2) continue;
+                if (o.type == ObjType::Bush && d2 > 1764.0f) continue; // > 42m skip tiny distant bush
                 float rVis = (o.type == ObjType::Grass) ? 1.2f : (o.type == ObjType::Bush ? 2.0f : 6.0f);
-                if (o.type == ObjType::Grass && d2 > fogLim2 * 0.56f) continue;
                 if (!frustum.SphereVisible({o.x, o.y + rVis * 0.45f, o.z}, rVis)) continue;
                 buckets[int(o.type)].push_back({Mat4::TRS({o.x, o.y, o.z}, Quat::EulerDeg(0, o.rotY * kRad2Deg, o.shakeRot), {o.scale, o.scale, o.scale}), o.variant, d2});
             }
@@ -1750,16 +1852,18 @@ private:
             }
         }
 
-        // Player Character (Custom Skinned Boy/Girl + Equipped 3D Knight Armor; hide in first-person zoom)
-        if ((camPos - Vec3{ps.x, ps.y + 1.2f, ps.z}).Len() > 1.1f || !started) {
+        // Player Character (Custom Skinned Boy/Girl + Equipped 3D Armor; always visible, head hidden cleanly in 1P!)
+        {
+            bool isFpsRender = FirstPersonNow() && started;
             int gIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
+            const Mat4* activeSkinMats = isFpsRender ? boy.fpsSkinMats : boy.skinMats;
             if (boy.playerModels[gIdx].valid) {
                 const auto& pm = boy.playerModels[gIdx];
-                drawSkinnedFast(pm.mesh, boy.rootWorld, boy.skinMats, pm.tex, {1,1,1,1}, pm.doubleSided, pm.alphaCut ? 0.45f : 0.0f);
+                drawSkinnedFast(pm.mesh, boy.rootWorld, activeSkinMats, pm.tex, {1,1,1,1}, pm.doubleSided, pm.alphaCut ? 0.45f : 0.0f);
             } else {
                 drawObjFast(boy.hipsM,    boy.boneWorld[B_HIPS]);
                 drawObjFast(boy.torsoM,   boy.boneWorld[B_SPINE]);
-                drawObjFast(boy.headM,    boy.boneWorld[B_HEAD]);
+                if (!isFpsRender) drawObjFast(boy.headM, boy.boneWorld[B_HEAD]);
                 drawObjFast(boy.upArmM,   boy.boneWorld[B_ARM_L]);
                 drawObjFast(boy.foreArmM, boy.boneWorld[B_FORE_L]);
                 drawObjFast(boy.handM,    boy.handLWorld);
@@ -1774,9 +1878,10 @@ private:
                 drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_R]);
             }
             for (int a = 0; a < 4; ++a) {
+                if (isFpsRender && a == 0) continue; // skip helmet in 1P eye camera
                 if (inv.armor[a].empty()) continue;
                 if (const auto* am = userModels.GetArmor(gIdx, inv.armor[a].id)) {
-                    drawSkinnedFast(am->mesh, boy.rootWorld, boy.skinMats, am->tex, {1,1,1,1}, true, 0.0f);
+                    drawSkinnedFast(am->mesh, boy.rootWorld, activeSkinMats, am->tex, {1,1,1,1}, true, 0.0f);
                 }
             }
             ensureObjProg();
@@ -2115,6 +2220,7 @@ static LostBoyApp g_app;
 static void HandleCmd(android_app* app, int32_t cmd) {
     switch (cmd) {
         case APP_CMD_INIT_WINDOW:
+            g_app.paused = false;
             if (app->window) g_app.InitGL();
             break;
         case APP_CMD_TERM_WINDOW:
@@ -2122,11 +2228,13 @@ static void HandleCmd(android_app* app, int32_t cmd) {
             g_app.DestroyGL();
             break;
         case APP_CMD_PAUSE:
+            g_app.paused = true;
             g_app.audio.SetPaused(true);
             if (g_app.started && g_app.settings.autoSave) g_app.SaveCurrentWorld();
             break;
         case APP_CMD_RESUME:
         case APP_CMD_GAINED_FOCUS:
+            g_app.paused = false;
             g_app.audio.SetPaused(false);
             break;
         case APP_CMD_LOST_FOCUS:
@@ -2146,23 +2254,32 @@ void android_main(android_app* state) {
 
     auto prev = std::chrono::steady_clock::now();
     while (true) {
+        auto frameStart = std::chrono::steady_clock::now();
         int events;
         android_poll_source* source;
-        int timeout = (g_app.surface != EGL_NO_SURFACE) ? 0 : -1;
+        bool activeRender = (g_app.surface != EGL_NO_SURFACE && !g_app.paused);
+        int timeout = activeRender ? 0 : -1;
         while (ALooper_pollOnce(timeout, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
             if (source) source->process(state, source);
             if (state->destroyRequested) {
                 g_app.Shutdown();
                 return;
             }
-            timeout = (g_app.surface != EGL_NO_SURFACE) ? 0 : -1;
+            activeRender = (g_app.surface != EGL_NO_SURFACE && !g_app.paused);
+            timeout = activeRender ? 0 : -1;
         }
         auto now = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(now - prev).count();
         prev = now;
         dt = Clamp(dt, 0.001f, 0.05f);
-        if (g_app.surface != EGL_NO_SURFACE) {
+        if (activeRender) {
             g_app.TickAndRender(dt);
+            // Smooth 60 FPS cap (eliminates runaway 120Hz/144Hz GPU+CPU thermal throttling!)
+            constexpr auto kFrameBudget = std::chrono::microseconds(16667);
+            auto elapsed = std::chrono::steady_clock::now() - frameStart;
+            if (elapsed < kFrameBudget) {
+                std::this_thread::sleep_until(frameStart + kFrameBudget);
+            }
         }
     }
 }
