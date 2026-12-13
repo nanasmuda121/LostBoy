@@ -12,7 +12,7 @@ namespace rimba {
 
 class TextureBank {
 public:
-    GLuint white = 0, rounded = 0, circle = 0, grillGrad = 0;
+    GLuint white = 0, rounded = 0, circle = 0, genshinCircle = 0, genshinPill = 0, grillGrad = 0;
     GLuint grass = 0, rock = 0, sand = 0, snow = 0, macro = 0, water = 0, plank = 0;
     GLuint barkTree = 0, barkBirch = 0, barkAutumn = 0, barkPine = 0;
     GLuint leaf = 0, needle = 0, bushLeaf = 0;
@@ -30,6 +30,8 @@ public:
         white = UploadRGBA(&wPx, 1, 1, false, false);
         rounded = BakeRounded(64);
         circle = BakeCircle(64);
+        genshinCircle = BakeGenshinCircle(128);
+        genshinPill = BakeGenshinPill(256, 64);
         grillGrad = BakeGrillGrad(128);
 
         grass = BakeGrass(256);
@@ -82,7 +84,7 @@ public:
 
     void DestroyAll() {
         auto del = [](GLuint& t) { if (t) { glDeleteTextures(1, &t); t = 0; } };
-        del(white); del(rounded); del(circle); del(grillGrad);
+        del(white); del(rounded); del(circle); del(genshinCircle); del(genshinPill); del(grillGrad);
         del(grass); del(rock); del(sand); del(snow); del(macro); del(water); del(plank);
         del(barkTree); del(barkBirch); del(barkAutumn); del(barkPine);
         del(leaf); del(needle); del(bushLeaf);
@@ -215,6 +217,67 @@ private:
             p[y * s + x] = RGBA(255, 255, 255, a);
         }
         return UploadRGBA(p.data(), s, s, false, false);
+    }
+
+    static GLuint BakeGenshinCircle(int s) {
+        std::vector<uint32_t> p(s * s, 0);
+        float c = s * 0.5f - 0.5f, R = s * 0.5f - 3.0f;
+        for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
+            float dx = x - c, dy = y - c;
+            float d = std::sqrt(dx * dx + dy * dy);
+            uint32_t col = 0;
+            // Subtle dark outer ambient shadow halo
+            if (d < R + 2.6f && d >= R) {
+                float sa = Clamp01((R + 2.6f - d) / 2.6f) * 0.48f;
+                BlendPixel(col, 6, 10, 16, sa);
+            }
+            if (d < R + 0.8f) {
+                float cov = Clamp01(R + 0.8f - d);
+                float rimT = Clamp01((R - 0.6f - std::abs(d - (R - 1.6f))) * 1.3f);
+                float vGrad = Lerp(1.12f, 0.86f, float(y) / float(s));
+                float bgA = 0.62f + 0.14f * Clamp01(d / R);
+                BlendPixel(col, uint8_t(16 * vGrad), uint8_t(21 * vGrad), uint8_t(31 * vGrad), bgA * cov);
+                // Soft inner secondary hairline accent at 83% radius
+                float inRing = Clamp01(1.0f - std::abs(d - R * 0.83f) * 1.4f);
+                if (inRing > 0.0f) BlendPixel(col, 238, 222, 178, inRing * 0.28f * cov);
+                // Crisp outer champagne gold rim gradient
+                float goldTop = 1.0f - 0.22f * (float(y) / float(s));
+                BlendPixel(col, uint8_t(245 * goldTop), uint8_t(224 * goldTop), uint8_t(166 * goldTop), rimT * 0.94f * cov);
+            }
+            // Four delicate Genshin 4-point cardinal diamond accents on ring
+            for (int k = 0; k < 4; ++k) {
+                float a = k * kPi * 0.5f;
+                float sx = c + std::cos(a) * (R - 1.5f), sy = c + std::sin(a) * (R - 1.5f);
+                float dm = std::abs(x - sx) + std::abs(y - sy);
+                if (dm < 3.6f) {
+                    BlendPixel(col, 255, 244, 208, Clamp01((3.6f - dm) / 1.4f));
+                }
+            }
+            p[y * s + x] = col;
+        }
+        return UploadRGBA(p.data(), s, s, false, false);
+    }
+
+    static GLuint BakeGenshinPill(int w, int h) {
+        std::vector<uint32_t> p(w * h, 0);
+        float rad = h * 0.5f - 2.0f;
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            float dx = std::max({0.0f, (rad + 1.5f) - x, float(x) - (w - rad - 2.5f)});
+            float dy = std::abs(y - (h * 0.5f - 0.5f));
+            float d = std::sqrt(dx * dx + dy * dy);
+            uint32_t col = 0;
+            if (d < rad + 1.8f) {
+                float cov = Clamp01(rad + 1.2f - d);
+                float vGrad = Lerp(1.10f, 0.85f, float(y) / float(h));
+                BlendPixel(col, uint8_t(15 * vGrad), uint8_t(20 * vGrad), uint8_t(30 * vGrad), 0.74f * cov);
+                float sheen = Clamp01((h * 0.35f - y) / (h * 0.35f));
+                if (sheen > 0.0f && d < rad - 2.0f) BlendPixel(col, 255, 248, 225, sheen * 0.06f * cov);
+                float rim = Clamp01((1.6f - std::abs(d - (rad - 1.2f))) * 1.4f);
+                if (rim > 0.0f) BlendPixel(col, 238, 217, 162, rim * 0.90f * cov);
+            }
+            p[y * w + x] = col;
+        }
+        return UploadRGBA(p.data(), w, h, false, false);
     }
 
     static GLuint BakeGrillGrad(int w) {

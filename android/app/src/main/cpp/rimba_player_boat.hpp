@@ -198,7 +198,7 @@ public:
                     for (int k = 1; k < 4; ++k) if (v.w[k] > v.w[bi]) bi = k;
                     return int(v.j[bi]);
                 };
-                float wristY = (gid == 1) ? 0.872f : 0.905f;
+                float wristY = (pm.handL.y + pm.pivs[B_FORE_L].y) * 0.5f;
                 for (size_t t = 0; t + 2 < idx.size(); t += 3) {
                     uint32_t i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
                     int b0 = domBone(i0), b1 = domBone(i1), b2 = domBone(i2);

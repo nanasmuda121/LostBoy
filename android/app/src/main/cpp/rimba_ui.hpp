@@ -150,7 +150,7 @@ public:
     }
 
     // New World form
-    std::string nwWorld = "Dunia Baru", nwPlayer = "Boy", nwSeed = "";
+    std::string nwWorld = "Dunia Baru", nwPlayer = "Man", nwSeed = "";
     int nwDiff = 1, nwGender = 0, nwMode = 0; // nwMode: 0=Survival, 1=Kreatif
     bool nwDC = true, nwWC = true;
 
@@ -214,7 +214,7 @@ public:
 
     void OnTextPromptResult(int tag, const std::string& val) {
         if (tag == 1 && !val.empty()) nwWorld = val.substr(0, 16);
-        else if (tag == 2) nwPlayer = val.empty() ? "Boy" : val.substr(0, 12);
+        else if (tag == 2) nwPlayer = val.empty() ? "Man" : val.substr(0, 12);
         else if (tag == 3) nwSeed = val.substr(0, 20);
     }
 
@@ -460,7 +460,7 @@ private:
     struct SliderHit { int id; float x, y, w, h, minV, maxV; };
     std::vector<SliderHit> sliders;
 
-    // LostBoy Authentic Warm Wood Brown & Golden Yellow Palette
+    // LostBoy Warm Wood & Genshin Impact Champagne-Gold Accent Palette
     static Vec4 CWood()  { return HexColor(0x4a220c); }
     static Vec4 CPanel() { return HexColor(0x6b3415); }
     static Vec4 CSlot()  { return HexColor(0x3a1a09); }
@@ -471,6 +471,10 @@ private:
     static Vec4 CRed()   { return HexColor(0xe2553e); }
     static Vec4 CGreen() { return HexColor(0x8fcf4a); }
     static Vec4 CCream() { return HexColor(0xfff7df); }
+    static Vec4 CGSlate(){ return {0.07f, 0.09f, 0.14f, 0.72f}; }
+    static Vec4 CGGold() { return HexColor(0xf0deb2); }
+    static Vec4 CGHp()   { return HexColor(0x94d842); }
+    static Vec4 CGAqua() { return HexColor(0x52e0ff); }
 
     void RefreshCamPointers() {
         camDragging = false;
@@ -526,9 +530,23 @@ private:
         renderPass(0, 0, col);
     }
 
+    void DrawGenshinCircleBtn(const ShaderBank& sh, const TextureBank& tx, float cx, float cy, float rad,
+                              GLuint iconTex, const Vec4& innerGlow, const Vec4& iconTint = {0.98f, 0.96f, 0.90f, 1.0f}) const {
+        if (innerGlow.w > 0.01f) {
+            DrawRect(sh, tx.circle, cx - rad * 0.85f, cy - rad * 0.85f, rad * 1.70f, rad * 1.70f, innerGlow);
+        }
+        DrawRect(sh, tx.genshinCircle, cx - rad, cy - rad, rad * 2.0f, rad * 2.0f, {1, 1, 1, 1});
+        float isz = rad * 1.16f;
+        DrawRect(sh, iconTex, cx - isz * 0.5f, cy - isz * 0.5f, isz, isz, iconTint);
+    }
+
     void DrawBtn(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, float h,
                  const std::string& label, const Vec4& bg, const Vec4& fg, float fontSize, std::function<void()> onClick) {
-        DrawBox(sh, tx, x, y, w, h, bg, CDark());
+        DrawRect(sh, tx.rounded, x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f, CGGold());
+        DrawRect(sh, tx.rounded, x, y, w, h, bg);
+        if (bg.x + bg.y + bg.z < 1.25f) {
+            DrawRect(sh, tx.genshinPill, x, y, w, h, {1, 1, 1, 0.36f});
+        }
         DrawText(sh, tx, label, x + w * 0.5f, y + (h - fontSize * 1.15f) * 0.5f, fontSize, fg, 1);
         PushHit(x, y, w, h, std::move(onClick));
     }
@@ -644,32 +662,32 @@ private:
     void RenderHUD(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps, const SettingsData& S,
                    const Inventory& inv, const Boats& boats, const FishingSystem& fishing,
                    float gameT, int day, const std::string& wxWord, bool hudPreview = false) {
-        Vec4 glassBg = {0.17f, 0.08f, 0.03f, 0.84f};
-        Vec4 goldBd  = {0.96f, 0.81f, 0.39f, 0.84f};
+        Vec4 glassBg = CGSlate();
+        Vec4 goldBd  = CGGold();
 
-        // 1. Top-Left Warm Wood & Gold Tactical Survivor Status Capsule (#bars)
+        // 1. Top-Left Genshin Impact Frosted Obsidian & Champagne-Gold Status Capsule (#bars)
         float bx, by, bw, bh;
         BarsRect(S, bx, by, bw, bh);
         float bsc = HudSc(S, HW_BARS);
         DrawBox(sh, tx, bx, by, bw, bh, glassBg, goldBd);
 
-        // Primary HP Health Strip + numeric HP
+        // Primary Genshin-green HP bar + numeric HP
         DrawRect(sh, tx.GetUIIcon("heart"), bx + 7.0f * bsc, by + 6.0f * bsc, 16.0f * bsc, 16.0f * bsc, {1,1,1,1});
-        DrawBox(sh, tx, bx + 27.0f * bsc, by + 8.0f * bsc, 122.0f * bsc, 11.0f * bsc, CSlot(), CPanel());
+        DrawBox(sh, tx, bx + 27.0f * bsc, by + 8.0f * bsc, 122.0f * bsc, 11.0f * bsc, {0.04f,0.06f,0.10f,0.85f}, {0.85f,0.75f,0.52f,0.45f});
         float hpw = 122.0f * bsc * Clamp01(ps.hp / 100.0f);
-        if (hpw > 1.0f) DrawRect(sh, tx.rounded, bx + 27.0f * bsc, by + 8.0f * bsc, hpw, 11.0f * bsc, CRed());
+        if (hpw > 1.0f) DrawRect(sh, tx.rounded, bx + 27.0f * bsc, by + 8.0f * bsc, hpw, 11.0f * bsc, ps.hp < 25.0f ? CRed() : CGHp());
         DrawText(sh, tx, std::to_string(int(std::ceil(ps.hp))), bx + 178.0f * bsc, by + 6.0f * bsc, 11.5f * bsc, CCream(), 2);
 
         // Stamina Bar + Dual Side-by-Side Vitals (Hunger & Thirst%)
         DrawRect(sh, tx.GetUIIcon("bolt"), bx + 7.0f * bsc, by + 26.0f * bsc, 14.0f * bsc, 14.0f * bsc, {1,1,1,1});
-        DrawBox(sh, tx, bx + 27.0f * bsc, by + 28.0f * bsc, 150.0f * bsc, 9.0f * bsc, CSlot(), CPanel());
+        DrawBox(sh, tx, bx + 27.0f * bsc, by + 28.0f * bsc, 150.0f * bsc, 9.0f * bsc, {0.04f,0.06f,0.10f,0.85f}, {0.85f,0.75f,0.52f,0.45f});
         float stw = 150.0f * bsc * Clamp01(ps.st / 100.0f);
-        if (stw > 1.0f) DrawRect(sh, tx.rounded, bx + 27.0f * bsc, by + 28.0f * bsc, stw, 9.0f * bsc, ps.exh ? CRed() : CGreen());
+        if (stw > 1.0f) DrawRect(sh, tx.rounded, bx + 27.0f * bsc, by + 28.0f * bsc, stw, 9.0f * bsc, ps.exh ? CRed() : CGold());
 
         DrawRect(sh, tx.GetUIIcon("hunger"), bx + 8.0f * bsc, by + 43.0f * bsc, 14.0f * bsc, 14.0f * bsc, {1,1,1,1});
-        DrawText(sh, tx, std::to_string(int(std::ceil(ps.hu))) + "%", bx + 25.0f * bsc, by + 44.0f * bsc, 11.0f * bsc, CGold());
+        DrawText(sh, tx, std::to_string(int(std::ceil(ps.hu))) + "%", bx + 25.0f * bsc, by + 44.0f * bsc, 11.0f * bsc, CGGold());
         DrawRect(sh, tx.GetUIIcon("drop"), bx + 68.0f * bsc, by + 43.0f * bsc, 14.0f * bsc, 14.0f * bsc, {1,1,1,1});
-        DrawText(sh, tx, std::to_string(int(std::ceil(ps.th))) + "%", bx + 84.0f * bsc, by + 44.0f * bsc, 11.0f * bsc, HexColor(0x6ec3ff));
+        DrawText(sh, tx, std::to_string(int(std::ceil(ps.th))) + "%", bx + 84.0f * bsc, by + 44.0f * bsc, 11.0f * bsc, CGAqua());
         char tbuf[20]; std::snprintf(tbuf, sizeof(tbuf), "%.0f°C", ps.tp);
         Vec4 tcol = ps.tp < 35.2f ? HexColor(0x7ec8ff) : ps.tp > 38.2f ? HexColor(0xff9a6a) : CCream();
         DrawText(sh, tx, tbuf, bx + 178.0f * bsc, by + 44.0f * bsc, 10.8f * bsc, tcol, 2);
@@ -679,23 +697,23 @@ private:
         if (armorDef > 0 || ps.creative) {
             float pillX = bx;
             if (armorDef > 0) {
-                DrawBox(sh, tx, pillX, nextSubY, 68.0f, 22.0f, glassBg, HexColor(0xcfb88a));
-                DrawRect(sh, tx.GetUIIcon("shield"), pillX + 5.0f, nextSubY + 3.0f, 16.0f, 16.0f, {1,1,1,1});
-                DrawText(sh, tx, "DEF +" + std::to_string(armorDef), pillX + 24.0f, nextSubY + 5.0f, 10.5f, CCream());
-                pillX += 74.0f;
+                DrawRect(sh, tx.genshinPill, pillX, nextSubY, 70.0f, 22.0f, {1,1,1,1});
+                DrawRect(sh, tx.GetUIIcon("shield"), pillX + 6.0f, nextSubY + 3.0f, 16.0f, 16.0f, {1,1,1,1});
+                DrawText(sh, tx, "DEF +" + std::to_string(armorDef), pillX + 25.0f, nextSubY + 5.0f, 10.5f, CCream());
+                pillX += 76.0f;
             }
             if (ps.creative) {
-                DrawBox(sh, tx, pillX, nextSubY, 108.0f, 22.0f, HexColor(0x3a2a0a), CGold());
-                DrawText(sh, tx, "KREATIF · KEBAL", pillX + 54.0f, nextSubY + 5.0f, 10.2f, CGold(), 1);
+                DrawRect(sh, tx.genshinPill, pillX, nextSubY, 110.0f, 22.0f, {1.15f,1.02f,0.75f,1});
+                DrawText(sh, tx, "KREATIF · KEBAL", pillX + 55.0f, nextSubY + 5.0f, 10.2f, CGold(), 1);
             }
             nextSubY += 27.0f;
         }
         if (ps.diving || ps.o2 < 99.5f) {
-            DrawBox(sh, tx, bx, nextSubY, 186.0f, 22.0f, glassBg, HexColor(0x52d4f0));
-            DrawRect(sh, tx.circle, bx + 6.0f, nextSubY + 4.0f, 14.0f, 14.0f, HexColor(0x5ae6ff));
-            DrawBox(sh, tx, bx + 26.0f, nextSubY + 5.0f, 152.0f, 11.0f, CSlot(), CPanel());
+            DrawBox(sh, tx, bx, nextSubY, 186.0f, 22.0f, glassBg, CGAqua());
+            DrawRect(sh, tx.circle, bx + 6.0f, nextSubY + 4.0f, 14.0f, 14.0f, CGAqua());
+            DrawBox(sh, tx, bx + 26.0f, nextSubY + 5.0f, 152.0f, 11.0f, {0.04f,0.06f,0.10f,0.85f}, {0.4f,0.8f,1.0f,0.4f});
             float ow = 152.0f * Clamp01(ps.o2 / 100.0f);
-            if (ow > 1.0f) DrawRect(sh, tx.rounded, bx + 26.0f, nextSubY + 5.0f, ow, 11.0f, ps.o2 < 25.0f ? CRed() : HexColor(0x4ae0ff));
+            if (ow > 1.0f) DrawRect(sh, tx.rounded, bx + 26.0f, nextSubY + 5.0f, ow, 11.0f, ps.o2 < 25.0f ? CRed() : CGAqua());
         }
 
         // 2. Top-Center Floating Telemetry & Time Strip
@@ -706,70 +724,71 @@ private:
             char cbuf[96];
             std::snprintf(cbuf, sizeof(cbuf), "HARI %d · %02d:%02d · %s", day, hh, mm, wxWord.c_str());
             float cw = 216.0f, cx = (virtW - cw) * 0.5f, cy = safeT + 8.0f;
-            DrawBox(sh, tx, cx, cy, cw, 26.0f, glassBg, goldBd);
+            DrawRect(sh, tx.genshinPill, cx, cy, cw, 26.0f, {1,1,1,1});
             DrawText(sh, tx, cbuf, cx + cw * 0.5f - 10.0f, cy + 5.5f, 11.5f, CCream(), 1);
-            DrawBtn(sh, tx, cx + cw - 24.0f, cy + 2.0f, 22.0f, 22.0f, "-", CPanel(), CGold(), 13.0f, [&, pS]() {
+            DrawBtn(sh, tx, cx + cw - 24.0f, cy + 2.0f, 22.0f, 22.0f, "-", {0.10f,0.13f,0.20f,0.85f}, CGGold(), 13.0f, [&, pS]() {
                 if (pS) { pS->clk = false; ev.onSaveSettings(); }
             });
-            if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, cy + 30.0f, 10.5f, CGold(), 1);
+            if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, cy + 30.0f, 10.5f, CGGold(), 1);
         } else {
-            DrawBtn(sh, tx, virtW * 0.5f - 18.0f, safeT + 8.0f, 36.0f, 24.0f, "+", glassBg, CGold(), 13.5f, [&, pS]() {
+            DrawBtn(sh, tx, virtW * 0.5f - 18.0f, safeT + 8.0f, 36.0f, 24.0f, "+", glassBg, CGGold(), 13.5f, [&, pS]() {
                 if (pS) { pS->clk = true; ev.onSaveSettings(); }
             });
-            if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, safeT + 35.0f, 10.5f, CGold(), 1);
+            if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, safeT + 35.0f, 10.5f, CGGold(), 1);
         }
 
         // Feed toast cleanly below top strip
         if (feedTimer > 0.0f && !feedMsg.empty() && !hudPreview) {
-            DrawText(sh, tx, feedMsg, virtW * 0.5f, safeT + 50.0f, 14.0f, CGold(), 1);
+            DrawText(sh, tx, feedMsg, virtW * 0.5f, safeT + 50.0f, 14.0f, CGGold(), 1);
         }
 
-        // 3. Top-Right Wood & Gold Action Dock (1P/3P, Bag, Craft, Pause)
+        // 3. Top-Right Genshin Impact Circular Navigation Medallions (Map, 1P, Bag, Craft, Pause)
         if (!hudPreview) {
-            float ux = virtW - safeR - 10.0f - 44.0f, uy = safeT + 8.0f;
-            auto drawUtil = [&](float x, const char* ic, const Vec4& bg, const Vec4& bd, std::function<void()> cb) {
-                DrawBox(sh, tx, x, uy, 44.0f, 44.0f, bg, bd);
-                DrawRect(sh, tx.GetUIIcon(ic), x + 8.0f, uy + 8.0f, 28.0f, 28.0f, {1,1,1,1});
-                PushHit(x, uy, 44.0f, 44.0f, std::move(cb));
+            float r = 22.0f;
+            float ucx = virtW - safeR - 10.0f - r, ucy = safeT + 8.0f + r;
+            auto drawUtil = [&](float cx, const char* ic, const Vec4& glow, std::function<void()> cb) {
+                DrawGenshinCircleBtn(sh, tx, cx, ucy, r, tx.GetUIIcon(ic), glow);
+                PushHit(cx - r, ucy - r, r * 2.0f, r * 2.0f, std::move(cb));
             };
             bool is1pNow = int(std::round(S.zoom)) >= 3;
-            drawUtil(ux, "gear", glassBg, CPanel(), [&]() { screen = Screen::Pause; });
-            drawUtil(ux - 50.0f, "craft", glassBg, CGold(), [&]() {
+            drawUtil(ucx, "gear", {0,0,0,0}, [&]() { screen = Screen::Pause; });
+            drawUtil(ucx - 50.0f, "craft", {0.72f,0.52f,0.18f,0.30f}, [&]() {
                 craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
                 uiCraftView = true; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
             });
-            drawUtil(ux - 100.0f, "bag", glassBg, goldBd, [&]() {
+            drawUtil(ucx - 100.0f, "bag", {0,0,0,0}, [&]() {
                 craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
                 uiCraftView = false; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
             });
-            drawUtil(ux - 150.0f, "eye", is1pNow ? CAmber() : glassBg, is1pNow ? CGold() : CPanel(), [&]() {
+            drawUtil(ucx - 150.0f, "eye", is1pNow ? Vec4{0.85f,0.55f,0.16f,0.68f} : Vec4{0,0,0,0}, [&]() {
                 if (ev.onToggleFps) ev.onToggleFps();
             });
             if (ps.creative || inv.Count("peta") > 0) {
-                drawUtil(ux - 200.0f, "peta", glassBg, CGold(), [&]() { OpenMap(ps.x, ps.z); });
+                drawUtil(ucx - 200.0f, "peta", {0.16f,0.62f,0.52f,0.45f}, [&]() { OpenMap(ps.x, ps.z); });
             }
         }
         if (!hudPreview && !compassText.empty()) {
             float cw = 188.0f, cx = virtW - safeR - 10.0f - cw, cy = safeT + 58.0f;
-            DrawBox(sh, tx, cx, cy, cw, 24.0f, glassBg, goldBd);
-            DrawRect(sh, tx.GetUIIcon("kompas"), cx + 4.0f, cy + 3.0f, 18.0f, 18.0f, {1,1,1,1});
-            DrawText(sh, tx, compassText, cx + 26.0f, cy + 5.5f, 10.0f, CCream());
+            DrawRect(sh, tx.genshinPill, cx, cy, cw, 24.0f, {1,1,1,1});
+            DrawRect(sh, tx.GetUIIcon("kompas"), cx + 5.0f, cy + 3.0f, 18.0f, 18.0f, {1,1,1,1});
+            DrawText(sh, tx, compassText, cx + 27.0f, cy + 5.5f, 10.0f, CCream());
         }
 
-        // 4. Bottom Floating Warm Brown & Gold Hotbar Dock (#hb)
+        // 4. Bottom Floating Genshin Frosted Obsidian & Champagne-Gold Hotbar Dock (#hb)
         float hx, hy, hw, hh; HotbarRect(S, hx, hy, hw, hh);
         float hsc = HudSc(S, HW_HB);
         DrawBox(sh, tx, hx, hy, hw, hh, glassBg, goldBd);
         for (int i = 0; i < Inventory::Hotbar; ++i) {
             float sx = hx + (7.0f + i * 45.0f) * hsc, sy = hy + 4.5f * hsc, ssz = 41.0f * hsc;
             bool act = (i == inv.held);
-            DrawBox(sh, tx, sx, sy, ssz, ssz, act ? HexColor(0x5c3614) : CSlot(), act ? CGold() : CPanel());
+            DrawBox(sh, tx, sx, sy, ssz, ssz, act ? Vec4{0.24f,0.20f,0.12f,0.88f} : Vec4{0.05f,0.07f,0.11f,0.78f},
+                    act ? CGold() : Vec4{0.82f,0.72f,0.48f,0.42f});
             const Slot& sl = inv.slots[i];
             if (!sl.empty()) {
                 DrawRect(sh, tx.GetIcon(sl.id), sx + 5.0f * hsc, sy + 5.0f * hsc, 31.0f * hsc, 31.0f * hsc, {1,1,1,1});
                 if (sl.n > 1) DrawText(sh, tx, std::to_string(sl.n), sx + 39.0f * hsc, sy + 26.0f * hsc, 11.0f * hsc, CCream(), 2);
             }
-            if (act) DrawRect(sh, tx.rounded, sx + 10.0f * hsc, sy + 37.5f * hsc, 21.0f * hsc, 2.5f * hsc, CGold());
+            if (act) DrawRect(sh, tx.rounded, sx + 10.0f * hsc, sy + 37.5f * hsc, 21.0f * hsc, 2.5f * hsc, CGGold());
         }
 
         // 5. Boat Proportional Horizontal Slide-Steer & Vertical GAS Lever
@@ -817,58 +836,59 @@ private:
             DrawBtn(sh, tx, tx0 - 106.0f, ty0 + 74.0f,  94.0f, 36.0f, "Klakson", CAmber(), CDark(), 12.5f, ev.onHorn);
             DrawBtn(sh, tx, tx0 - 106.0f, ty0 + 118.0f, 94.0f, 36.0f, "Turun", CRed(), CCream(), 12.5f, ev.onDismount);
         } else {
-            // Floating dynamic Analog (#joy) - centers wherever the player taps inside its area
+            // Floating dynamic Genshin Analog (#joy) - centers wherever the player taps inside its area
             Vec2 jc = (joyActive && !hudPreview) ? joyAnchor : JoyCenter(S);
             float jRad = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
-            DrawBox(sh, tx, jc.x - jRad, jc.y - jRad, jRad * 2, jRad * 2, {0.20f, 0.11f, 0.04f, joyActive ? 0.48f : 0.26f}, goldBd, true);
-            float kRad = jRad * 0.44f;
-            DrawRect(sh, tx.circle, jc.x + joyX * jRad * 0.5f - kRad, jc.y + joyY * jRad * 0.5f - kRad, kRad * 2, kRad * 2, {CGold().x, CGold().y, CGold().z, 0.90f});
+            DrawRect(sh, tx.genshinCircle, jc.x - jRad, jc.y - jRad, jRad * 2, jRad * 2, {1, 1, 1, joyActive ? 0.85f : 0.48f});
+            float kRad = jRad * 0.42f;
+            DrawRect(sh, tx.circle, jc.x + joyX * jRad * 0.5f - kRad * 0.85f, jc.y + joyY * jRad * 0.5f - kRad * 0.85f,
+                     kRad * 1.7f, kRad * 1.7f, {0.92f, 0.82f, 0.56f, 0.36f});
+            DrawRect(sh, tx.genshinCircle, jc.x + joyX * jRad * 0.5f - kRad, jc.y + joyY * jRad * 0.5f - kRad, kRad * 2, kRad * 2, {1, 1, 1, 0.96f});
 
-            // Action (#act), Jump (#jmp), Run (#runB), Sit (#sitB), Sneak/Dive (#snk), Hand (#hand)
+            // Genshin Impact Radial Combat & Action Cluster (#act, #jmp, #runB, #sitB, #snk, #hand)
             Vec2 ac = ActCenter(S) + (hudPreview ? Vec2{0, 0} : actBtnOff);
             float asc = HudSc(S, HW_ACT);
-            DrawBox(sh, tx, ac.x - 44 * asc, ac.y - 44 * asc, 88 * asc, 88 * asc, glassBg, CGold(), true);
-            DrawBox(sh, tx, ac.x - 40 * asc, ac.y - 40 * asc, 80 * asc, 80 * asc, CRed(), CRed(), true);
             std::string hid = inv.HeldId();
             GLuint actTex = hid.empty() ? tx.GetUIIcon("hand")
                           : (hid == "kapak") ? tx.GetUIIcon("axe_btn")
                           : (hid == "beliung") ? tx.GetUIIcon("pick_btn")
                           : (hid == "pedang" || hid == "pedangB") ? tx.GetUIIcon("sword_btn")
                           : tx.GetIcon(hid);
-            DrawRect(sh, actTex, ac.x - 26 * asc, ac.y - 26 * asc, 52 * asc, 52 * asc, {1,1,1,1});
+            DrawGenshinCircleBtn(sh, tx, ac.x, ac.y, 44.0f * asc, actTex,
+                                 actHeld ? Vec4{0.92f, 0.34f, 0.20f, 0.78f} : Vec4{0.62f, 0.16f, 0.14f, 0.40f});
 
             Vec2 jpc = JmpCenter(S) + (hudPreview ? Vec2{0, 0} : jmpBtnOff);
             float jsc = HudSc(S, HW_JMP);
-            DrawBox(sh, tx, jpc.x - 32 * jsc, jpc.y - 32 * jsc, 64 * jsc, 64 * jsc, HexColor(0xc4822b), CGold(), true);
-            DrawRect(sh, tx.GetUIIcon("up"), jpc.x - 18 * jsc, jpc.y - 18 * jsc, 36 * jsc, 36 * jsc, {1,1,1,1});
+            DrawGenshinCircleBtn(sh, tx, jpc.x, jpc.y, 32.0f * jsc, tx.GetUIIcon("up"),
+                                 jmpHeld ? Vec4{0.92f, 0.68f, 0.24f, 0.72f} : Vec4{0.18f, 0.22f, 0.30f, 0.25f});
 
             float rx, ry; RunPos(S, rx, ry);
             float rsc = HudSc(S, HW_RUN);
-            DrawBox(sh, tx, rx, ry, 52 * rsc, 52 * rsc, ps.run ? CGreen() : glassBg, ps.run ? CGreen() : goldBd, true);
-            DrawRect(sh, tx.GetUIIcon("run"), rx + 10 * rsc, ry + 10 * rsc, 32 * rsc, 32 * rsc, {1,1,1,1});
+            DrawGenshinCircleBtn(sh, tx, rx + 26.0f * rsc, ry + 26.0f * rsc, 26.0f * rsc, tx.GetUIIcon("run"),
+                                 ps.run ? Vec4{0.18f, 0.80f, 0.88f, 0.72f} : Vec4{0, 0, 0, 0});
 
             float sx, sy; SitPos(S, sx, sy);
             float ssc = HudSc(S, HW_SIT);
-            DrawBox(sh, tx, sx, sy, 52 * ssc, 52 * ssc, ps.sit ? CGold() : (ps.mountIdx >= 0 ? CRed() : glassBg), goldBd, true);
-            DrawRect(sh, tx.GetUIIcon(ps.sit || ps.mountIdx >= 0 ? "stand" : "sit"), sx + 10 * ssc, sy + 10 * ssc, 32 * ssc, 32 * ssc, {1,1,1,1});
+            Vec4 sitGlow = ps.mountIdx >= 0 ? Vec4{0.82f, 0.24f, 0.20f, 0.75f}
+                         : ps.sit ? Vec4{0.88f, 0.66f, 0.20f, 0.72f} : Vec4{0, 0, 0, 0};
+            DrawGenshinCircleBtn(sh, tx, sx + 26.0f * ssc, sy + 26.0f * ssc, 26.0f * ssc,
+                                 tx.GetUIIcon(ps.sit || ps.mountIdx >= 0 ? "stand" : "sit"), sitGlow);
 
             if (ps.mountIdx < 0 || hudPreview) {
                 float snx, sny; SneakPos(S, snx, sny);
                 float nsc = HudSc(S, HW_SNK);
                 bool activeS = ps.sw ? ps.diving : ps.sneak;
-                Vec4 sCol = ps.sw ? (activeS ? HexColor(0x1fa3d6) : glassBg)
-                                  : (activeS ? CAmber() : glassBg);
-                DrawBox(sh, tx, snx, sny, 48 * nsc, 48 * nsc, sCol, activeS ? CGold() : CPanel(), true);
-                DrawRect(sh, tx.GetUIIcon(ps.sw ? "dive" : "sneak"), snx + 9 * nsc, sny + 9 * nsc, 30 * nsc, 30 * nsc, {1,1,1,1});
+                Vec4 sGlow = activeS ? (ps.sw ? Vec4{0.14f, 0.64f, 0.94f, 0.76f} : Vec4{0.84f, 0.56f, 0.16f, 0.72f}) : Vec4{0, 0, 0, 0};
+                DrawGenshinCircleBtn(sh, tx, snx + 24.0f * nsc, sny + 24.0f * nsc, 24.0f * nsc,
+                                     tx.GetUIIcon(ps.sw ? "dive" : "sneak"), sGlow);
             }
-            // Dedicated Round Floating Hand Interact Button (Board Boat, Sleep Tent, Open 3x3 Workbench, Ride Horse!)
+            // Floating Genshin Impact Interaction Prompt Pill (Board Boat, Sleep Tent, Open 3x3, Ride Horse!)
             if (!interactLabel.empty() || hudPreview) {
                 Vec2 ic = InteractCenter(S);
                 float hndSc = HudSc(S, HW_HAND);
-                DrawBox(sh, tx, ic.x - 30.0f * hndSc, ic.y - 30.0f * hndSc, 60.0f * hndSc, 60.0f * hndSc, HexColor(0x6b3d14), CGold(), true);
-                DrawRect(sh, tx.GetUIIcon("hand"), ic.x - 19.0f * hndSc, ic.y - 21.0f * hndSc, 38.0f * hndSc, 38.0f * hndSc, {1,1,1,1});
-                DrawBox(sh, tx, ic.x - 44.0f * hndSc, ic.y + 30.0f * hndSc, 88.0f * hndSc, 18.0f * hndSc, glassBg, CGold());
-                DrawText(sh, tx, hudPreview ? "AKSI" : interactLabel, ic.x, ic.y + 32.5f * hndSc, 9.8f * hndSc, CCream(), 1);
+                DrawRect(sh, tx.genshinPill, ic.x - 10.0f * hndSc, ic.y - 18.0f * hndSc, 114.0f * hndSc, 36.0f * hndSc, {1, 1, 1, 1});
+                DrawGenshinCircleBtn(sh, tx, ic.x, ic.y, 24.0f * hndSc, tx.GetUIIcon("hand"), {0.88f, 0.68f, 0.24f, 0.62f});
+                DrawText(sh, tx, hudPreview ? "AKSI" : interactLabel, ic.x + 26.0f * hndSc, ic.y - 5.5f * hndSc, 10.2f * hndSc, CGGold());
             }
         }
 
@@ -983,16 +1003,22 @@ private:
     }
 
     void RenderMainMenu(const ShaderBank& sh, const TextureBank& tx, bool hasCont, const SettingsData& S) {
-        // Side-Docked Warm Wood & Gold Menu so the 3D ocean & island vista shine across the screen
-        float railW = 282.0f, rx = safeL + 16.0f, ry = safeT + 14.0f, rh = virtH - safeT - safeB - 28.0f;
-        Vec4 railBg = {0.16f, 0.08f, 0.03f, 0.88f};
-        DrawBox(sh, tx, rx, ry, railW, rh, railBg, CGold());
-        DrawBox(sh, tx, rx + 12.0f, ry + 12.0f, railW - 24.0f, 66.0f, CSlot(), CGold());
-        DrawRect(sh, tx.rounded, rx + 16.0f, ry + 68.0f, railW - 32.0f, 3.0f, CGold());
-        DrawText(sh, tx, "LOSTBOY", rx + railW * 0.5f, ry + 16.0f, 25.0f, CCream(), 1);
-        DrawText(sh, tx, "SURVIVAL · EKSPLORASI LAUT", rx + railW * 0.5f, ry + 48.0f, 10.5f, CGold(), 1);
+        // Side-Docked Genshin Champagne-Gold & Obsidian Glass Menu with New LostBoy Winged-Sword Logo
+        float railW = 286.0f, rx = safeL + 16.0f, ry = safeT + 10.0f, rh = virtH - safeT - safeB - 20.0f;
+        DrawBox(sh, tx, rx, ry, railW, rh, CGSlate(), CGGold());
 
-        float by = ry + 92.0f, stepY = std::min(48.0f, (rh - 104.0f) / 6.0f), bh = std::max(36.0f, stepY - 8.0f);
+        GLuint logoTex = tx.GetUIIcon("logo");
+        if (logoTex && logoTex != tx.white && logoTex != tx.GetIcon("hand")) {
+            float lw = 236.0f, lh = lw * (233.0f / 512.0f); // 236 x 107
+            DrawRect(sh, logoTex, rx + (railW - lw) * 0.5f, ry + 4.0f, lw, lh, {1, 1, 1, 1});
+            DrawText(sh, tx, "SURVIVAL · EKSPLORASI LAUT", rx + railW * 0.5f, ry + 111.0f, 10.2f, CGGold(), 1);
+        } else {
+            DrawBox(sh, tx, rx + 12.0f, ry + 12.0f, railW - 24.0f, 66.0f, CSlot(), CGGold());
+            DrawText(sh, tx, "LOSTBOY", rx + railW * 0.5f, ry + 16.0f, 25.0f, CCream(), 1);
+            DrawText(sh, tx, "SURVIVAL · EKSPLORASI LAUT", rx + railW * 0.5f, ry + 48.0f, 10.5f, CGGold(), 1);
+        }
+
+        float by = ry + 129.0f, stepY = std::min(46.0f, (rh - 135.0f) / 6.0f), bh = std::max(35.0f, stepY - 7.0f);
         DrawBtn(sh, tx, rx + 16.0f, by + stepY * 0, railW - 32.0f, bh, "Lanjutkan Terakhir", hasCont ? CGreen() : CSlot(), hasCont ? CDark() : CPanel(), 14.0f, [&]() {
             if (!hasCont) return;
             auto list = SaveSys::LoadIndex();
@@ -1000,18 +1026,18 @@ private:
         });
         DrawBtn(sh, tx, rx + 16.0f, by + stepY * 1, railW - 32.0f, bh, "+ Buat Dunia Baru", CGold(), CDark(), 14.0f, [&]() {
             nwGender = S.gender;
-            if (nwPlayer == "Boy" || nwPlayer == "Girl") nwPlayer = (nwGender == 1) ? "Girl" : "Boy";
+            if (nwPlayer == "Man" || nwPlayer == "Woman" || nwPlayer == "Boy" || nwPlayer == "Girl") nwPlayer = (nwGender == 1) ? "Woman" : "Man";
             screen = Screen::NewWorld;
         });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 2, railW - 32.0f, bh, "Daftar Dunia", CPanel(), CCream(), 14.0f, [&]() { scrollY = 0; worldListDirty = true; screen = Screen::WorldList; });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 3, railW - 32.0f, bh, "Pengaturan", CPanel(), CCream(), 14.0f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Settings; });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 4, railW - 32.0f, bh, "Panduan Bermain", CPanel(), CCream(), 14.0f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Help; });
+        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 2, railW - 32.0f, bh, "Daftar Dunia", {0.11f,0.14f,0.21f,0.88f}, CCream(), 14.0f, [&]() { scrollY = 0; worldListDirty = true; screen = Screen::WorldList; });
+        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 3, railW - 32.0f, bh, "Pengaturan", {0.11f,0.14f,0.21f,0.88f}, CCream(), 14.0f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Settings; });
+        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 4, railW - 32.0f, bh, "Panduan Bermain", {0.11f,0.14f,0.21f,0.88f}, CCream(), 14.0f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Help; });
         DrawBtn(sh, tx, rx + 16.0f, by + stepY * 5, railW - 32.0f, bh, "Keluar", CRed(), CCream(), 14.0f, ev.onQuit);
 
         // Top-right floating Survivor Profile Chip on open vista
-        float cx = virtW - safeR - 178.0f, cy = safeT + 14.0f;
-        DrawBox(sh, tx, cx, cy, 162.0f, 34.0f, railBg, CGold());
-        DrawText(sh, tx, S.gender == 1 ? "KARAKTER: GIRL" : "KARAKTER: BOY", cx + 81.0f, cy + 9.0f, 11.5f, CGold(), 1);
+        float cx = virtW - safeR - 188.0f, cy = safeT + 14.0f;
+        DrawRect(sh, tx.genshinPill, cx, cy, 174.0f, 34.0f, {1, 1, 1, 1});
+        DrawText(sh, tx, S.gender == 1 ? "KARAKTER: WOMAN" : "KARAKTER: MAN", cx + 87.0f, cy + 9.5f, 11.5f, CGGold(), 1);
     }
 
     void RenderHeader(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, const std::string& title, std::function<void()> onClose) {
@@ -1033,13 +1059,13 @@ private:
         DrawBtn(sh, tx, x + 195, y + 87, 265, 29, nwPlayer, CSlot(), CGold(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
 
         DrawText(sh, tx, "Gender Karakter:", x + 20, y + 128, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 122, 128, 29, "Laki-laki (Boy)", nwGender == 0 ? CGreen() : CPanel(), nwGender == 0 ? CDark() : CCream(), 11.8f, [&]() {
+        DrawBtn(sh, tx, x + 195, y + 122, 128, 29, "Pria (Man)", nwGender == 0 ? CGreen() : CPanel(), nwGender == 0 ? CDark() : CCream(), 11.8f, [&]() {
             nwGender = 0;
-            if (nwPlayer == "Girl") nwPlayer = "Boy";
+            if (nwPlayer == "Woman" || nwPlayer == "Girl" || nwPlayer == "Boy") nwPlayer = "Man";
         });
-        DrawBtn(sh, tx, x + 332, y + 122, 128, 29, "Perempuan (Girl)", nwGender == 1 ? CGreen() : CPanel(), nwGender == 1 ? CDark() : CCream(), 11.8f, [&]() {
+        DrawBtn(sh, tx, x + 332, y + 122, 128, 29, "Wanita (Woman)", nwGender == 1 ? CGreen() : CPanel(), nwGender == 1 ? CDark() : CCream(), 11.8f, [&]() {
             nwGender = 1;
-            if (nwPlayer == "Boy") nwPlayer = "Girl";
+            if (nwPlayer == "Man" || nwPlayer == "Boy" || nwPlayer == "Girl") nwPlayer = "Woman";
         });
 
         DrawText(sh, tx, "Mode Permainan:", x + 20, y + 163, 13.5f, CCream());
@@ -1188,7 +1214,7 @@ private:
 
         auto* pS = editSettingsPtr;
         sec("— KARAKTER —");
-        chc("Gender Karakter", S.gender == 1 ? "Perempuan (Girl)" : "Laki-laki (Boy)", [&, pS]() {
+        chc("Karakter Utama", S.gender == 1 ? "Wanita (Woman)" : "Pria (Man)", [&, pS]() {
             pS->gender = (pS->gender == 1) ? 0 : 1;
             ev.onSaveSettings();
         });
@@ -1238,13 +1264,13 @@ private:
 
         static const std::vector<std::string> lines = {
             "— KONTROL DASAR —",
-            "· Gerakkan Boy memakai joystick di kiri layar.",
+            "· Gerakkan karakter memakai joystick di kiri layar.",
             "· Geser layar untuk putar kamera, cubit 2 jari untuk zoom.",
             "· Tekan/tahan Aksi untuk menebang, menambang, & memetik.",
             "· Aktifkan Lari untuk lari cepat; Duduk pulihkan tenaga.",
             "",
             "— BERTAHAN HIDUP & TIDUR —",
-            "· Jaga Darah, Lapar, Haus, Tenaga, dan Suhu tubuh Boy.",
+            "· Jaga Darah, Lapar, Haus, Tenaga, dan Suhu tubuh karakter.",
             "· Kumpulkan kayu, batu, serat lewat menu Tas / Buat.",
             "· Buat Kapak, Beliung, Pedang, Obor, Api Unggun, Tenda, Kapal.",
             "· Nyalakan Api Unggun agar hangat dan bisa membakar ikan.",
@@ -1383,7 +1409,7 @@ private:
 
         // Right-side Stats inside Paper Doll card
         float sx = x + 78.0f;
-        DrawText(sh, tx, ps.gender == 1 ? "GIRL" : "BOY", x + w * 0.5f, y + 6.0f, 13.5f, CGold(), 1);
+        DrawText(sh, tx, ps.gender == 1 ? "WOMAN" : "MAN", x + w * 0.5f, y + 6.0f, 13.5f, CGold(), 1);
         DrawRect(sh, tx.GetUIIcon("heart"), sx, y + 32.0f, 14.0f, 14.0f, {1, 1, 1, 1});
         DrawText(sh, tx, std::to_string(int(std::ceil(ps.hp))), sx + 18.0f, y + 32.0f, 12.0f, CCream());
         DrawRect(sh, tx.GetUIIcon("shield"), sx, y + 54.0f, 14.0f, 14.0f, {1, 1, 1, 1});
@@ -1940,7 +1966,7 @@ private:
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.22f,0,0,0.72f});
         float w = 360, h = 210, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         DrawBox(sh, tx, x, y, w, h, CWood(), CRed());
-        DrawText(sh, tx, gender == 1 ? "GIRL KEHABISAN NYAWA!" : "BOY KEHABISAN NYAWA!", virtW * 0.5f, y + 32, 19, CRed(), 1);
+        DrawText(sh, tx, gender == 1 ? "WOMAN KEHABISAN NYAWA!" : "MAN KEHABISAN NYAWA!", virtW * 0.5f, y + 32, 19, CRed(), 1);
         DrawText(sh, tx, "Kamu pingsan di alam liar.", virtW * 0.5f, y + 76, 14, CCream(), 1);
         DrawBtn(sh, tx, x + 70, y + 136, 220, 44, "Bangun Kembali", CGreen(), CDark(), 16, [&]() {
             screen = Screen::Playing; if (ev.onRespawn) ev.onRespawn();
@@ -2320,7 +2346,8 @@ private:
         }
         if (!interactLabel.empty()) {
             Vec2 ic = InteractCenter(S);
-            if (std::hypot(x - ic.x, y - ic.y) < 35.0f * HudSc(S, HW_HAND)) {
+            float hsc = HudSc(S, HW_HAND);
+            if (x >= ic.x - 32.0f * hsc && x <= ic.x + 108.0f * hsc && std::abs(y - ic.y) < 32.0f * hsc) {
                 if (audioPtr) audioPtr->Play("ui");
                 if (ev.onInteract) ev.onInteract();
                 return true;

@@ -91,7 +91,7 @@ public:
     float gameT = 0.3f, yaw = 0, pitch = 0.45f, zoomMul = 1.0f, zs = 1.0f;
     int day = 1, difficulty = 1, gameMode = 0; // 0 = Survival, 1 = Kreatif
     bool started = false;
-    std::string worldId, worldName = "Dunia Baru", playerName = "Boy";
+    std::string worldId, worldName = "Dunia Baru", playerName = "Man";
     Vec2 spawn{};
     bool hasBedSpawn = false;
     Vec2 bedSpawn{};
@@ -116,7 +116,7 @@ public:
         AttachJNI();
         settings = SaveSys::LoadSettings();
         ps.gender = settings.gender;
-        playerName = (ps.gender == 1) ? "Girl" : "Boy";
+        playerName = (ps.gender == 1) ? "Woman" : "Man";
         audio.Init();
         audio.Set(settings.sfx, settings.music, settings.vol);
         LoadQuaterniusClips();
@@ -567,9 +567,9 @@ private:
             if (ps.gender != settings.gender) {
                 ps.gender = settings.gender;
                 if (started) {
-                    if (playerName == "Boy" || playerName == "Girl") playerName = (ps.gender == 1) ? "Girl" : "Boy";
+                    if (playerName == "Man" || playerName == "Woman" || playerName == "Boy" || playerName == "Girl") playerName = (ps.gender == 1) ? "Woman" : "Man";
                     SaveCurrentWorld();
-                    ui.ShowFeed(ps.gender == 1 ? "Karakter diganti ke Perempuan (Girl)" : "Karakter diganti ke Laki-laki (Boy)");
+                    ui.ShowFeed(ps.gender == 1 ? "Karakter diganti ke Wanita (Woman)" : "Karakter diganti ke Pria (Man)");
                 }
             }
         };
@@ -683,7 +683,7 @@ private:
     void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int gender = 0, int mode = 0) {
         seed = sd.empty() ? (uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u) : StrSeed(sd);
         worldName = wn.empty() ? "Dunia Baru" : wn;
-        playerName = pn.empty() ? (gender == 1 ? "Girl" : "Boy") : pn;
+        playerName = pn.empty() ? (gender == 1 ? "Woman" : "Man") : pn;
         difficulty = std::max(0, std::min(2, diff));
         gameMode = std::max(0, std::min(1, mode));
         worldId = "w" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
@@ -728,7 +728,7 @@ private:
         if (ps.creative) { ps.hp = ps.hu = ps.th = ps.st = ps.o2 = 100.0f; ps.tp = 36.6f; ps.cold = ps.hot = 0.0f; ps.exh = false; }
         settings.gender = d.gender;
         gameT = d.T; day = std::max(1, d.day); difficulty = d.diff;
-        playerName = d.playerName.empty() ? (ps.gender == 1 ? "Girl" : "Boy") : d.playerName;
+        playerName = d.playerName.empty() ? (ps.gender == 1 ? "Woman" : "Man") : d.playerName;
         for (int i = 0; i < Inventory::Size; ++i) inv.slots[i] = d.inv[i];
         for (int i = 0; i < 4; ++i) inv.armor[i] = d.armor[i];
         inv.held = d.hd;
