@@ -74,6 +74,7 @@ public:
     }
 
     std::unordered_map<std::string, ItemDef> items;
+    std::vector<std::string> itemOrder;
     std::vector<Recipe> recipes;
     std::unordered_map<int, ObjDef> objects;
     std::unordered_map<int, std::vector<std::pair<ObjType, float>>> spawnTable;
@@ -239,6 +240,7 @@ private:
     }
 
     void Add(const std::string& id, const std::string& name, ItemKind k, int h = 0, int th = 0, const std::string& t = "", int p = 0) {
+        if (items.find(id) == items.end()) itemOrder.push_back(id);
         items[id] = {id, name, k, h, th, t, p};
     }
     void AddGrid(const std::string& id, int cnt, const std::vector<std::vector<std::string>>& rows) {

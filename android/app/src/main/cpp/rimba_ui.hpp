@@ -19,7 +19,7 @@ namespace rimba {
 
 // Callback signatures from UI -> Main Engine
 struct UIEvents {
-    std::function<void(const std::string& wname, const std::string& pname, int diff, bool dc, bool wc, const std::string& seed, int gender)> onStartNew;
+    std::function<void(const std::string& wname, const std::string& pname, int diff, int mode, bool dc, bool wc, const std::string& seed, int gender)> onStartNew;
     std::function<void(const std::string& id)> onContinueWorld;
     std::function<void(const std::string& id)> onDeleteWorld;
     std::function<void()> onDeleteAllWorlds;
@@ -136,12 +136,14 @@ public:
 
     // New World form
     std::string nwWorld = "Dunia Baru", nwPlayer = "Boy", nwSeed = "";
-    int nwDiff = 1, nwGender = 0;
+    int nwDiff = 1, nwGender = 0, nwMode = 0; // nwMode: 0=Survival, 1=Kreatif
     bool nwDC = true, nwWC = true;
 
-    // Bag / Minecraft Craft state
+    // Bag / Minecraft Craft / Creative Catalog state
     bool craft3x3 = false;
     bool uiCraftView = false;
+    bool uiCreativeView = false;
+    std::string selCreativeId = "pedangB";
     int recipeFilter = 0; // 0 = Semua, 1 = Siap, 2 = Alat/Zirah
     std::string previewRecipeId = "meja_kerja";
     int selSlot = -1;
@@ -560,6 +562,11 @@ private:
             DrawRect(sh, tx.GetUIIcon("shield"), bx + 159.0f, by + 6.0f, 18.0f, 18.0f, {1,1,1,1});
             DrawText(sh, tx, "+" + std::to_string(armorDef), bx + 181.0f, by + 8.0f, 12.0f, HexColor(0xdce8fa));
         }
+        if (ps.creative) {
+            float cy = (armorDef > 0) ? (by + 31.0f) : (by + 2.0f);
+            DrawBox(sh, tx, bx + 154.0f, cy, 112.0f, 22.0f, HexColor(0x3a2a0a), CGold());
+            DrawText(sh, tx, "KREATIF · KEBAL", bx + 210.0f, cy + 5.0f, 10.5f, CGold(), 1);
+        }
         if (ps.diving || ps.o2 < 99.5f) {
             float o2y = by + 92.0f;
             DrawBox(sh, tx, bx, o2y, 148.0f, 22.0f, cardBg, HexColor(0x52d4f0));
@@ -607,11 +614,11 @@ private:
         drawUtil(ux, "gear", CWood(), [&]() { screen = Screen::Pause; });
         drawUtil(ux - 52.0f, "craft", CAmber(), [&]() {
             craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
-            uiCraftView = true; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+            uiCraftView = true; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
         });
         drawUtil(ux - 104.0f, "bag", CPanel(), [&]() {
             craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
-            uiCraftView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+            uiCraftView = false; uiCreativeView = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
         });
         drawUtil(ux - 156.0f, "eye", is1pNow ? HexColor(0x289098) : CPanel(), [&]() {
             if (ev.onToggleFps) ev.onToggleFps();
@@ -794,44 +801,50 @@ private:
 
     void RenderNewWorld(const ShaderBank& sh, const TextureBank& tx) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
-        float w = 470, h = 422, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        float w = 480, h = std::min(436.0f, virtH - 6.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
         RenderHeader(sh, tx, x, y, w, "DUNIA BARU LOSTBOY", [&]() { screen = Screen::MainMenu; });
 
-        DrawText(sh, tx, "Nama Dunia:", x + 20, y + 60, 14, CCream());
-        DrawBtn(sh, tx, x + 195, y + 54, 250, 30, nwWorld, CSlot(), CGold(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(1, "Nama Dunia", nwWorld); });
+        DrawText(sh, tx, "Nama Dunia:", x + 20, y + 58, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 195, y + 52, 265, 29, nwWorld, CSlot(), CGold(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(1, "Nama Dunia", nwWorld); });
 
-        DrawText(sh, tx, "Nama Karakter:", x + 20, y + 98, 14, CCream());
-        DrawBtn(sh, tx, x + 195, y + 92, 250, 30, nwPlayer, CSlot(), CGold(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
+        DrawText(sh, tx, "Nama Karakter:", x + 20, y + 93, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 195, y + 87, 265, 29, nwPlayer, CSlot(), CGold(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
 
-        DrawText(sh, tx, "Gender Karakter:", x + 20, y + 136, 14, CCream());
-        DrawBtn(sh, tx, x + 195, y + 130, 121, 30, "Laki-laki (Boy)", nwGender == 0 ? CGreen() : CPanel(), nwGender == 0 ? CDark() : CCream(), 12.0f, [&]() {
+        DrawText(sh, tx, "Gender Karakter:", x + 20, y + 128, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 195, y + 122, 128, 29, "Laki-laki (Boy)", nwGender == 0 ? CGreen() : CPanel(), nwGender == 0 ? CDark() : CCream(), 11.8f, [&]() {
             nwGender = 0;
             if (nwPlayer == "Girl") nwPlayer = "Boy";
         });
-        DrawBtn(sh, tx, x + 324, y + 130, 121, 30, "Perempuan (Girl)", nwGender == 1 ? CGreen() : CPanel(), nwGender == 1 ? CDark() : CCream(), 12.0f, [&]() {
+        DrawBtn(sh, tx, x + 332, y + 122, 128, 29, "Perempuan (Girl)", nwGender == 1 ? CGreen() : CPanel(), nwGender == 1 ? CDark() : CCream(), 11.8f, [&]() {
             nwGender = 1;
             if (nwPlayer == "Boy") nwPlayer = "Girl";
         });
 
-        DrawText(sh, tx, "Kesulitan:", x + 20, y + 174, 14, CCream());
+        DrawText(sh, tx, "Mode Permainan:", x + 20, y + 163, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 195, y + 157, 128, 29, "Survival", nwMode == 0 ? CGreen() : CPanel(), nwMode == 0 ? CDark() : CCream(), 12.5f, [&]() { nwMode = 0; });
+        DrawBtn(sh, tx, x + 332, y + 157, 128, 29, "Kreatif (Kebal)", nwMode == 1 ? CGold() : CPanel(), nwMode == 1 ? CDark() : CCream(), 12.0f, [&]() { nwMode = 1; });
+        DrawText(sh, tx, nwMode == 1 ? "Kebal serangan/lapar & bebas ambil semua item!" : "Bertahan hidup, kumpulkan bahan, lawan bahaya malam.",
+                 x + 195, y + 191, 10.5f, nwMode == 1 ? CGold() : HexColor(0xc5b89e));
+
+        DrawText(sh, tx, "Kesulitan:", x + 20, y + 216, 13.5f, CCream());
         const char* diffs[3] = {"Mudah", "Normal", "Sulit"};
         for (int i = 0; i < 3; ++i) {
-            DrawBtn(sh, tx, x + 195 + i * 84, y + 168, 78, 30, diffs[i], nwDiff == i ? CGreen() : CPanel(), nwDiff == i ? CDark() : CCream(), 12.5f, [&, i]() { nwDiff = i; });
+            DrawBtn(sh, tx, x + 195 + i * 90, y + 210, 84, 29, diffs[i], nwDiff == i ? CGreen() : CPanel(), nwDiff == i ? CDark() : CCream(), 12.5f, [&, i]() { nwDiff = i; });
         }
 
-        DrawText(sh, tx, "Siang/Malam:", x + 20, y + 212, 14, CCream());
-        DrawBtn(sh, tx, x + 325, y + 206, 120, 30, nwDC ? "Aktif" : "Mati", nwDC ? CGreen() : CPanel(), nwDC ? CDark() : CCream(), 13.5f, [&]() { nwDC = !nwDC; });
+        DrawText(sh, tx, "Siang/Malam:", x + 20, y + 251, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 332, y + 245, 128, 29, nwDC ? "Aktif" : "Mati", nwDC ? CGreen() : CPanel(), nwDC ? CDark() : CCream(), 13.0f, [&]() { nwDC = !nwDC; });
 
-        DrawText(sh, tx, "Perubahan Cuaca:", x + 20, y + 250, 14, CCream());
-        DrawBtn(sh, tx, x + 325, y + 244, 120, 30, nwWC ? "Aktif" : "Mati", nwWC ? CGreen() : CPanel(), nwWC ? CDark() : CCream(), 13.5f, [&]() { nwWC = !nwWC; });
+        DrawText(sh, tx, "Perubahan Cuaca:", x + 20, y + 286, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 332, y + 280, 128, 29, nwWC ? "Aktif" : "Mati", nwWC ? CGreen() : CPanel(), nwWC ? CDark() : CCream(), 13.0f, [&]() { nwWC = !nwWC; });
 
-        DrawText(sh, tx, "Seed (opsional):", x + 20, y + 288, 14, CCream());
-        DrawBtn(sh, tx, x + 195, y + 282, 250, 30, nwSeed.empty() ? "(Acak)" : nwSeed, CSlot(), CCream(), 13.5f, [&]() { if (ev.onPromptText) ev.onPromptText(3, "Seed Dunia", nwSeed); });
+        DrawText(sh, tx, "Seed (opsional):", x + 20, y + 321, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 195, y + 315, 265, 29, nwSeed.empty() ? "(Acak)" : nwSeed, CSlot(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(3, "Seed Dunia", nwSeed); });
 
-        DrawBtn(sh, tx, x + 115, y + 356, 240, 44, "Mulai Main", CGreen(), CDark(), 16, [&]() {
+        DrawBtn(sh, tx, x + 120, y + h - 54.0f, 240, 42, "Mulai Main", nwMode == 1 ? CGold() : CGreen(), CDark(), 16, [&]() {
             screen = Screen::Playing;
-            if (ev.onStartNew) ev.onStartNew(nwWorld, nwPlayer, nwDiff, nwDC, nwWC, nwSeed, nwGender);
+            if (ev.onStartNew) ev.onStartNew(nwWorld, nwPlayer, nwDiff, nwMode, nwDC, nwWC, nwSeed, nwGender);
         });
     }
 
@@ -883,8 +896,9 @@ private:
                 if (ry + 62 > bodyY && ry < bodyY + bodyH) {
                     DrawBox(sh, tx, x + 16, ry, w - 32, 58, CSlot(), CPanel());
                     DrawText(sh, tx, it.name, x + 28, ry + 7, 14.5f, CGold());
-                    char sub[64];
-                    std::snprintf(sub, sizeof(sub), "Hari %d · %s · %s", it.day, diffs[Clamp(float(it.diff), 0, 2) > 1.5f ? 2 : Clamp(float(it.diff), 0, 2) > 0.5f ? 1 : 0], it.playerName.c_str());
+                    char sub[80];
+                    std::snprintf(sub, sizeof(sub), "Hari %d · %s · %s · %s", it.day, it.mode == 1 ? "Kreatif" : "Survival",
+                                  diffs[Clamp(float(it.diff), 0, 2) > 1.5f ? 2 : Clamp(float(it.diff), 0, 2) > 0.5f ? 1 : 0], it.playerName.c_str());
                     DrawText(sh, tx, sub, x + 28, ry + 32, 12.5f, CCream());
                     std::string id = it.id, nm = it.name;
                     DrawBtn(sh, tx, x + w - 172, ry + 11, 70, 34, "Main", CGreen(), CDark(), 13.5f, [&, id]() {
@@ -1158,7 +1172,7 @@ private:
         float w = 704.0f, h = std::min(408.0f, virtH - 12.0f);
         float x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         Inventory* pI = editInvPtr;
-        auto closeBag = [&]() {
+        auto closeBag = [this]() {
             screen = Screen::Playing;
             if (ev.onCloseBag) ev.onCloseBag();
         };
@@ -1167,18 +1181,35 @@ private:
         DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
         DrawRect(sh, tx.white, x + 4.0f, y + 40.0f, w - 8.0f, 2.0f, {0, 0, 0, 0.38f});
 
-        // Header Tabs: TAS & BUAT / MEJA KERJA + Weight Pill + Split Mode + Close [X]
-        DrawBtn(sh, tx, x + 12.0f, y + 7.0f, 112.0f, 30.0f, "TAS", !uiCraftView ? CGold() : CPanel(), !uiCraftView ? CDark() : CCream(), 13.5f, [&]() {
-            uiCraftView = false; scrollY = 0; maxScroll = 0;
-        });
-        DrawBtn(sh, tx, x + 130.0f, y + 7.0f, 152.0f, 30.0f, craft3x3 ? "MEJA KERJA 3x3" : "BUAT / RESEP",
-                uiCraftView ? CGold() : CPanel(), uiCraftView ? CDark() : CCream(), 13.0f, [&]() {
-            uiCraftView = true; scrollY = 0;
-        });
-
-        char wb[32]; std::snprintf(wb, sizeof(wb), "%.0f/%.0fkg", inv.BagWeight(), GameData::BagCapacity);
-        DrawBox(sh, tx, x + 292.0f, y + 8.0f, 96.0f, 27.0f, CDark(), CSlot());
-        DrawText(sh, tx, wb, x + 340.0f, y + 14.0f, 11.5f, inv.BagWeight() > GameData::BagCapacity * 0.85f ? CAmber() : CCream(), 1);
+        // Header Tabs: TAS & BUAT / MEJA KERJA (+ SEMUA ITEM in Creative Mode!) + Weight Pill + Split + Close [X]
+        if (!ps.creative) {
+            uiCreativeView = false;
+            DrawBtn(sh, tx, x + 12.0f, y + 7.0f, 112.0f, 30.0f, "TAS", !uiCraftView ? CGold() : CPanel(), !uiCraftView ? CDark() : CCream(), 13.5f, [&]() {
+                uiCraftView = false; scrollY = 0; maxScroll = 0;
+            });
+            DrawBtn(sh, tx, x + 130.0f, y + 7.0f, 152.0f, 30.0f, craft3x3 ? "MEJA KERJA 3x3" : "BUAT / RESEP",
+                    uiCraftView ? CGold() : CPanel(), uiCraftView ? CDark() : CCream(), 13.0f, [&]() {
+                uiCraftView = true; scrollY = 0;
+            });
+            char wb[32]; std::snprintf(wb, sizeof(wb), "%.0f/%.0fkg", inv.BagWeight(), GameData::BagCapacity);
+            DrawBox(sh, tx, x + 292.0f, y + 8.0f, 96.0f, 27.0f, CDark(), CSlot());
+            DrawText(sh, tx, wb, x + 340.0f, y + 14.0f, 11.5f, inv.BagWeight() > GameData::BagCapacity * 0.85f ? CAmber() : CCream(), 1);
+        } else {
+            DrawBtn(sh, tx, x + 12.0f, y + 7.0f, 92.0f, 30.0f, "TAS",
+                    (!uiCraftView && !uiCreativeView) ? CGold() : CPanel(), (!uiCraftView && !uiCreativeView) ? CDark() : CCream(), 13.0f, [&]() {
+                uiCraftView = false; uiCreativeView = false; scrollY = 0; maxScroll = 0;
+            });
+            DrawBtn(sh, tx, x + 110.0f, y + 7.0f, 122.0f, 30.0f, craft3x3 ? "MEJA 3x3" : "BUAT",
+                    (uiCraftView && !uiCreativeView) ? CGold() : CPanel(), (uiCraftView && !uiCreativeView) ? CDark() : CCream(), 12.5f, [&]() {
+                uiCraftView = true; uiCreativeView = false; scrollY = 0;
+            });
+            DrawBtn(sh, tx, x + 238.0f, y + 7.0f, 128.0f, 30.0f, "SEMUA ITEM",
+                    uiCreativeView ? CGold() : HexColor(0x2a6a38), uiCreativeView ? CDark() : CCream(), 12.2f, [&]() {
+                uiCreativeView = true; uiCraftView = false; scrollY = 0;
+            });
+            DrawBox(sh, tx, x + 372.0f, y + 8.0f, 88.0f, 27.0f, HexColor(0x3a2a0a), CGold());
+            DrawText(sh, tx, "KEBAL ∞", x + 416.0f, y + 14.0f, 11.0f, CGold(), 1);
+        }
 
         const char* spLbls[3] = {"Semua", "÷2", "x1"};
         for (int m = 0; m < 3; ++m) {
@@ -1191,7 +1222,115 @@ private:
 
         float topY = y + 46.0f;
 
-        if (!uiCraftView) {
+        if (uiCreativeView && ps.creative) {
+            // === TAB 3: KREATIF SEMUA ITEM KATALOG ===
+            const auto& allOrder = GameData::Get().itemOrder;
+            float cx0 = x + 14.0f, cw0 = 454.0f, ch0 = 278.0f;
+            DrawBox(sh, tx, cx0, topY, cw0, ch0, HexColor(0x221208), CGold());
+            BeginScroll(cx0 + 4.0f, topY + 4.0f, cw0 - 12.0f, ch0 - 8.0f);
+            float pitch = 53.0f;
+            int cols = 8;
+            int totalRows = (int(allOrder.size()) + cols - 1) / cols;
+            float baseSy = topY + 6.0f - scrollY;
+            for (int k = 0; k < int(allOrder.size()); ++k) {
+                int r = k / cols, c = k % cols;
+                float sx = cx0 + 8.0f + c * pitch;
+                float sy = baseSy + r * pitch;
+                if (sy + 48.0f > topY && sy < topY + ch0) {
+                    const std::string& cid = allOrder[k];
+                    bool sel = (cid == selCreativeId);
+                    DrawBeveledSlot(sh, tx, sx, sy, 48.0f, Slot{cid, 1}, sel ? HexColor(0x284e22) : CSlot(),
+                                    sel ? CGold() : CPanel(), nullptr, false, [&, pI, cid]() {
+                        selCreativeId = cid;
+                        int amt = (GameData::MaxStack(cid) == 1) ? 1 : 16;
+                        if (pI->FreeRoom(cid) > 0) {
+                            pI->Add(cid, std::min(amt, pI->FreeRoom(cid)));
+                            if (audioPtr) audioPtr->Play("pick");
+                            const ItemDef* cd = GameData::Get().FindItem(cid);
+                            ShowFeed("+ " + std::to_string(amt) + " " + (cd ? cd->name : cid));
+                        } else ShowFeed("Tas penuh!");
+                    });
+                }
+            }
+            maxScroll = std::max(0.0f, float(totalRows) * pitch - (ch0 - 12.0f));
+            EndScroll();
+            DrawScrollBar(sh, tx, cx0 + cw0 - 8.0f, topY + 4.0f, ch0 - 8.0f);
+
+            // Right Action Card for Selected Creative Item
+            float ix0 = x + 476.0f, iw0 = 214.0f;
+            DrawBox(sh, tx, ix0, topY, iw0, ch0, HexColor(0x27160b), CPanel());
+            const ItemDef* selDef = GameData::Get().FindItem(selCreativeId);
+            DrawBox(sh, tx, ix0 + 12.0f, topY + 10.0f, 52.0f, 52.0f, CSlot(), CGold());
+            DrawRect(sh, tx.GetIcon(selCreativeId), ix0 + 17.0f, topY + 15.0f, 42.0f, 42.0f, {1, 1, 1, 1});
+            DrawText(sh, tx, selDef ? selDef->name : selCreativeId, ix0 + 72.0f, topY + 14.0f, 12.5f, CGold());
+            std::string cdesc = "Ketuk icon u/ ambil cepat";
+            if (selDef && selDef->kind == ItemKind::Armor) cdesc = "Zirah · Def +" + std::to_string(selDef->power);
+            else if (selDef && selDef->kind == ItemKind::Tool) cdesc = "Alat/Senjata · Atk " + std::to_string(selDef->power);
+            else if (selDef && selDef->kind == ItemKind::Food) cdesc = "Makanan / Minuman";
+            else if (selDef && selDef->kind == ItemKind::Put) cdesc = "Bangunan / Benda";
+            DrawText(sh, tx, cdesc, ix0 + 72.0f, topY + 34.0f, 10.0f, CCream());
+
+            DrawBtn(sh, tx, ix0 + 12.0f, topY + 74.0f, iw0 - 24.0f, 34.0f, "+1 ke Tas / Hotbar", CGreen(), CDark(), 12.0f, [&, pI, selDef]() {
+                if (pI->FreeRoom(selCreativeId) > 0) {
+                    pI->Add(selCreativeId, 1);
+                    if (audioPtr) audioPtr->Play("pick");
+                    ShowFeed("+1 " + (selDef ? selDef->name : selCreativeId));
+                } else ShowFeed("Tas penuh!");
+            });
+            DrawBtn(sh, tx, ix0 + 12.0f, topY + 114.0f, iw0 - 24.0f, 34.0f, "+Ambil 1 Stack (Penuh)", CAmber(), CDark(), 11.5f, [&, pI, selDef]() {
+                int amt = (GameData::MaxStack(selCreativeId) == 1) ? 1 : 64;
+                int addN = std::min(amt, pI->FreeRoom(selCreativeId));
+                if (addN > 0) {
+                    pI->Add(selCreativeId, addN);
+                    if (audioPtr) audioPtr->Play("pick");
+                    ShowFeed("+" + std::to_string(addN) + " " + (selDef ? selDef->name : selCreativeId));
+                } else ShowFeed("Tas penuh!");
+            });
+            DrawBtn(sh, tx, ix0 + 12.0f, topY + 154.0f, iw0 - 24.0f, 34.0f, "Pasang / Pegang Sekarang", HexColor(0x4ba8db), CDark(), 11.5f, [&, pI, selDef, closeBag]() {
+                int as = Inventory::ArmorSlotFor(selCreativeId);
+                if (as >= 0) {
+                    pI->armor[as] = {selCreativeId, 1};
+                    pI->dirty = true;
+                    if (audioPtr) audioPtr->Play("place");
+                    ShowFeed("Dipakai: " + (selDef ? selDef->name : selCreativeId));
+                    return;
+                }
+                int tgt = (pI->held >= 0 && pI->held < Inventory::Hotbar) ? pI->held : 0;
+                for (int q = 0; q < Inventory::Hotbar; ++q) if (pI->slots[q].empty()) { tgt = q; break; }
+                int cnt = (GameData::MaxStack(selCreativeId) == 1) ? 1 : 64;
+                pI->slots[tgt] = {selCreativeId, cnt};
+                pI->held = tgt;
+                pI->dirty = true;
+                if (audioPtr) audioPtr->Play("pick");
+                closeBag();
+            });
+            DrawBtn(sh, tx, ix0 + 12.0f, topY + 234.0f, iw0 - 24.0f, 32.0f, "Kosongkan Semua Tas", CRed(), CCream(), 11.5f, [&, pI]() {
+                pI->Clear();
+                if (audioPtr) audioPtr->Play("hit");
+                ShowFeed("Tas dikosongkan");
+            });
+
+            // Bottom Bar inside Creative Catalog: 4 Armor Slots + 1x9 Hotbar
+            float botY = topY + 286.0f;
+            const char* armKinds[4] = {"helm", "baju", "celana", "sepatu"};
+            const char* armGhost[4] = {"slot_helm", "slot_baju", "slot_celana", "slot_sepatu"};
+            for (int a = 0; a < 4; ++a) {
+                std::string k = armKinds[a];
+                DrawBeveledSlot(sh, tx, x + 14.0f + a * 40.0f, botY + 10.0f, 36.0f, inv.armor[a],
+                                CSlot(), inv.armor[a].empty() ? CPanel() : CGold(), armGhost[a], false, [&, pI, a, k]() {
+                    pI->ClickSlot(pI->armor[a], mcSplitMode, k);
+                });
+            }
+            DrawText(sh, tx, "HOTBAR AKTIF", x + 198.0f, botY - 2.0f, 10.0f, HexColor(0x9fc88a));
+            for (int i = 0; i < 9; ++i) {
+                float sx = x + 198.0f + i * 54.0f, sy = botY + 10.0f;
+                Vec4 bg = (i == inv.held) ? HexColor(0x284e22) : CSlot();
+                Vec4 bd = (i == selSlot) ? CGold() : (i == inv.held) ? CGreen() : CPanel();
+                DrawBeveledSlot(sh, tx, sx, sy, 42.0f, inv.slots[i], bg, bd, nullptr, false, [&, pI, i]() {
+                    selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
+                });
+            }
+        } else if (!uiCraftView) {
             maxScroll = 0.0f;
             // === TAB 1: SURVIVAL INVENTORY (ARMOR + PAPER DOLL + 2x2 + DETAIL + BAG + HOTBAR) ===
 

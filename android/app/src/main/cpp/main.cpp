@@ -86,7 +86,7 @@ public:
 
     uint32_t seed = 1;
     float gameT = 0.3f, yaw = 0, pitch = 0.45f, zoomMul = 1.0f, zs = 1.0f;
-    int day = 1, difficulty = 1;
+    int day = 1, difficulty = 1, gameMode = 0; // 0 = Survival, 1 = Kreatif
     bool started = false;
     std::string worldId, worldName = "Dunia Baru", playerName = "Boy";
     Vec2 spawn{};
@@ -318,7 +318,7 @@ public:
             std::string fmsg;
             float fday = 0; int dummyDay = day; float dummyT = gameT;
             weather.Step(dt, dummyT, dummyDay, fday, audio, water, {ps.x, ps.y, ps.z}, Biome::Grassland, false, false, 0, settings.dark, int(std::round(settings.gfx)), seed);
-            water.Step(dt, boats.waveTime);
+            water.Step(dt, boats.waveTime, weather.K);
             ps.gender = settings.gender;
             boy.UpdateAnimation(ps, world, dt, simNow, true, 0, false, false, false, false, {},{},{},{},{}, 0);
         } else {
@@ -498,8 +498,8 @@ private:
     }
 
     void WireUIEvents() {
-        ui.ev.onStartNew = [&](const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int gender) {
-            StartNewWorld(wn, pn, diff, dc, wc, sd, gender);
+        ui.ev.onStartNew = [&](const std::string& wn, const std::string& pn, int diff, int mode, bool dc, bool wc, const std::string& sd, int gender) {
+            StartNewWorld(wn, pn, diff, dc, wc, sd, gender, mode);
         };
         ui.ev.onContinueWorld = [&](const std::string& id) { ContinueWorld(id); };
         ui.ev.onDeleteWorld = [&](const std::string& id) {
@@ -586,7 +586,7 @@ private:
         };
         ui.ev.onEat = [&](const std::string& id) { Eat(id); };
         ui.ev.onDropOne = [&](const std::string& id) {
-            inv.Remove(id, 1);
+            if (!ps.creative) inv.Remove(id, 1);
             Vec2 fw{std::sin(ps.ry), std::cos(ps.ry)};
             world.SpawnDrop(id, 1, {ps.x + fw.x * 0.8f, ps.y + 1.2f, ps.z + fw.y * 0.8f}, {fw.x * 3, 2.5f, fw.y * 3}, 2.0f);
         };
@@ -635,15 +635,20 @@ private:
         };
     }
 
-    void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int gender = 0) {
+    void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int gender = 0, int mode = 0) {
         seed = sd.empty() ? (uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u) : StrSeed(sd);
         worldName = wn.empty() ? "Dunia Baru" : wn;
         playerName = pn.empty() ? (gender == 1 ? "Girl" : "Boy") : pn;
         difficulty = std::max(0, std::min(2, diff));
+        gameMode = std::max(0, std::min(1, mode));
         worldId = "w" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
 
         world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
-        ps = PlayerState{}; ps.gender = gender; world.seed = seed;
+        ps = PlayerState{}; ps.gender = gender; ps.creative = (gameMode == 1); world.seed = seed;
+        if (ps.creative) {
+            inv.Add("pedangB", 1); inv.Add("kapak", 1); inv.Add("beliung", 1);
+            inv.Add("pancing3", 1); inv.Add("tenda", 1); inv.Add("perahu", 1); inv.Add("obor", 16);
+        }
         settings.dc = dc; settings.wc = wc; settings.gender = gender; SaveSys::SaveSettings(settings);
         day = 1; gameT = 0.05f;
         spawn = WorldGen::FindSpawn(seed);
@@ -654,13 +659,13 @@ private:
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
 
         auto idx = SaveSys::LoadIndex();
-        idx.insert(idx.begin(), {worldId, worldName, playerName, 1, difficulty, gender, std::time(nullptr)});
+        idx.insert(idx.begin(), {worldId, worldName, playerName, 1, difficulty, gender, gameMode, std::time(nullptr)});
         SaveSys::SaveIndex(idx);
         cachedHasWorlds = true;
         ui.worldListDirty = true;
         started = true;
         SaveCurrentWorld();
-        ui.ShowFeed("Selamat datang, " + playerName);
+        ui.ShowFeed(ps.creative ? ("Mode Kreatif (Kebal) · " + playerName) : ("Selamat datang, " + playerName));
     }
 
     void ContinueWorld(const std::string& id) {
@@ -669,8 +674,11 @@ private:
         world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
         ps = PlayerState{};
         worldId = id; seed = d.seed; world.seed = seed;
+        gameMode = std::max(0, std::min(1, d.mode));
+        ps.creative = (gameMode == 1);
         ps.x = d.px; ps.z = d.pz; ps.hp = d.hp; ps.hu = d.hu; ps.th = d.th;
         ps.st = d.st; ps.tp = d.tp; ps.wet = d.wet; ps.gender = d.gender;
+        if (ps.creative) { ps.hp = ps.hu = ps.th = ps.st = ps.o2 = 100.0f; ps.tp = 36.6f; ps.cold = ps.hot = 0.0f; ps.exh = false; }
         settings.gender = d.gender;
         gameT = d.T; day = std::max(1, d.day); difficulty = d.diff;
         playerName = d.playerName.empty() ? (ps.gender == 1 ? "Girl" : "Boy") : d.playerName;
@@ -690,7 +698,7 @@ private:
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
         started = true;
         ui.screen = RimbaUI::Screen::Playing;
-        ui.ShowFeed("Selamat datang, " + playerName);
+        ui.ShowFeed(ps.creative ? ("Mode Kreatif (Kebal) · " + playerName) : ("Selamat datang, " + playerName));
     }
 
 public:
@@ -706,7 +714,7 @@ public:
         SaveSys::SaveSettings(settings);
         if (!started || worldId.empty()) return;
         auto idx = SaveSys::LoadIndex();
-        for (auto& w : idx) if (w.id == worldId) { w.day = day; w.name = worldName; w.playerName = playerName; w.diff = difficulty; w.gender = ps.gender; w.timestamp = std::time(nullptr); }
+        for (auto& w : idx) if (w.id == worldId) { w.day = day; w.name = worldName; w.playerName = playerName; w.diff = difficulty; w.gender = ps.gender; w.mode = gameMode; w.timestamp = std::time(nullptr); }
         SaveSys::SaveIndex(idx);
         cachedHasWorlds = !idx.empty();
         ui.worldListDirty = true;
@@ -715,7 +723,7 @@ public:
         d.seed = seed; d.px = ps.x; d.pz = ps.z; d.hp = ps.hp; d.hu = ps.hu; d.th = ps.th;
         d.st = ps.st; d.tp = ps.tp; d.wet = ps.wet; d.T = gameT; d.day = day;
         d.hd = inv.held; d.diff = difficulty; d.dc = settings.dc ? 1 : 0; d.wc = settings.wc ? 1 : 0;
-        d.gender = ps.gender;
+        d.gender = ps.gender; d.mode = gameMode;
         d.playerName = playerName; d.spX = spawn.x; d.spZ = spawn.y;
         d.hasBed = hasBedSpawn; d.bdX = bedSpawn.x; d.bdZ = bedSpawn.y;
         inv.ReturnCraftGrid();
@@ -745,8 +753,8 @@ private:
             return;
         }
         if (!ps.air) {
-            if (ps.st < 6.0f && !ps.sw) { ui.ShowFeed("Tenaga habis"); return; }
-            ps.st = std::max(0.0f, ps.st - 6.0f);
+            if (!ps.creative && ps.st < 6.0f && !ps.sw) { ui.ShowFeed("Tenaga habis"); return; }
+            if (!ps.creative) ps.st = std::max(0.0f, ps.st - 6.0f);
             ps.air = true; ps.vy = ps.sw ? 5.5f : (ps.mountIdx >= 0 ? 9.6f : 8.0f);
             boy.TriggerJump();
             audio.Play(ps.sw ? "splash" : "pick");
@@ -754,6 +762,7 @@ private:
     }
 
     void Hurt(int d) {
+        if (ps.creative) return;
         int def = inv.TotalDefense();
         int dmg = d;
         if (def > 0 && d > 0) {
@@ -770,10 +779,11 @@ private:
         ps.hu = std::min(100.0f, ps.hu + it->hunger);
         ps.th = std::min(100.0f, ps.th + it->thirst);
         if (id == "gelasA") {
-            inv.Remove("gelasA", 1); inv.Add("gelas", 1);
+            if (!ps.creative) { inv.Remove("gelasA", 1); inv.Add("gelas", 1); }
             ui.ShowFeed("Minum air, gelas kosong kembali"); audio.Play("drink");
         } else {
-            inv.Remove(id, 1); ui.ShowFeed(it->name + " dimakan"); audio.Play("eat");
+            if (!ps.creative) inv.Remove(id, 1);
+            ui.ShowFeed(it->name + " dimakan"); audio.Play("eat");
         }
         boy.TriggerAction(false, true);
     }
@@ -806,9 +816,10 @@ private:
                     bool hard = f->isOut && weather.RainX() * (world.TentClose(f->x, f->z) ? 0.3f : 1.0f) > 0.5f;
                     int need = hard ? 2 : 1;
                     if (!f->isOut && f->fuel > 0.95f) ui.ShowFeed("Api sudah penuh");
-                    else if (inv.Count("kayu") < need) ui.ShowFeed(need > 1 ? "Hujan deras, butuh 2 kayu" : "Tidak ada kayu");
+                    else if (!ps.creative && inv.Count("kayu") < need) ui.ShowFeed(need > 1 ? "Hujan deras, butuh 2 kayu" : "Tidak ada kayu");
                     else {
-                        inv.Remove("kayu", need); f->fuel = std::min(1.0f, f->fuel + 0.35f);
+                        if (!ps.creative) inv.Remove("kayu", need);
+                        f->fuel = std::min(1.0f, f->fuel + 0.35f);
                         bool wasOut = f->isOut; f->isOut = false; f->dw = std::max(0.0f, f->dw - 0.1f);
                         ui.ShowFeed(wasOut ? "Api menyala lagi" : "Kayu ditambahkan"); audio.Play("place"); boy.TriggerAction(false, true);
                     }
@@ -869,7 +880,8 @@ private:
                     bedSpawn = {world.ghostPos.x, world.ghostPos.z};
                     SaveCurrentWorld();
                 }
-                inv.Remove(id, 1); boy.TriggerAction(false, true); audio.Play("place");
+                if (!ps.creative) inv.Remove(id, 1);
+                boy.TriggerAction(false, true); audio.Play("place");
                 ui.ShowFeed(id == "tenda" ? "Tenda & titik spawn disimpan!" : (it->name + " diletakkan"));
             } else {
                 PlacedObj* bt = world.NearBoat({ps.x, ps.y, ps.z});
@@ -1102,14 +1114,14 @@ private:
                     float vx = sy * -ui.joyY + cy * ui.joyX, vz = cy * -ui.joyY - sy * ui.joyX;
                     float n = std::max(1e-4f, std::hypot(vx, vz));
                     float ux = vx / n, uz = vz / n;
-                    bool run = ps.run && !ps.sneak && !ps.exh && !ps.sw && mg > 0.35f && ps.st > 0;
+                    bool run = ps.run && !ps.sneak && !ps.exh && !ps.sw && mg > 0.35f && (ps.creative || ps.st > 0);
                     ps.runNow = run;
-                    float mountMul = ps.mountIdx >= 0 ? 1.85f : 1.0f;
-                    float sneakMul = 1.0f - 0.52f * ps.sneakA;
-                    float sp = 5.0f * mg * sneakMul * mountMul * (1 - 0.85f * ps.sitA) * (ps.sw ? 0.5f : 1 - 0.45f * ps.wd) * (1 - 0.35f * inv.BagK()) * (run ? 1.7f : 1.0f);
+                    float mountMul = ps.mountIdx >= 0 ? 1.90f : 1.0f;
+                    float sneakMul = 1.0f - 0.50f * ps.sneakA;
+                    float sp = 6.4f * mg * sneakMul * mountMul * (1 - 0.85f * ps.sitA) * (ps.sw ? 0.54f : 1 - 0.45f * ps.wd) * (ps.creative ? 1.0f : (1.0f - 0.18f * inv.BagK())) * (run ? 2.05f : 1.0f);
                     tvx = ux * sp; tvz = uz * sp;
                     if (!FirstPersonNow()) ps.ry += WrapAngle(std::atan2(vx, vz) - ps.ry) * std::min(1.0f, sdt * 12.0f);
-                    ps.wk += sdt * 10.0f * (run ? 1.45f : (ps.sneak ? 0.68f : 1.0f));
+                    ps.wk += sdt * 11.2f * (run ? 1.55f : (ps.sneak ? 0.68f : 1.0f));
                 } else ps.wk = 0;
 
                 float grip = ti.biome == Biome::Snow ? 4.5f : 14.0f;
@@ -1130,27 +1142,35 @@ private:
                 } else ps.vx = ps.vz = 0;
             }
 
-            // Survival stats
-            float DK = difficulty == 0 ? 0.6f : difficulty == 2 ? 1.5f : 1.0f;
-            float A = GameData::AmbientTemp(ti.biome) + (weather.dayLight - 0.5f) * 13.0f - weather.cl * 2.5f - weather.K * (snowB ? 1.0f : 4.0f);
-            float heat = world.HeatNear({ps.x, ps.y, ps.z}, inv.HeldId());
-            if (ps.sw) ps.wet = std::min(1.0f, ps.wet + sdt * 0.5f);
-            else ps.wet = std::max(0.0f, ps.wet - sdt * (0.01f + heat * 0.006f));
-            float E = A + heat - 7.0f * ps.wet;
-            float tg = 36.6f; if (E < 14) tg -= (14 - E) * 0.2f; else if (E > 31) tg += (E - 31) * 0.17f;
-            ps.tp += (Clamp(tg, 30, 41) - ps.tp) * std::min(1.0f, sdt * 0.02f);
-            ps.cold = Clamp01((35.4f - ps.tp) / 2.2f); ps.hot = Clamp01((ps.tp - 37.6f) / 2.0f);
-            ps.hu = std::max(0.0f, ps.hu - 0.35f * DK * sdt);
-            ps.th = std::max(0.0f, ps.th - 0.50f * DK * sdt);
-            if (ps.hu <= 0 || ps.th <= 0 || ps.tp < 33.6f || ps.tp > 39.4f) ps.hp -= 1.5f * sdt;
-            else if (ps.hu > 50 && ps.th > 50) ps.hp = std::min(100.0f, ps.hp + sdt);
+            // Survival stats (Creative mode has zero drain & complete invulnerability)
+            ps.creative = (gameMode == 1);
+            if (ps.creative) {
+                ps.wet = std::max(0.0f, ps.wet - sdt * 0.25f);
+                ps.tp = 36.6f; ps.cold = ps.hot = 0.0f;
+                ps.hp = ps.hu = ps.th = ps.st = ps.o2 = 100.0f;
+                ps.exh = false;
+            } else {
+                float DK = difficulty == 0 ? 0.6f : difficulty == 2 ? 1.5f : 1.0f;
+                float A = GameData::AmbientTemp(ti.biome) + (weather.dayLight - 0.5f) * 13.0f - weather.cl * 2.5f - weather.K * (snowB ? 1.0f : 4.0f);
+                float heat = world.HeatNear({ps.x, ps.y, ps.z}, inv.HeldId());
+                if (ps.sw) ps.wet = std::min(1.0f, ps.wet + sdt * 0.5f);
+                else ps.wet = std::max(0.0f, ps.wet - sdt * (0.01f + heat * 0.006f));
+                float E = A + heat - 7.0f * ps.wet;
+                float tg = 36.6f; if (E < 14) tg -= (14 - E) * 0.2f; else if (E > 31) tg += (E - 31) * 0.17f;
+                ps.tp += (Clamp(tg, 30, 41) - ps.tp) * std::min(1.0f, sdt * 0.02f);
+                ps.cold = Clamp01((35.4f - ps.tp) / 2.2f); ps.hot = Clamp01((ps.tp - 37.6f) / 2.0f);
+                ps.hu = std::max(0.0f, ps.hu - 0.35f * DK * sdt);
+                ps.th = std::max(0.0f, ps.th - 0.50f * DK * sdt);
+                if (ps.hu <= 0 || ps.th <= 0 || ps.tp < 33.6f || ps.tp > 39.4f) ps.hp -= 1.5f * sdt;
+                else if (ps.hu > 50 && ps.th > 50) ps.hp = std::min(100.0f, ps.hp + sdt);
 
-            float cost = ps.sw ? (ps.moving ? 4.0f : 1.0f) : ps.runNow ? 15.0f * (1 + inv.BagK()) : 0.0f;
-            float reg = (!ps.sw && !ps.runNow) ? (ps.moving ? 6.0f : 15.0f) : 0.0f;
-            ps.st = Clamp(ps.st - cost * sdt + reg * sdt, 0.0f, 100.0f);
-            if (ps.st <= 0 && !ps.exh) { ps.exh = true; ps.run = false; ui.ShowFeed("Kehabisan napas!"); }
-            if (ps.exh && ps.st >= 28) ps.exh = false;
-            if (ps.hp <= 0) { ui.screen = RimbaUI::Screen::Death; audio.Play("die"); }
+                float cost = ps.sw ? (ps.moving ? 4.0f : 1.0f) : ps.runNow ? 15.0f * (1 + inv.BagK()) : 0.0f;
+                float reg = (!ps.sw && !ps.runNow) ? (ps.moving ? 8.0f : 18.0f) : 0.0f;
+                ps.st = Clamp(ps.st - cost * sdt + reg * sdt, 0.0f, 100.0f);
+                if (ps.st <= 0 && !ps.exh) { ps.exh = true; ps.run = false; ui.ShowFeed("Kehabisan napas!"); }
+                if (ps.exh && ps.st >= 28) ps.exh = false;
+                if (ps.hp <= 0) { ui.screen = RimbaUI::Screen::Death; audio.Play("die"); }
+            }
 
             // Physics & Swimming
             if (ps.boatIdx >= 0) {
@@ -1329,7 +1349,7 @@ private:
                 }
             }
         }
-        water.Step(sdt, boats.waveTime);
+        water.Step(sdt, boats.waveTime, weather.K);
 
         boy.RebuildHeld(ps.boatIdx >= 0 ? "" : inv.HeldId());
         fishing.Step(sdt, simNow, ps, world, water, boats, inv, audio, ui.leftHeld, ui.rightHeld, ui.reelHeld, busy, fireMsg, fovDeg);
@@ -2031,7 +2051,8 @@ private:
             }
         }
         water.Render(shaders, textures, vp, camPos, {ps.x, ps.y, ps.z}, weather.sunDir, weather.sunCol,
-                     fogCol, weather.zenCol, fogCol, fogN, fogF, weather.dayLight, gfx, boats.waveTime, boatArr, boatCnt);
+                     fogCol, weather.zenCol, fogCol, fogN, fogF, weather.dayLight, gfx, boats.waveTime,
+                     boatArr, boatCnt, lightVP, shadowTex, shadowRes, useShadows);
 
         // Transparent Glass, Campfire Ground Glow, Flames, Drops, Water Spray, Rain & Lightning
         glEnable(GL_BLEND);

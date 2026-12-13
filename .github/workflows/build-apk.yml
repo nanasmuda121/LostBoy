@@ -55,11 +55,10 @@ jobs:
           name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Redesigned 2-Tab Minecraft Stone & Oak Inventory (`TAS` + `BUAT / MEJA KERJA`) with Live 2D Boy/Girl Paper-Doll, working cursor/slot quick actions, Ghost Pattern Blueprint Preview, and smooth drag-vs-tap scrollable `Buku Resep`, `Pengaturan`, and `Daftar Dunia`
-            - Solid Collision & Walkable Tops on Rocks, Ore, Berry Bushes, Tents (walls, flaps, roof), Torches & Workbenches plus radial `PushOut` anti-stuck
-            - Redesigned "99 Nights" Oscillating Needle-Tap Fishing Minigame with realistic whip Cast, yank/crank Struggle, & fixed character visibility + corrected `stillson_axe` forward blade orientation
-            - Realistic First-Person (`1P / Orang Pertama`) Camera Mode: hands, held tools & fishing rod remain visible and looking down shows legs, armor greaves & boots
-            - Thermal & Battery Optimization (60 FPS frame cap, eliminated per-frame flash disk reads, adaptive `res` scaling, culled shadow/grass draw distance) + automatic dropped item despawn after 1 in-game day
+            - Total Original Visual & Physics Overhaul: retextured terrain (grass, rock strata, desert sand, alpine snow), 3 distinct bark styles (oak, birch, puzzle-pine), remade leaf/needle cards & HD 32x32 model-matched icons
+            - Remodeled 3D World Assets: sculpted multi-boulder granite rocks, crystal copper ore veins, reworked oak/birch/autumn/spruce trees, and sport-cruiser fishing trawler boat
+            - Dynamic Water Physics & Coastal Surf: calm glassy water in clear weather transitioning smoothly to heavy rolling ocean swells during storms, undulating breaking beach surf waves (`ombak pesisir`), and real PCF character/world shadows cast onto water (High & Ultra)
+            - Creative vs Survival Mode: choose Survival or Kreatif (Kebal + full `SEMUA ITEM` catalog) on new world creation, faster sprint speed, balanced Zombies (`14 HP`), & fixed open-stern boat dismount/hull jump-out collision
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

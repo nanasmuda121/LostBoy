@@ -207,7 +207,7 @@ public:
         }
 
         bool nightNow = dayLight < 0.56f;
-        if (nightNow && zombieCnt < 6) {
+        if (nightNow && zombieCnt < 4) {
             for (int tries = 0; tries < 5; ++tries) {
                 float ang = rng.Next() * kTau;
                 float dist = 18.0f + rng.Next() * 24.0f;
@@ -233,7 +233,7 @@ public:
         e.anim.Reset();
         if (t == EntityType::Zombie) e.anim.cur = "Zombie_Idle_Loop";
         switch (t) {
-            case EntityType::Zombie:  e.hp = e.maxHp = 26.0f; e.radius = 0.48f; break;
+            case EntityType::Zombie:  e.hp = e.maxHp = 14.0f; e.radius = 0.48f; break;
             case EntityType::Sheep:   e.hp = e.maxHp = 12.0f; e.radius = 0.55f; break;
             case EntityType::Cow:     e.hp = e.maxHp = 18.0f; e.radius = 0.72f; break;
             case EntityType::Horse:   e.hp = e.maxHp = 24.0f; e.radius = 0.78f; break;
@@ -363,27 +363,27 @@ public:
                         continue;
                     }
                 }
-                float aggroR = 21.0f * sneakFactor;
-                if (e.angry) aggroR = 28.0f;
-                bool playerTarget = (pd < aggroR && ps.hp > 0 && !ps.sl);
+                float aggroR = 16.0f * sneakFactor;
+                if (e.angry) aggroR = 22.0f;
+                bool playerTarget = (pd < aggroR && ps.hp > 0 && !ps.sl && !ps.creative);
                 float shX = 0.0f, shZ = 0.0f;
                 bool seekShade = e.burning && !(playerTarget && pd < 5.5f) && world.FindNearestShade(e.x, e.z, 26.0f, shX, shZ);
                 if (seekShade) {
                     e.angry = false;
                     e.wanderYaw = std::atan2(shX - e.x, shZ - e.z);
                     wantMove = true;
-                    targetSpd = 3.55f + difficulty * 0.25f;
+                    targetSpd = 3.25f + difficulty * 0.22f;
                 } else if (playerTarget) {
                     e.angry = true;
                     e.wanderYaw = std::atan2(dxP, dzP);
                     if (pd > 1.35f) {
                         wantMove = true;
-                        targetSpd = 2.75f + difficulty * 0.35f;
+                        targetSpd = 2.35f + difficulty * 0.28f;
                     } else if (e.attackCd <= 0.0f && !busy && ps.boatIdx < 0) {
-                        e.attackCd = 1.35f;
+                        e.attackCd = 1.85f;
                         e.attackAnimT = 0.72f;
                         if (animBankPtr) e.anim.CrossFade("Zombie_Scratch", 0.08f, 1.8f, true);
-                        int dmg = 8 + difficulty * 4;
+                        int dmg = 5 + difficulty * 2;
                         playerHurtDmg += dmg;
                     }
                 } else {

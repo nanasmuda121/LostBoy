@@ -12,23 +12,35 @@ namespace rimba {
 
 class WaterSystem {
 public:
+    static float& SeaScale() { static float s = 0.22f; return s; }
+
     static float WaveAmp(float x, float z, uint32_t seed) {
         float d = -0.35f - WorldGen::Height(x, z, seed);
-        if (d <= 0.4f) return 0.0f;
-        return SmoothStep(0.4f, 6.5f, d) * 0.85f;
+        if (d <= 0.35f) return 0.0f;
+        return SmoothStep(0.35f, 4.6f, d) * 0.85f;
     }
 
     static float WaveHeight(float x, float z, float t, float amp = 1.0f) {
         if (amp <= 0.001f) return 0.0f;
-        float p1 = 0.2856f * ( 0.80f * x + 0.60f * z) - 1.673f * t;
-        float p2 = 0.4490f * (-0.40f * x + 0.92f * z) - 2.098f * t;
-        float p3 = 0.6980f * ( 0.98f * x - 0.20f * z) - 2.616f * t;
-        float p4 = 0.8980f * (-0.70f * x - 0.71f * z) - 2.966f * t;
-        return (0.50f * std::sin(p1) + 0.30f * std::sin(p2) + 0.17f * std::sin(p3) + 0.08f * std::sin(p4)) * amp;
+        float p1 = 0.21f * ( 0.86f * x + 0.51f * z) - 1.38f * t;
+        float p2 = 0.35f * (-0.48f * x + 0.88f * z) - 1.78f * t;
+        float p3 = 0.57f * ( 0.94f * x - 0.34f * z) - 2.26f * t;
+        float p4 = 0.84f * (-0.66f * x - 0.75f * z) - 2.74f * t;
+        return (0.46f * std::sin(p1) + 0.28f * std::sin(p2) + 0.16f * std::sin(p3) + 0.10f * std::sin(p4)) * amp;
     }
 
     static float WaveHeightWorld(float x, float z, float t, uint32_t seed) {
-        return WaveHeight(x, z, t, WaveAmp(x, z, seed));
+        float h = WorldGen::Height(x, z, seed);
+        float d = -0.35f - h;
+        float swell = WaveHeight(x, z, t, WaveAmp(x, z, seed) * SeaScale());
+        // Coastal shallow shore swash matching kWaterVS
+        if (d > 0.02f && d < 3.6f) {
+            float shoreK = Clamp01(1.0f - d / 4.2f);
+            float surfMask = SmoothStep(0.02f, 0.24f, d / 8.0f) * (1.0f - SmoothStep(0.28f, 0.45f, d / 8.0f));
+            float phase = shoreK * 14.5f - t * (1.95f + 0.35f * SeaScale());
+            swell += std::sin(phase) * (0.045f + 0.065f * SeaScale()) * surfMask;
+        }
+        return swell;
     }
 
     float SurfaceY(float x, float z, float waveTime) const {
@@ -43,6 +55,7 @@ public:
     GLuint depTex = 0;
     Vec2 depCenter{99999.0f, 99999.0f};
     uint32_t worldSeed = 1;
+    float seaScale = 0.22f; // Calm (0.22) when clear, up to 2.20 heavy swell during storms
     std::vector<RingItem> rings;
     std::vector<PartItem> droplets;
 
@@ -108,6 +121,7 @@ public:
         wkSamples.clear();
         wkOn = false; wkOdo = 0;
         fxAir = false; fxSw = false; fxMinVy = 0; rgTimer = 0; stTimer = 0;
+        seaScale = 0.22f; SeaScale() = 0.22f;
         depCenter = {99999.0f, 99999.0f};
     }
 
@@ -122,8 +136,12 @@ public:
             for (int i = 0; i < kDepN; ++i) {
                 float wx = cx + ((i + 0.5f) / kDepN - 0.5f) * kDepSpan;
                 float wz = cz + ((j + 0.5f) / kDepN - 0.5f) * kDepSpan;
-                uint8_t a = uint8_t(Clamp(WaveAmp(wx, wz, seed) * 255.0f, 0.0f, 255.0f));
-                data[j * kDepN + i] = uint32_t(a) | (uint32_t(a) << 8) | (uint32_t(a) << 16) | 0xFF000000u;
+                float h = WorldGen::Height(wx, wz, seed);
+                float d = std::max(0.0f, -0.35f - h);
+                uint8_t ampB   = uint8_t(Clamp(WaveAmp(wx, wz, seed) * 255.0f, 0.0f, 255.0f));
+                uint8_t shoreB = uint8_t(Clamp((1.0f - d / 4.2f) * 255.0f, 0.0f, 255.0f));
+                uint8_t depB   = uint8_t(Clamp((d / 5.0f) * 255.0f, 0.0f, 255.0f));
+                data[j * kDepN + i] = uint32_t(ampB) | (uint32_t(shoreB) << 8) | (uint32_t(depB) << 16) | 0xFF000000u;
             }
         }
         glBindTexture(GL_TEXTURE_2D, depTex);
@@ -260,7 +278,10 @@ public:
         }
     }
 
-    void Step(float dt, float waveTime) {
+    void Step(float dt, float waveTime, float rainK = 0.0f) {
+        float targetSea = Lerp(0.22f, 2.20f, SmoothStep(0.05f, 0.90f, rainK));
+        seaScale += (targetSea - seaScale) * std::min(1.0f, dt * 0.65f);
+        SeaScale() = seaScale;
         wkClk += dt;
         if (wkOn && wkClk - wkHead.t > 0.1f) wkOn = false;
         while (!wkSamples.empty() && wkClk - wkSamples.back().t > 4.6f) wkSamples.pop_back();
@@ -300,7 +321,8 @@ public:
     void Render(const ShaderBank& sh, const TextureBank& tx, const Mat4& vp, const Vec3& camPos,
                 const Vec3& playerPos, const Vec3& sunDir, const Vec3& sunCol, const Vec3& hor, const Vec3& zen,
                 const Vec3& fogCol, float fogN, float fogF, float dayL, int gfx, float waveTime,
-                const BoatShaderInfo* boats4, int boatCount) {
+                const BoatShaderInfo* boats4, int boatCount,
+                const Mat4& lightVP = Mat4::Identity(), GLuint shadowTex = 0, int shadowRes = 1024, bool useShadows = false) {
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
@@ -312,11 +334,16 @@ public:
         glUseProgram(sh.water.prog);
         sh.water.SetM4("u_model", model);
         sh.water.SetM4("u_vp", vp);
+        sh.water.SetM4("u_lightVP", lightVP);
         sh.water.SetV3("u_depRect", {depCenter.x, depCenter.y, kDepSpan});
         sh.water.SetF1("u_time", waveTime);
+        sh.water.SetF1("u_storm", seaScale);
         sh.water.SetF1("u_day", dayL);
         sh.water.SetF1("u_quality", float(gfx));
         sh.water.SetF1("u_aces", gfx >= 3 ? 1.0f : 0.0f);
+        sh.water.SetF1("u_useShadow", (useShadows && gfx >= 2 && shadowTex != 0) ? 1.0f : 0.0f);
+        sh.water.SetF1("u_shSize", float(shadowRes));
+        sh.water.SetV3("u_plPos", playerPos);
         sh.water.SetV3("u_camPos", camPos);
         sh.water.SetV3("u_sunDir", sunDir);
         sh.water.SetV3("u_sunCol", sunCol);
@@ -343,6 +370,9 @@ public:
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, depTex);
         sh.water.SetI1("u_depTex", 1);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, (useShadows && gfx >= 2 && shadowTex != 0) ? shadowTex : tx.white);
+        sh.water.SetI1("u_shadowMap", 2);
         glDisable(GL_CULL_FACE);
         waterMesh.Draw();
         glEnable(GL_CULL_FACE);

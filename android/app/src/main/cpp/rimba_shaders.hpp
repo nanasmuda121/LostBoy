@@ -641,54 +641,77 @@ uniform sampler2D u_depTex;
 uniform vec3 u_depRect; // cx, cz, size
 uniform mat4 u_model;
 uniform mat4 u_vp;
+uniform mat4 u_lightVP;
 uniform float u_time;
+uniform float u_storm;
 uniform vec3 u_camPos;
 
 out vec3 v_wp;
 out vec3 v_grad; // gx, gz, crestH
+out vec3 v_shCoord;
+out vec2 v_shore; // x = shoreK (1=shore, 0=deep), y = depthN (0..1)
 out float v_dist;
 
 void WvS(vec2 p, inout vec3 r, inout vec2 off) {
-    float p1 = 0.2856 * dot(vec2( 0.80,  0.60), p) - 1.673 * u_time; float c1 = cos(p1);
-    r.x += 0.50 * sin(p1); r.yz += 0.50 * 0.2856 * c1 * vec2( 0.80,  0.60); off += 0.55 * 0.50 * c1 * vec2( 0.80,  0.60);
+    float p1 = 0.21 * dot(vec2( 0.86,  0.51), p) - 1.38 * u_time; float c1 = cos(p1);
+    r.x += 0.46 * sin(p1); r.yz += 0.46 * 0.21 * c1 * vec2( 0.86,  0.51); off += 0.55 * 0.46 * c1 * vec2( 0.86,  0.51);
 
-    float p2 = 0.4490 * dot(vec2(-0.40,  0.92), p) - 2.098 * u_time; float c2 = cos(p2);
-    r.x += 0.30 * sin(p2); r.yz += 0.30 * 0.4490 * c2 * vec2(-0.40,  0.92); off += 0.55 * 0.30 * c2 * vec2(-0.40,  0.92);
+    float p2 = 0.35 * dot(vec2(-0.48,  0.88), p) - 1.78 * u_time; float c2 = cos(p2);
+    r.x += 0.28 * sin(p2); r.yz += 0.28 * 0.35 * c2 * vec2(-0.48,  0.88); off += 0.55 * 0.28 * c2 * vec2(-0.48,  0.88);
 
-    float p3 = 0.6980 * dot(vec2( 0.98, -0.20), p) - 2.616 * u_time; float c3 = cos(p3);
-    r.x += 0.17 * sin(p3); r.yz += 0.17 * 0.6980 * c3 * vec2( 0.98, -0.20); off += 0.55 * 0.17 * c3 * vec2( 0.98, -0.20);
+    float p3 = 0.57 * dot(vec2( 0.94, -0.34), p) - 2.26 * u_time; float c3 = cos(p3);
+    r.x += 0.16 * sin(p3); r.yz += 0.16 * 0.57 * c3 * vec2( 0.94, -0.34); off += 0.55 * 0.16 * c3 * vec2( 0.94, -0.34);
 
-    float p4 = 0.8980 * dot(vec2(-0.70, -0.71), p) - 2.966 * u_time; float c4 = cos(p4);
-    r.x += 0.08 * sin(p4); r.yz += 0.08 * 0.8980 * c4 * vec2(-0.70, -0.71); off += 0.55 * 0.08 * c4 * vec2(-0.70, -0.71);
+    float p4 = 0.84 * dot(vec2(-0.66, -0.75), p) - 2.74 * u_time; float c4 = cos(p4);
+    r.x += 0.10 * sin(p4); r.yz += 0.10 * 0.84 * c4 * vec2(-0.66, -0.75); off += 0.55 * 0.10 * c4 * vec2(-0.66, -0.75);
 }
 
 void main() {
     vec4 wp = u_model * vec4(a_pos, 1.0);
-    float A = texture(u_depTex, (wp.xz - u_depRect.xy) / u_depRect.z + 0.5).r;
+    vec3 dep = texture(u_depTex, (wp.xz - u_depRect.xy) / u_depRect.z + 0.5).rgb;
+    float A = dep.r;
+    float shoreK = dep.g;
+    float depthN = dep.b;
     vec3 r = vec3(0.0);
     vec2 off = vec2(0.0);
     WvS(wp.xz, r, off);
-    wp.xz += off * A;
-    wp.y  += r.x * A;
+
+    float swell = A * u_storm;
+    float surfMask = smoothstep(0.02, 0.24, depthN) * (1.0 - smoothstep(0.28, 0.45, depthN));
+    float swPhase = shoreK * 14.5 - u_time * (1.95 + 0.35 * u_storm) + sin(wp.x * 0.16 + wp.z * 0.13) * 0.7;
+    float surfLift = sin(swPhase) * (0.045 + 0.065 * u_storm) * surfMask;
+
+    wp.xz += off * swell * 0.65;
+    wp.y  += r.x * swell + surfLift;
     v_wp = wp.xyz;
-    v_grad = vec3(r.yz * A, r.x * A);
+    v_grad = vec3(r.yz * swell, r.x * swell + surfLift * 1.4);
+    v_shore = vec2(shoreK, depthN);
+    vec4 sc = u_lightVP * wp;
+    v_shCoord = sc.xyz / max(0.0001, sc.w) * 0.5 + 0.5;
     v_dist = length(wp.xyz - u_camPos);
     gl_Position = u_vp * wp;
 }
 )";
 
-    // Water Fragment Shader matching wSh + HGL (hull cutout, Fresnel sky reflection, sun glint, crest foam)
+    // Remade Water Fragment Shader: calm->storm swells, breaking coastal surf, real PCF shadows on High/Ultra
     static constexpr const char* kWaterFS = R"(#version 300 es
 precision highp float;
 in vec3 v_wp;
 in vec3 v_grad;
+in vec3 v_shCoord;
+in vec2 v_shore;
 in float v_dist;
 
 uniform sampler2D u_normalTex;
+uniform sampler2D u_shadowMap;
 uniform float u_time;
+uniform float u_storm;
 uniform float u_day;
 uniform float u_quality;
 uniform float u_aces;
+uniform float u_useShadow;
+uniform float u_shSize;
+uniform vec3 u_plPos;
 uniform vec3 u_camPos;
 uniform vec3 u_sunDir;
 uniform vec3 u_sunCol;
@@ -732,7 +755,20 @@ bool InHull(vec3 pw) {
     }
     return false;
 }
-
+float SampleWaterShadow(vec3 sc, vec2 rip) {
+    if (u_useShadow < 0.5 || u_quality < 2.0) return 1.0;
+    vec2 uv = sc.xy + rip * 0.011;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || sc.z > 0.999) return 1.0;
+    float bias = 0.0022;
+    float tx = 1.0 / max(256.0, u_shSize);
+    float s = 0.0;
+    s += (sc.z - bias <= texture(u_shadowMap, uv + vec2(-0.8 * tx, -0.8 * tx)).r) ? 1.0 : 0.0;
+    s += (sc.z - bias <= texture(u_shadowMap, uv + vec2( 0.8 * tx, -0.8 * tx)).r) ? 1.0 : 0.0;
+    s += (sc.z - bias <= texture(u_shadowMap, uv + vec2(-0.8 * tx,  0.8 * tx)).r) ? 1.0 : 0.0;
+    s += (sc.z - bias <= texture(u_shadowMap, uv + vec2( 0.8 * tx,  0.8 * tx)).r) ? 1.0 : 0.0;
+    float fade = 1.0 - smoothstep(42.0, 56.0, v_dist);
+    return mix(1.0, s * 0.25, fade);
+}
 vec3 ToneACES(vec3 x) {
     x *= 1.08;
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -744,11 +780,12 @@ void main() {
     vec2 p = v_wp.xz;
     vec3 n;
     vec3 b = vec3(0.0), c = vec3(0.0);
+    float ripMul = mix(0.28, 0.76, clamp(u_storm * 0.45, 0.0, 1.0));
     if (u_quality >= 1.0) {
-        vec3 a = texture(u_normalTex, p * 0.045 + vec2(u_time * 0.018, u_time * 0.011)).xyz * 2.0 - 1.0;
-        b = texture(u_normalTex, p * 0.11 - vec2(u_time * 0.021, -u_time * 0.016)).xyz * 2.0 - 1.0;
-        c = texture(u_normalTex, p * 0.31 + vec2(u_time * 0.03, -u_time * 0.04)).xyz * 2.0 - 1.0;
-        n = normalize(vec3((a.x + b.x * 0.7 + c.x * 0.45) * 0.55 - v_grad.x, 1.0, (a.y + b.y * 0.7 + c.y * 0.45) * 0.55 - v_grad.y));
+        vec3 a = texture(u_normalTex, p * 0.045 + vec2(u_time * 0.015, u_time * 0.009)).xyz * 2.0 - 1.0;
+        b = texture(u_normalTex, p * 0.11 - vec2(u_time * 0.018, -u_time * 0.014)).xyz * 2.0 - 1.0;
+        c = texture(u_normalTex, p * 0.31 + vec2(u_time * 0.025, -u_time * 0.034)).xyz * 2.0 - 1.0;
+        n = normalize(vec3((a.x + b.x * 0.7 + c.x * 0.45) * ripMul - v_grad.x, 1.0, (a.y + b.y * 0.7 + c.y * 0.45) * ripMul - v_grad.y));
     } else {
         n = normalize(vec3(-v_grad.x, 1.0, -v_grad.y));
     }
@@ -763,16 +800,41 @@ void main() {
     float sd = max(dot(R, u_sunDir), 0.0);
     float sp = pow(sd, u_quality >= 2.0 ? 240.0 : 90.0) * 2.8 + pow(sd, 24.0) * 0.25;
 
-    vec3 deep = vec3(0.02, 0.20, 0.34) * (0.25 + 0.75 * u_day);
-    vec3 shal = vec3(0.10, 0.50, 0.58) * (0.20 + 0.80 * u_day);
-    vec3 body = mix(shal, deep, clamp((1.0 - ndv) * 0.9 + 0.1, 0.0, 1.0));
-    vec3 col = fromBelow ? mix(vec3(0.20, 0.62, 0.80) * (0.3 + 0.7 * u_day), sky, 0.45 + 0.35 * ndv)
-                         : (mix(body, sky, F) + u_sunCol * sp);
-    float al = fromBelow ? mix(0.32, 0.78, F) : clamp(mix(0.55, 0.96, F) + sp * 0.2, 0.0, 1.0);
+    // Realistic character & world shadows on water (High & Ultra)
+    float sh = fromBelow ? 1.0 : SampleWaterShadow(v_shCoord, n.xz);
+    float dPl = length(v_wp.xz - u_plPos.xz);
+    float hPl = max(0.0, u_plPos.y - v_wp.y);
+    if (!fromBelow && u_quality >= 2.0 && hPl < 3.4) {
+        float cSh = smoothstep(0.30, 1.35 + hPl * 0.22, dPl);
+        sh *= mix(0.60, 1.0, cSh);
+    }
 
-    float fm = smoothstep(0.45, 0.82, v_grad.z) * smoothstep(0.05, 0.65, abs(b.x + c.x * 0.5));
-    col = mix(col, vec3(0.90, 0.96, 1.0) * (0.25 + 0.75 * u_day), fm * 0.52);
-    al = max(al, fm * 0.72);
+    float depK = smoothstep(0.02, 0.55, v_shore.y);
+    vec3 deep = vec3(0.015, 0.16, 0.30) * (0.24 + 0.76 * u_day);
+    vec3 shal = vec3(0.11, 0.56, 0.60) * (0.20 + 0.80 * u_day);
+    vec3 body = mix(shal, deep, clamp((1.0 - ndv) * 0.65 + depK * 0.55, 0.0, 1.0));
+    body *= mix(0.38, 1.0, sh);
+    vec3 skyLit = sky * mix(0.62, 1.0, sh);
+
+    vec3 col = fromBelow ? mix(vec3(0.20, 0.62, 0.80) * (0.3 + 0.7 * u_day), sky, 0.45 + 0.35 * ndv)
+                         : (mix(body, skyLit, F) + u_sunCol * sp * mix(0.08, 1.0, sh));
+    float baseAl = mix(0.32, 0.94, max(depK * 0.72, F));
+    float al = fromBelow ? mix(0.32, 0.78, F) : clamp(baseAl + sp * 0.18 * sh, 0.0, 1.0);
+
+    // Coastal breaking shore waves (ombak pesisir) + lace surf foam
+    float sZone = smoothstep(0.003, 0.08, v_shore.y) * (1.0 - smoothstep(0.26, 0.54, v_shore.y));
+    float curve = sin(p.x * 0.17 + p.y * 0.14) * 0.55 + b.x * 0.45;
+    float surfWave = 0.5 + 0.5 * sin(v_shore.x * 16.5 - u_time * (2.0 + 0.35 * u_storm) + curve * 1.4);
+    float crestLine = pow(surfWave, 5.0) * sZone * (0.65 + 0.35 * clamp(u_storm * 0.5, 0.0, 1.0));
+    float edgeLace = (1.0 - smoothstep(0.004, 0.075, v_shore.y)) * smoothstep(0.001, 0.015, v_shore.y);
+    float edgeFoam = edgeLace * (0.52 + 0.48 * surfWave) * smoothstep(-0.35, 0.55, c.x + b.x * 0.6);
+
+    // Storm deep-sea crest whitecaps (calm when clear, rich foam in storms)
+    float fm = smoothstep(0.40, 0.96, v_grad.z) * smoothstep(0.04, 0.60, abs(b.x + c.x * 0.5));
+    float foamK = clamp(max(fm * 0.62, max(crestLine * 0.85, edgeFoam * 0.78)), 0.0, 0.95);
+    vec3 foamCol = vec3(0.92, 0.97, 1.0) * (0.24 + 0.76 * u_day) * mix(0.55, 1.0, sh);
+    col = mix(col, foamCol, foamK);
+    al = clamp(max(al * smoothstep(0.001, 0.032, v_shore.y), foamK * 0.88), 0.0, 1.0);
 
     vec3 outCol = (u_aces > 0.5) ? ToneACES(col) : col;
     vec3 fogC = (u_aces > 0.5) ? ToneACES(u_fogCol) : u_fogCol;

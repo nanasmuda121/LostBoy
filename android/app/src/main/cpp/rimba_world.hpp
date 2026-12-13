@@ -328,17 +328,20 @@ public:
                 float sy = std::sin(p.ry), cy = std::cos(p.ry);
                 float dx = nx - p.x, dz = nz - p.z;
                 float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
-                if (locZ >= -3.65f && locZ <= 4.85f) {
+                if (locZ >= -3.55f && locZ <= 4.75f) {
                     float bm = BoatHalfBeam(locZ);
                     float gunY = p.y + BoatGunwaleH(locZ);
-                    if (std::abs(locX) <= bm + 0.34f && y < p.y + 2.45f) {
-                        bool onDeckHeight = (y >= p.y + 0.62f);
-                        bool insideCockpit = (std::abs(locX) < bm * 0.78f && locZ > -3.02f && locZ < 4.02f);
-                        if (!onDeckHeight || (!insideCockpit && y < gunY - 0.05f)) return false;
-                        if (locZ >= -2.42f && locZ <= -0.18f && std::abs(locX) >= 0.62f && std::abs(locX) <= 1.02f) return false;
-                        if (locZ >= -0.78f && locZ <= -0.14f && std::abs(locX) <= 0.96f) return false;
-                        if (std::abs(locX) < 0.56f && locZ > 0.28f && locZ < 1.32f && y < p.y + 0.96f) return false;
-                        if (std::hypot(locX, locZ - 1.60f) < 0.30f) return false;
+                    if (y < p.y + 0.72f) {
+                        // Submerged/lower outer hull blocks swimmers outside without snagging deck jumpers falling clear
+                        if (std::abs(locX) <= bm + 0.24f) return false;
+                    } else if (y < p.y + 2.45f) {
+                        bool onGunwaleBand = (locZ > -3.10f && std::abs(locX) >= bm * 0.85f && std::abs(locX) <= bm + 0.06f);
+                        if (onGunwaleBand && y < gunY - 0.04f) return false;
+                        // Solid deck fixtures: cabin side walls, front windshield console, bow mast, forward hatch
+                        if (locZ >= -2.40f && locZ <= -0.20f && std::abs(locX) >= 0.66f && std::abs(locX) <= 0.96f) return false;
+                        if (locZ >= -0.72f && locZ <= -0.22f && std::abs(locX) <= 0.86f) return false;
+                        if (std::abs(locX) < 0.52f && locZ > 0.34f && locZ < 1.26f && y < p.y + 0.96f) return false;
+                        if (std::hypot(locX, locZ - 1.60f) < 0.26f) return false;
                     }
                 }
             }
@@ -400,6 +403,18 @@ public:
                             else if (inFlap && std::abs(locX) < 1.10f) locX = (locX >= 0 ? 0.82f : -0.82f);
                             else if (inSide && std::abs(locX) < 1.45f) locX = (locX >= 0 ? 1.24f : -1.24f);
                             else locX = (locX >= 0 ? 2.06f : -2.06f);
+                            x = p.x + locX * cy + locZ * sy;
+                            z = p.z - locX * sy + locZ * cy;
+                        }
+                    }
+                } else if (p.id == "perahu") {
+                    float sy = std::sin(p.ry), cy = std::cos(p.ry);
+                    float dx = x - p.x, dz = z - p.z;
+                    float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+                    if (locZ >= -3.55f && locZ <= 4.75f && y < p.y + 0.72f) {
+                        float bm = BoatHalfBeam(locZ);
+                        if (std::abs(locX) <= bm + 0.24f) {
+                            locX = (locX >= 0.0f) ? (bm + 0.28f) : -(bm + 0.28f);
                             x = p.x + locX * cy + locZ * sy;
                             z = p.z - locX * sy + locZ * cy;
                         }

@@ -17,6 +17,7 @@ struct PlayerState {
     float sitA = 0, sneakA = 0, lieA = 0, str = 0, sa = 0, wd = 0, mv = 0, slsp = 0, slg = 1, at = 0, sl = 0, slt = 0;
     float o2 = 100.0f;
     int gender = 0; // 0 = Boy, 1 = Girl
+    bool creative = false;
     int pn = 0;
     int boatIdx = -1;
     int mountIdx = -1;
@@ -294,10 +295,10 @@ public:
         }
         else if (sp > 0.12f) {
             if (s.runNow) {
-                if (sp >= 0.7f) { target = "Sprint_Loop"; speed = Clamp(sp * 1.12f, 0.9f, 1.4f); }
-                else { target = "Jog_Fwd_Loop"; speed = Clamp(sp * 1.25f, 0.85f, 1.35f); }
+                if (sp >= 0.7f) { target = "Sprint_Loop"; speed = Clamp(sp * 1.45f, 1.05f, 1.75f); }
+                else { target = "Jog_Fwd_Loop"; speed = Clamp(sp * 1.40f, 0.95f, 1.55f); }
             } else {
-                target = "Walk_Loop"; speed = Clamp(0.65f + s.mv * 0.85f, 0.6f, 1.45f);
+                target = "Walk_Loop"; speed = Clamp(0.80f + s.mv * 0.90f, 0.75f, 1.65f);
             }
             fade = 0.14f;
         } else {
@@ -547,12 +548,13 @@ public:
         const PlacedObj& b = world.placed[s.boatIdx];
         float sy = std::sin(b.ry), cy = std::cos(b.ry);
         s.boatIdx = -1;
-        s.x = b.x - sy * 1.8f; s.z = b.z - cy * 1.8f;
+        // Place cleanly on open aft cockpit deck behind cabin (-2.68m) so sides and stern exit are wide open!
+        s.x = b.x - sy * 2.68f; s.z = b.z - cy * 2.68f;
         float deck = world.BoatDeck(s.x, s.z);
-        if (deck > -1e8f) s.y = deck;
+        s.y = (deck > -1e8f) ? deck : (b.y + 0.87f);
         s.dk = true; s.sw = false; s.sa = 0; s.vy = 0; s.air = false;
         speed = 0; throttle = 0;
-        toast = "Turun ke dek kapal";
+        toast = "Turun ke dek kapal (lompat untuk keluar)";
         audio.Play("pick");
     }
 

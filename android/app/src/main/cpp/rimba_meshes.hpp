@@ -361,32 +361,36 @@ struct ObjectMeshBank {
     void BuildAll() {
         auto buildBroad = [](GPUMesh& trunkDst, GPUMesh& crownDst, uint32_t sd,
                              float th, float r0, float rt, int nl, float l0, float el0, float el1, float ll,
-                             float cs, int nr, const std::vector<std::pair<float, uint32_t>>& stops) {
+                             float cs, int nr, bool twinFork, const std::vector<std::pair<float, uint32_t>>& stops) {
             MeshBuilder tw, cl;
             Mulberry rng(sd);
             auto rv = [&]() { return Vec3{rng.Next() * 2 - 1, rng.Next() * 2 - 1, rng.Next() * 2 - 1}; };
 
-            // Trunk segments + slight organic bend
-            constexpr int N = 6;
+            // Sculpted S-curve trunk with buttress base & collar taper
+            constexpr int N = 7;
             Vec3 pts[N + 1]; float rad[N + 1];
-            pts[0] = {0, -0.35f, 0};
+            pts[0] = {0, -0.42f, 0};
             Vec3 dir{0, 1, 0};
+            float leanX = (rng.Next() - 0.5f) * 0.14f, leanZ = (rng.Next() - 0.5f) * 0.14f;
             for (int i = 1; i <= N; ++i) {
-                pts[i] = pts[i - 1] + dir * ((th + 0.35f) / N);
-                dir = (dir + Vec3{(rng.Next() - 0.5f) * 0.08f, 0, (rng.Next() - 0.5f) * 0.08f}).Normalized();
+                float u = i / float(N);
+                pts[i] = pts[i - 1] + dir * ((th + 0.42f) / N);
+                dir = (dir + Vec3{leanX * (0.6f - u) + (rng.Next() - 0.5f) * 0.11f, 0,
+                                  leanZ * (0.6f - u) + (rng.Next() - 0.5f) * 0.11f}).Normalized();
             }
             for (int i = 0; i <= N; ++i) {
                 float u = i / float(N);
-                rad[i] = r0 * (1.0f - (1.0f - rt) * u) * (1.0f + 0.35f * std::max(0.0f, 1.0f - u * 4.5f));
+                float butt = 1.0f + 0.48f * std::pow(std::max(0.0f, 1.0f - u * 3.6f), 1.4f);
+                rad[i] = r0 * (1.0f - (1.0f - rt) * u) * butt;
                 if (i > 0) tw.AddCylinder(pts[i - 1], pts[i] - pts[i - 1], (pts[i] - pts[i - 1]).Len(),
-                                          rad[i - 1], rad[i], 7, {1, 1, 1, 1}, i == N, false, 1.5f);
+                                          rad[i - 1], rad[i], 8, {1, 1, 1, 1}, i == N, false, 1.6f);
             }
-            // Root flares
+            // Flared anchoring root ribs
             for (int i = 0; i < nr; ++i) {
-                float yw = i * kTau / nr + rng.Next() * 0.7f;
-                Vec3 rd = Vec3{std::cos(yw) * 0.88f, -0.45f, std::sin(yw) * 0.88f}.Normalized();
-                tw.AddCylinder({std::cos(yw) * r0 * 0.45f, r0 * 0.85f, std::sin(yw) * r0 * 0.45f},
-                               rd, r0 * 2.8f, r0 * 0.7f, r0 * 0.12f, 5, {1, 1, 1, 1}, false);
+                float yw = i * kTau / std::max(1, nr) + rng.Next() * 0.55f;
+                Vec3 rd = Vec3{std::cos(yw) * 0.86f, -0.52f, std::sin(yw) * 0.86f}.Normalized();
+                tw.AddCylinder({std::cos(yw) * r0 * 0.42f, r0 * 0.72f, std::sin(yw) * r0 * 0.42f},
+                               rd, r0 * 3.1f, r0 * 0.65f, r0 * 0.10f, 5, {1, 1, 1, 1}, false);
             }
 
             struct Tip { Vec3 p, d; };
@@ -395,35 +399,41 @@ struct ObjectMeshBank {
             std::vector<Seg> segs;
             auto grow = [&](auto& self, Vec3 s, Vec3 d, float len, float rr, int dep) -> void {
                 Vec3 e = s + d * len;
-                float r2 = rr * 0.62f;
-                tw.AddCylinder(s, d, len, rr, r2, dep == 0 ? 5 : 4, {1, 1, 1, 1}, dep >= 1, false, 1.5f);
+                float r2 = rr * 0.60f;
+                tw.AddCylinder(s, d, len, rr, r2, dep == 0 ? 6 : 4, {1, 1, 1, 1}, dep >= 1, false, 1.5f);
                 if (dep >= 2) { tips.push_back({e, d}); return; }
                 segs.push_back({s, e});
                 for (int i = 0; i < 2; ++i) {
-                    float t = i == 0 ? 1.0f : (0.45f + rng.Next() * 0.4f);
+                    float t = i == 0 ? 1.0f : (0.42f + rng.Next() * 0.42f);
                     Vec3 ns = Lerp(s, e, t);
                     Vec3 ax = Cross(d, rv());
                     if (ax.LenSq() < 1e-6f) ax = {1, 0, 0};
-                    Vec3 nd = Quat::AxisAngle(ax.Normalized(), (i == 0 ? 0.3f : 0.6f + rng.Next() * 0.45f) * kRad2Deg).Rotate(d);
-                    nd.y += 0.22f - dep * 0.04f;
-                    self(self, ns, nd.Normalized(), len * (i == 0 ? 0.78f : 0.58f + rng.Next() * 0.18f), r2 * (i == 0 ? 0.96f : 0.64f), dep + 1);
+                    Vec3 nd = Quat::AxisAngle(ax.Normalized(), (i == 0 ? 0.34f : 0.65f + rng.Next() * 0.45f) * kRad2Deg).Rotate(d);
+                    nd.y += (dep == 0 ? 0.24f : 0.16f);
+                    self(self, ns, nd.Normalized(), len * (i == 0 ? 0.76f : 0.56f + rng.Next() * 0.18f),
+                         r2 * (i == 0 ? 0.94f : 0.62f), dep + 1);
                 }
             };
+            // Primary boughs
             for (int i = 0; i < nl; ++i) {
                 float t = l0 + (0.96f - l0) * (i / float(std::max(1, nl - 1)));
                 float f = Clamp(t * N, 0.0f, float(N) - 0.001f);
                 int idx0 = int(f); float fr = f - idx0;
                 Vec3 bp = Lerp(pts[idx0], pts[idx0 + 1], fr);
                 float br = Lerp(rad[idx0], rad[idx0 + 1], fr);
-                float az = i * 2.4f + rng.Next() * 0.7f;
-                float k = (t - l0) / (1.0f - l0);
+                float az = i * 2.399f + rng.Next() * 0.6f; // golden-angle phyllotaxis!
+                float k = (t - l0) / std::max(0.05f, 1.0f - l0);
                 float el = Lerp(el1, el0, k);
                 Vec3 bd{std::sin(el) * std::cos(az), std::cos(el), std::sin(el) * std::sin(az)};
-                grow(grow, bp, bd.Normalized(), ll * (1.0f - 0.42f * k), br * 0.62f, 0);
+                grow(grow, bp, bd.Normalized(), ll * (1.0f - 0.36f * k), br * 0.64f, 0);
             }
-            for (int i = 0; i < 2; ++i) {
-                Vec3 td = Vec3{(rng.Next() - 0.5f) * 0.7f, 1.0f, (rng.Next() - 0.5f) * 0.7f}.Normalized();
-                grow(grow, pts[N], td, ll * 0.55f, rad[N] * 0.9f, 1);
+            // Twin-forked or domed apical leader boughs
+            int topForks = twinFork ? 3 : 2;
+            for (int i = 0; i < topForks; ++i) {
+                float a = i * kTau / topForks + rng.Next() * 0.5f;
+                float sp = twinFork ? 0.46f : 0.36f;
+                Vec3 td = Vec3{std::cos(a) * sp, 1.0f, std::sin(a) * sp}.Normalized();
+                grow(grow, pts[N], td, ll * (twinFork ? 0.72f : 0.58f), rad[N] * 0.88f, twinFork ? 0 : 1);
             }
 
             Vec3 ctr{0, 0, 0};
@@ -444,7 +454,7 @@ struct ObjectMeshBank {
                     c = HexColor(stops.front().second);
                 }
                 if (p.y < stops.front().first) c = HexColor(stops.front().second);
-                float ao = 0.62f + 0.38f * Clamp01((p - ctr).Len() / Rc);
+                float ao = 0.60f + 0.40f * Clamp01((p - ctr).Len() / Rc);
                 float j = 0.9f + rng.Next() * 0.2f;
                 return Vec4{c.x * ao * j, c.y * ao * j, c.z * ao * j, 1.0f};
             };
@@ -454,73 +464,79 @@ struct ObjectMeshBank {
                 Vec3 rN = Vec3{pos.x - ctr.x, (pos.y - ctr.y) * 0.7f + 0.35f, pos.z - ctr.z}.Normalized();
                 for (int k = 0; k < 2; ++k) {
                     Vec3 n = (rN * 0.55f + Vec3{0, 0.32f, 0} + rv() * 0.85f).Normalized();
-                    float s2 = sz * (0.85f + rng.Next() * 0.35f);
+                    float s2 = sz * (0.82f + rng.Next() * 0.38f);
                     cl.AddLeafCard(pos, n, rng.Next() * kTau, s2, s2, c, rN);
                 }
             };
-            for (const auto& t : tips) for (int j = 0; j < 2; ++j) putCards(t.p + rv() * (cs * 0.35f) + t.d * (cs * 0.14f), cs);
-            for (const auto& g : segs) if (rng.Next() < 0.75f) putCards(Lerp(g.s, g.e, 0.5f + rng.Next() * 0.4f) + rv() * (cs * 0.28f), cs * 0.9f);
-            for (int k = 0; k < 14 && !segs.empty(); ++k) {
+            for (const auto& t : tips) for (int j = 0; j < 2; ++j) putCards(t.p + rv() * (cs * 0.34f) + t.d * (cs * 0.14f), cs);
+            for (const auto& g : segs) if (rng.Next() < 0.78f) putCards(Lerp(g.s, g.e, 0.5f + rng.Next() * 0.4f) + rv() * (cs * 0.28f), cs * 0.9f);
+            for (int k = 0; k < 16 && !segs.empty(); ++k) {
                 const auto& g = segs[rng.RangeInt(0, int(segs.size()))];
-                putCards(Lerp(g.s, g.e, 0.35f + rng.Next() * 0.65f) + rv() * (cs * 0.4f), cs * 0.85f);
+                putCards(Lerp(g.s, g.e, 0.35f + rng.Next() * 0.65f) + rv() * (cs * 0.4f), cs * 0.84f);
             }
 
             tw.Upload(trunkDst);
             cl.Upload(crownDst);
         };
 
-        buildBroad(trunkTree, crownTree, 3u, 3.1f, 0.32f, 0.5f, 5, 0.5f, 0.75f, 1.2f, 1.9f, 1.75f, 4,
-                   {{3.0f, 0x3a8a32}, {5.0f, 0x58b04a}, {7.0f, 0x90d85e}});
-        buildBroad(trunkBirch, crownBirch, 5u, 4.8f, 0.17f, 0.45f, 6, 0.4f, 0.35f, 0.75f, 1.35f, 1.25f, 2,
-                   {{3.5f, 0xa8bc48}, {6.0f, 0xe0e07a}});
-        buildBroad(trunkAutumn, crownAutumn, 7u, 2.7f, 0.38f, 0.5f, 5, 0.5f, 0.8f, 1.25f, 1.8f, 1.85f, 4,
-                   {{2.6f, 0x3f8f35}, {3.6f, 0x78b43a}, {4.4f, 0xd8b43a}, {5.0f, 0xe8803a}, {6.2f, 0xc83c24}});
+        buildBroad(trunkTree, crownTree, 31u, 3.25f, 0.33f, 0.48f, 6, 0.46f, 0.68f, 1.18f, 1.95f, 1.72f, 5, false,
+                   {{2.8f, 0x2f7d2b}, {4.9f, 0x52ad42}, {7.1f, 0x8ad658}});
+        buildBroad(trunkBirch, crownBirch, 53u, 4.75f, 0.17f, 0.42f, 7, 0.38f, 0.32f, 0.74f, 1.40f, 1.24f, 3, true,
+                   {{3.3f, 0x9eb844}, {6.2f, 0xe4e276}});
+        buildBroad(trunkAutumn, crownAutumn, 79u, 2.85f, 0.37f, 0.48f, 6, 0.44f, 0.85f, 1.30f, 1.92f, 1.82f, 5, false,
+                   {{2.5f, 0x458b34}, {3.6f, 0x86b438}, {4.5f, 0xe0aa34}, {5.2f, 0xe8742c}, {6.4f, 0xc63420}});
 
-        // Conifer (SPRUCE) with 10 whorls of criss-crossed needle sprig cards
+        // Remodeled Alpine Spruce (sweeping J-curved tiered boughs + 12 whorls + tall leader spire)
         {
             MeshBuilder tw, cl;
-            Mulberry rng(11u);
-            float th = 6.6f, r0 = 0.22f, y0 = 1.5f, rb = 1.9f;
-            int N = 6;
-            for (int i = 0; i < N; ++i) {
-                float u0 = i / float(N), u1 = (i + 1) / float(N);
-                float yA = -0.35f + (th + 0.35f) * u0, yB = -0.35f + (th + 0.35f) * u1;
-                float rA = r0 * (1.25f - 1.15f * u0) * (1.0f + 0.3f * std::max(0.0f, 1.0f - u0 * 4.0f));
-                float rB = std::max(0.01f, r0 * (1.25f - 1.15f * u1) * (1.0f + 0.3f * std::max(0.0f, 1.0f - u1 * 4.0f)));
-                tw.AddCylinder({0, yA, 0}, {0, 1, 0}, yB - yA, rA, rB, 7, {1, 1, 1, 1}, i == N - 1, false, 1.5f);
+            Mulberry rng(117u);
+            float th = 6.9f, r0 = 0.24f, y0 = 1.45f, rb = 2.05f;
+            int N = 7;
+            Vec3 spPts[8];
+            spPts[0] = {0, -0.42f, 0};
+            for (int i = 1; i <= N; ++i) {
+                spPts[i] = spPts[i - 1] + Vec3{(rng.Next() - 0.5f) * 0.05f, (th + 0.42f) / N, (rng.Next() - 0.5f) * 0.05f};
+                float u0 = (i - 1) / float(N), u1 = i / float(N);
+                float rA = r0 * (1.28f - 1.16f * u0) * (1.0f + 0.36f * std::max(0.0f, 1.0f - u0 * 4.0f));
+                float rB = std::max(0.012f, r0 * (1.28f - 1.16f * u1) * (1.0f + 0.36f * std::max(0.0f, 1.0f - u1 * 4.0f)));
+                tw.AddCylinder(spPts[i - 1], spPts[i] - spPts[i - 1], (spPts[i] - spPts[i - 1]).Len(),
+                               rA, rB, 8, {1, 1, 1, 1}, i == N, false, 1.5f);
             }
-            for (int i = 0; i < 3; ++i) {
-                float yw = i * kTau / 3.0f + rng.Next() * 0.6f;
-                tw.AddCylinder({std::cos(yw) * 0.1f, 0.18f, std::sin(yw) * 0.1f},
-                               Vec3{std::cos(yw) * 0.88f, -0.45f, std::sin(yw) * 0.88f}.Normalized(), 0.6f, 0.15f, 0.03f, 5, {1,1,1,1});
+            for (int i = 0; i < 4; ++i) {
+                float yw = i * kTau / 4.0f + rng.Next() * 0.5f;
+                tw.AddCylinder({std::cos(yw) * 0.11f, 0.18f, std::sin(yw) * 0.11f},
+                               Vec3{std::cos(yw) * 0.86f, -0.48f, std::sin(yw) * 0.86f}.Normalized(), 0.66f, 0.15f, 0.025f, 5, {1,1,1,1});
             }
             auto pCol = [&](float y, float r) {
-                float t = Clamp01((y - 1.5f) / 5.5f);
-                Vec4 c = t < 0.5f ? LerpColor(HexColor(0x1e5a30), HexColor(0x2f7a40), t * 2.0f)
-                                  : LerpColor(HexColor(0x2f7a40), HexColor(0x4aa050), (t - 0.5f) * 2.0f);
-                float k = 1.15f * (0.58f + 0.42f * Clamp01(r / 1.5f));
+                float t = Clamp01((y - 1.4f) / 5.7f);
+                Vec4 c = t < 0.5f ? LerpColor(HexColor(0x1a522c), HexColor(0x2d7c42), t * 2.0f)
+                                  : LerpColor(HexColor(0x2d7c42), HexColor(0x4ea858), (t - 0.5f) * 2.0f);
+                float k = 1.15f * (0.58f + 0.42f * Clamp01(r / 1.6f));
                 return Vec4{c.x * k, c.y * k, c.z * k, 1.0f};
             };
-            for (int i = 0; i < 10; ++i) {
-                float t = i / 9.0f;
-                float y = y0 + (th - y0 - 0.45f) * t;
-                float Rl = rb * (1.0f - t * 0.9f) + 0.3f;
-                int nb = 6 - (t > 0.65f ? 1 : 0);
+            for (int i = 0; i < 12; ++i) {
+                float t = i / 11.0f;
+                float y = y0 + (th - y0 - 0.55f) * t;
+                float Rl = rb * (1.0f - std::pow(t, 0.88f) * 0.88f) + 0.24f;
+                int nb = 6 - (t > 0.72f ? 1 : 0);
                 float off = rng.Next() * kTau;
                 for (int j = 0; j < nb; ++j) {
-                    float az = off + j * kTau / nb + (rng.Next() - 0.5f) * 0.45f;
-                    Vec3 dir = Vec3{std::cos(az), -0.28f * (1.0f - t * 0.5f) + (rng.Next() - 0.5f) * 0.08f, std::sin(az)}.Normalized();
-                    float len = Rl * (0.9f + rng.Next() * 0.25f);
-                    Vec3 s{std::cos(az) * 0.04f, y + (rng.Next() - 0.5f) * 0.1f, std::sin(az) * 0.04f};
-                    tw.AddCylinder(s, dir, len, 0.045f, 0.015f, 4, {1,1,1,1}, false);
+                    float az = off + j * kTau / nb + (rng.Next() - 0.5f) * 0.35f;
+                    Vec3 d0 = Vec3{std::cos(az), -0.34f * (1.0f - t * 0.65f), std::sin(az)}.Normalized();
+                    Vec3 d1 = Vec3{std::cos(az),  0.14f + 0.18f * t, std::sin(az)}.Normalized();
+                    float len = Rl * (0.88f + rng.Next() * 0.26f);
+                    Vec3 s{std::cos(az) * 0.04f, y + (rng.Next() - 0.5f) * 0.08f, std::sin(az) * 0.04f};
+                    Vec3 mid = s + d0 * (len * 0.55f);
+                    tw.AddCylinder(s, d0, len * 0.55f, 0.046f, 0.024f, 4, {1,1,1,1}, false);
+                    tw.AddCylinder(mid, d1, len * 0.48f, 0.024f, 0.010f, 4, {1,1,1,1}, false);
                     Vec4 col = pCol(y, len * 0.7f);
                     Vec3 rN = Vec3{std::cos(az), 0.45f, std::sin(az)}.Normalized();
-                    cl.AddSprigCard(s, dir, len, len * 0.95f, 0.0f, col, rN);
-                    cl.AddSprigCard(s, dir, len, len * 0.85f, 0.65f * ((j & 1) ? 1.0f : -1.0f), col, rN);
+                    cl.AddSprigCard(s, d0, len * 0.72f, len * 0.72f, 0.0f, col, rN);
+                    cl.AddSprigCard(mid * 0.85f + s * 0.15f, d1, len * 0.75f, len * 0.82f, 0.68f * ((j & 1) ? 1.0f : -1.0f), col, rN);
                 }
             }
-            cl.AddSprigCard({0, th - 0.7f, 0}, {0, 1, 0}, 0.95f, 0.9f, 0.0f, HexColor(0x4aa050), {0, 1, 0});
-            cl.AddSprigCard({0, th - 0.7f, 0}, {0, 1, 0}, 0.95f, 0.9f, 1.57f, HexColor(0x4aa050), {0, 1, 0});
+            cl.AddSprigCard({0, th - 0.68f, 0}, {0, 1, 0}, 1.05f, 0.92f, 0.0f, HexColor(0x52aa5a), {0, 1, 0});
+            cl.AddSprigCard({0, th - 0.68f, 0}, {0, 1, 0}, 1.05f, 0.92f, 1.57f, HexColor(0x52aa5a), {0, 1, 0});
             tw.Upload(trunkPine);
             cl.Upload(crownPine);
         }
@@ -572,16 +588,26 @@ struct ObjectMeshBank {
             mb.Upload(cactus[2]);
         }
 
-        // Stratified textured Rocks & Copper/Iron Ore
+        // Remodeled Multi-Boulder Stratified Granite Tor & Crystalline Copper Ore Outcrop
         {
             MeshBuilder mb;
-            mb.AddBlob({0, 0.44f, 0}, {0.95f, 0.68f, 0.88f}, 0.28f, 77, HexColor(0xe6e6ec), 6, 10);
+            mb.AddBlob({0, 0.42f, 0}, {0.90f, 0.64f, 0.80f}, 0.26f, 211, HexColor(0xdedfe6), 5, 8);
+            mb.AddBlob({0.46f, 0.25f, -0.34f}, {0.50f, 0.36f, 0.46f}, 0.24f, 217, HexColor(0xbac0cc), 4, 7);
+            mb.AddBlob({-0.44f, 0.22f, 0.36f}, {0.46f, 0.31f, 0.44f}, 0.25f, 223, HexColor(0xcbd0d8), 4, 7);
+            mb.AddBlob({-0.14f, 0.66f, 0.06f}, {0.54f, 0.26f, 0.48f}, 0.20f, 229, HexColor(0xe6e8ee), 4, 6);
             mb.Upload(rock);
 
             mb.Clear();
-            mb.AddBlob({0, 0.46f, 0}, {0.95f, 0.72f, 0.90f}, 0.28f, 88, HexColor(0xc8a484), 6, 10);
-            mb.AddBlob({0.35f, 0.62f, 0.3f}, {0.32f, 0.26f, 0.28f}, 0.16f, 99, HexColor(0xd27034), 4, 6);
-            mb.AddBlob({-0.38f, 0.52f, -0.22f}, {0.28f, 0.22f, 0.26f}, 0.16f, 107, HexColor(0xe48844), 4, 6);
+            mb.AddBlob({0, 0.44f, 0}, {0.88f, 0.66f, 0.82f}, 0.27f, 307, HexColor(0x9a8f88), 5, 8);
+            mb.AddBlob({-0.42f, 0.24f, 0.30f}, {0.46f, 0.32f, 0.42f}, 0.24f, 311, HexColor(0x7c7470), 4, 7);
+            auto addCrystal = [&](Vec3 base, Vec3 dir, float len, float r0, uint32_t hex) {
+                mb.AddCylinder(base, dir, len, r0, r0 * 0.55f, 5, HexColor(hex), false);
+                mb.AddCylinder(base + dir.Normalized() * len, dir, r0 * 1.4f, r0 * 0.55f, 0.01f, 5, HexColor(hex), false);
+            };
+            addCrystal({0.28f, 0.42f, 0.22f},  {0.62f, 0.72f, 0.30f}, 0.46f, 0.16f, 0xd87430);
+            addCrystal({0.44f, 0.34f, 0.06f},  {0.78f, 0.52f, -0.35f}, 0.36f, 0.12f, 0xeb9246);
+            addCrystal({-0.30f, 0.46f, -0.20f}, {-0.58f, 0.74f, -0.34f}, 0.42f, 0.14f, 0xd26e2c);
+            addCrystal({-0.12f, 0.62f, 0.26f}, {-0.22f, 0.88f, 0.42f}, 0.34f, 0.11f, 0xf2a854);
             mb.Upload(ore);
         }
 
@@ -653,7 +679,7 @@ struct ObjectMeshBank {
             mb.Upload(grassMesh);
         }
 
-        // Detailed Lofted Fishing Boat (matching boatParts() in script.js:770-808!)
+        // Remodeled Coastal Expedition Cruiser / Sport Trawler (navy-slate hull, silver chine, teak deck, raked panoramic bridge)
         {
             MeshBuilder mb, mg;
             constexpr float stern = -3.4f, bow = 4.6f, LL = bow - stern, MB = 1.3f, y0 = 0.55f;
@@ -664,7 +690,9 @@ struct ObjectMeshBank {
             };
             auto hg = [](float u) { return 1.12f + (u > 0.55f ? 0.55f * std::pow((u - 0.55f) / 0.45f, 2.0f) : 0.0f) + (u < 0.1f ? 0.04f : 0.0f); };
             auto ky = [](float u) { return (u < 0.15f ? 0.28f * (1.0f - u / 0.15f) : 0.0f) + (u > 0.5f ? 0.85f * std::pow((u - 0.5f) / 0.5f, 2.2f) : 0.0f); };
-            auto paint = [](float t) { return HexColor(t < 0.3f ? 0x7a2e26 : t < 0.82f ? 0x3f7391 : 0xe6dfc6); };
+            auto paint = [](float t) {
+                return HexColor(t < 0.26f ? 0x82241f : t < 0.34f ? 0xe8eff4 : t < 0.84f ? 0x1b344c : 0xd8e0e6);
+            };
 
             auto loft = [&](bool inner) {
                 int cols = 2 * NP + 2;
@@ -677,12 +705,13 @@ struct ObjectMeshBank {
                     for (int j = 0; j < cols; ++j) {
                         float sd = j <= NP ? -1.0f : 1.0f;
                         float t = j <= NP ? 1.0f - j / float(NP) : (j - NP - 1) / float(NP);
-                        float px = sd * bm * (0.2f + 0.8f * std::pow(t, 0.7f));
+                        float flare = (!inner && u > 0.6f) ? (1.0f + 0.09f * t * (u - 0.6f) / 0.4f) : 1.0f;
+                        float px = sd * bm * flare * (0.2f + 0.8f * std::pow(t, 0.7f));
                         float py = k + (h - k) * t, pz = stern + u * LL;
                         int idx0 = i * cols + j;
                         grid[idx0] = {px, py, pz};
                         uvs[idx0] = {u * LL * 0.32f, t * 2.2f};
-                        colsA[idx0] = inner ? HexColor(0xc9a06a) : paint(t);
+                        colsA[idx0] = inner ? HexColor(0xb58d58) : paint(t);
                     }
                 }
                 for (int i = 0; i < NS; ++i) for (int j = 0; j < cols - 1; ++j) {
@@ -694,21 +723,21 @@ struct ObjectMeshBank {
                     Vec4 vc = (colsA[A] + colsA[B] + colsA[Cc] + colsA[D]) * 0.25f;
                     mb.AddQuad(pA, pB, pD, pC, nrm, vc, uvs[A], uvs[B], uvs[D], uvs[Cc]);
                 }
-                // Gunwale caps
                 if (!inner) {
                     for (int i = 0; i < NS; ++i) {
                         float u0 = i / float(NS), u1 = (i + 1) / float(NS);
                         for (int sd = -1; sd <= 1; sd += 2) {
                             Vec3 o0{sd * beam(u0), hg(u0), stern + u0 * LL}, i0{sd * beam(u0) * 0.9f, hg(u0) - 0.04f, stern + u0 * LL};
                             Vec3 o1{sd * beam(u1), hg(u1), stern + u1 * LL}, i1{sd * beam(u1) * 0.9f, hg(u1) - 0.04f, stern + u1 * LL};
-                            mb.AddQuad(o0, i0, i1, o1, {0, 1, 0}, HexColor(0xe6dfc6));
+                            mb.AddQuad(o0, i0, i1, o1, {0, 1, 0}, HexColor(0x986736));
                         }
                     }
                 }
             };
             loft(false); loft(true);
-            // Transom stern wall + inner wooden floor
-            mb.AddBox(Mat4::TRS({0, 0.85f, stern + 0.05f}, Quat::Identity(), {2.1f, 0.56f, 0.12f}), HexColor(0x3f7391));
+            // Transom stern wall + twin outboard trim tab steps + inner teak planking floor
+            mb.AddBox(Mat4::TRS({0, 0.85f, stern + 0.05f}, Quat::Identity(), {2.1f, 0.56f, 0.12f}), HexColor(0x1b344c));
+            mb.AddBox(Mat4::TRS({0, 0.56f, stern - 0.08f}, Quat::Identity(), {1.55f, 0.08f, 0.22f}), HexColor(0x8c5e32));
             for (int i = 0; i < NS; ++i) {
                 float u0 = i / float(NS), u1 = (i + 1) / float(NS);
                 auto fx = [&](float u) {
@@ -717,61 +746,90 @@ struct ObjectMeshBank {
                     return Vec3{bm * (0.2f + 0.8f * std::pow(t, 0.7f)), yf, stern + u * LL};
                 };
                 Vec3 r0 = fx(u0), l0 = {-r0.x, r0.y, r0.z}, r1 = fx(u1), l1 = {-r1.x, r1.y, r1.z};
-                mb.AddQuad(l0, r0, r1, l1, {0, 1, 0}, HexColor(0xb9915f), {0, r0.z * 0.35f}, {1, r0.z * 0.35f}, {1, r1.z * 0.35f}, {0, r1.z * 0.35f});
+                mb.AddQuad(l0, r0, r1, l1, {0, 1, 0}, HexColor(0xa67c4c), {0, r0.z * 0.35f}, {1, r0.z * 0.35f}, {1, r1.z * 0.35f}, {0, r1.z * 0.35f});
             }
 
-            // Cabin, Console, Wheel Pedestal, Smokestack, Mast, Boom, Lanterns, Hatch, Tires
-            Vec4 wood = HexColor(0xc9a06a), dkW = HexColor(0x6b4423), wh = HexColor(0xe8e2cc);
-            Vec4 red = HexColor(0xa8442f), dark = HexColor(0x2a2a30), metal = HexColor(0x7a7a86), rub = HexColor(0x1c1c20);
+            // Sleek Raked Pilot Wheelhouse + Panoramic Tinted Glass + Radar Arch + Bow Pulpit
+            Vec4 teak = HexColor(0x9a6b38), wh = HexColor(0xeef3f7);
+            Vec4 navy = HexColor(0x1e3852), orange = HexColor(0xe86428), dark = HexColor(0x23262e), steel = HexColor(0xb6c2cc);
+            Vec4 glassCol{0.34f, 0.62f, 0.78f, 0.42f};
             for (int sd = -1; sd <= 1; sd += 2) {
-                float x = sd * 0.8f;
-                mb.AddBox(Mat4::TRS({x, y0 + 0.475f, -1.35f}, Quat::Identity(), {0.1f, 0.95f, 2.1f}), wh);
-                mb.AddBox(Mat4::TRS({x, y0 + 1.98f, -1.35f}, Quat::Identity(), {0.1f, 0.12f, 2.1f}), wh);
-                mg.AddBox(Mat4::TRS({x, y0 + 1.5f, -0.85f}, Quat::Identity(), {0.03f, 0.95f, 0.95f}), {0.62f, 0.82f, 0.91f, 0.36f});
-                mg.AddBox(Mat4::TRS({x, y0 + 1.5f, -1.85f}, Quat::Identity(), {0.03f, 0.95f, 0.95f}), {0.62f, 0.82f, 0.91f, 0.36f});
-                float zs[3] = {-2.35f, -1.35f, -0.35f};
-                for (float z : zs) mb.AddBox(Mat4::TRS({x, y0 + 1.5f, z}, Quat::Identity(), {0.1f, 1.0f, 0.1f}), wh);
+                float x = sd * 0.80f;
+                // Lower solid navy coaming + pearl-white pillar mullions
+                mb.AddBox(Mat4::TRS({x, y0 + 0.45f, -1.32f}, Quat::Identity(), {0.11f, 0.90f, 2.02f}), navy);
+                mb.AddBox(Mat4::TRS({x, y0 + 0.94f, -1.32f}, Quat::Identity(), {0.13f, 0.09f, 2.06f}), teak);
+                mb.AddBox(Mat4::TRS({x, y0 + 1.98f, -1.30f}, Quat::Identity(), {0.11f, 0.14f, 2.08f}), wh);
+                mg.AddBox(Mat4::TRS({x, y0 + 1.48f, -0.82f}, Quat::Identity(), {0.03f, 0.92f, 0.88f}), glassCol);
+                mg.AddBox(Mat4::TRS({x, y0 + 1.48f, -1.80f}, Quat::Identity(), {0.03f, 0.92f, 0.88f}), glassCol);
+                float zs[3] = {-2.28f, -1.30f, -0.32f};
+                for (float z : zs) mb.AddBox(Mat4::TRS({x, y0 + 1.48f, z}, Quat::Identity(), {0.10f, 1.00f, 0.12f}), wh);
+                // Life rings mounted cleanly on outer cabin walls
+                mb.AddTorusRing(Mat4::TRS({sd * 0.88f, y0 + 0.62f, -1.45f}, Quat::EulerDeg(0, 90, 0), {1, 1, 1}), 0.24f, 0.065f, 12, 6, orange);
+                // Side grab rails
+                mb.AddCylinder({sd * 0.88f, y0 + 1.92f, -2.1f}, {0, 0, 1}, 1.65f, 0.022f, 0.022f, 6, steel);
             }
-            mb.AddBox(Mat4::TRS({0, y0 + 0.475f, -0.3f}, Quat::Identity(), {1.7f, 0.95f, 0.1f}), wh);
-            mg.AddBox(Mat4::TRS({0, y0 + 1.5f, -0.3f}, Quat::Identity(), {1.7f, 0.95f, 0.04f}), {0.62f, 0.82f, 0.91f, 0.36f});
-            mb.AddBox(Mat4::TRS({0, y0 + 1.5f, -0.3f}, Quat::Identity(), {0.08f, 0.95f, 0.08f}), wh);
-            mb.AddBox(Mat4::TRS({0, y0 + 2.1f, -1.25f}, Quat::Identity(), {2.4f, 0.12f, 2.7f}), red);
-            mb.AddBox(Mat4::TRS({0, y0 + 0.95f, -0.55f}, Quat::Identity(), {1.7f, 0.12f, 0.55f}), wood);
-            mb.AddBox(Mat4::TRS({0, y0 + 1.1f, -0.68f}, Quat::Identity(), {0.12f, 0.3f, 0.12f}), dark);
-            mb.AddBox(Mat4::TRS({0.5f, y0 + 1.07f, -0.5f}, Quat::Identity(), {0.3f, 0.18f, 0.2f}), dark);
-            mb.AddBox(Mat4::TRS({0.5f, y0 + 1.1f, -0.4f}, Quat::Identity(), {0.22f, 0.1f, 0.02f}), HexColor(0x66ffcc));
-            mb.AddCylinder({0.5f, y0 + 2.2f, -2.0f}, {0, 1, 0}, 0.8f, 0.2f, 0.16f, 8, dark);
-            mb.AddCylinder({0.5f, y0 + 2.95f, -2.0f}, {0, 1, 0}, 0.1f, 0.16f, 0.22f, 8, dark);
-            mb.AddCylinder({-0.7f, y0 + 2.1f, -2.0f}, {0, 1, 0}, 1.4f, 0.015f, 0.015f, 4, metal);
+            // Front raked bridge coaming & panoramic 3-pane windshield
+            mb.AddBox(Mat4::TRS({0, y0 + 0.45f, -0.30f}, Quat::Identity(), {1.70f, 0.90f, 0.12f}), navy);
+            mg.AddBox(Mat4::TRS({0, y0 + 1.48f, -0.29f}, Quat::EulerDeg(-8, 0, 0), {1.62f, 0.94f, 0.04f}), glassCol);
+            mb.AddBox(Mat4::TRS({-0.38f, y0 + 1.48f, -0.29f}, Quat::EulerDeg(-8, 0, 0), {0.07f, 0.96f, 0.08f}), wh);
+            mb.AddBox(Mat4::TRS({ 0.38f, y0 + 1.48f, -0.29f}, Quat::EulerDeg(-8, 0, 0), {0.07f, 0.96f, 0.08f}), wh);
+            // Tiered sport-cruiser flybridge roof & sun-visor + radar dome & twin searchlights
+            mb.AddBox(Mat4::TRS({0, y0 + 2.10f, -1.25f}, Quat::Identity(), {2.24f, 0.13f, 2.55f}), wh);
+            mb.AddBox(Mat4::TRS({0, y0 + 2.04f, -0.02f}, Quat::EulerDeg(-14, 0, 0), {2.20f, 0.09f, 0.48f}), navy);
+            mb.AddBox(Mat4::TRS({0, y0 + 2.22f, -1.75f}, Quat::Identity(), {1.80f, 0.16f, 0.14f}), navy); // Spoiler radar wing
+            mb.AddCylinder({0, y0 + 2.30f, -1.75f}, {0, 1, 0}, 0.22f, 0.36f, 0.32f, 12, wh);          // Marine radar radome!
+            mb.AddBlob({ 0.55f, y0 + 2.24f, -0.35f}, {0.09f, 0.09f, 0.12f}, 0, 1, steel, 4, 6);
+            mb.AddBlob({-0.55f, y0 + 2.24f, -0.35f}, {0.09f, 0.09f, 0.12f}, 0, 1, steel, 4, 6);
 
-            // Mast + Crossarm + Boom + Lantern + Cables + Nav lights
-            mb.AddCylinder({0, 0.6f, 1.6f}, {0, 1, 0}, 3.9f, 0.09f, 0.06f, 7, wood);
-            mb.AddBox(Mat4::TRS({0, y0 + 2.9f, 1.6f}, Quat::Identity(), {1.0f, 0.06f, 0.06f}), wood);
-            mb.AddBlob({0, y0 + 3.98f, 1.6f}, {0.12f, 0.12f, 0.12f}, 0, 1, HexColor(0xffe9a0), 4, 7);
-            Vec3 bTip{0, y0 + 2.28f, 3.84f};
-            mb.AddCylinder({0, y0 + 1.0f, 1.6f}, (bTip - Vec3{0, y0 + 1.0f, 1.6f}), (bTip - Vec3{0, y0 + 1.0f, 1.6f}).Len(), 0.05f, 0.04f, 6, wood);
-            mb.AddBlob(bTip, {0.07f, 0.07f, 0.07f}, 0, 2, metal, 4, 6);
-            mb.AddBlob({ 0.85f, 1.58f, 3.3f}, {0.08f, 0.08f, 0.08f}, 0, 1, HexColor(0xff3a3a), 4, 6);
-            mb.AddBlob({-0.85f, 1.58f, 3.3f}, {0.08f, 0.08f, 0.08f}, 0, 2, HexColor(0x3aff6a), 4, 6);
-            mb.AddBox(Mat4::TRS({0, y0 + 0.12f, 0.8f}, Quat::Identity(), {1.0f, 0.25f, 0.9f}), wood);
-            mb.AddBox(Mat4::TRS({0, y0 + 0.27f, 0.8f}, Quat::Identity(), {0.9f, 0.05f, 0.8f}), dkW);
-            // Rubber tire bumpers on hull sides
-            float zTires[3] = {0.3f, 1.3f, 2.3f};
+            // Modern Helm Console + Sonar Display (aligned to rotating boatWheel at {0, 1.83, -0.68})
+            mb.AddBox(Mat4::TRS({0, y0 + 0.96f, -0.56f}, Quat::Identity(), {1.62f, 0.16f, 0.58f}), navy);
+            mb.AddBox(Mat4::TRS({0, y0 + 1.12f, -0.68f}, Quat::EulerDeg(-15, 0, 0), {0.16f, 0.34f, 0.16f}), dark);
+            mb.AddBox(Mat4::TRS({0.46f, y0 + 1.10f, -0.50f}, Quat::Identity(), {0.36f, 0.22f, 0.20f}), dark);
+            mb.AddBox(Mat4::TRS({0.46f, y0 + 1.13f, -0.39f}, Quat::Identity(), {0.28f, 0.14f, 0.02f}), HexColor(0x4ef0d0));
+            // Twin chrome exhaust stacks + GPS whip antennas
+            for (int sd = -1; sd <= 1; sd += 2) {
+                mb.AddCylinder({sd * 0.68f, y0 + 2.16f, -2.10f}, {0, 1, 0}, 0.74f, 0.09f, 0.09f, 8, steel);
+                mb.AddCylinder({sd * 0.68f, y0 + 2.90f, -2.10f}, {0, 1, 0}, 0.12f, 0.09f, 0.13f, 8, dark);
+            }
+            mb.AddCylinder({-0.78f, y0 + 2.15f, -1.75f}, {0, 1, 0}, 1.45f, 0.014f, 0.010f, 4, steel);
+
+            // Brushed aluminum signal mast + forward boom + masthead lamp + stainless bow pulpit rail
+            mb.AddCylinder({0, 0.65f, 1.55f}, {0, 1, 0}, 3.6f, 0.075f, 0.052f, 8, steel);
+            mb.AddBox(Mat4::TRS({0, y0 + 2.65f, 1.55f}, Quat::Identity(), {1.15f, 0.06f, 0.06f}), steel);
+            mb.AddBlob({0, y0 + 3.74f, 1.55f}, {0.11f, 0.11f, 0.11f}, 0, 1, HexColor(0xfff0aa), 4, 7);
+            Vec3 bTip{0, y0 + 2.18f, 3.65f};
+            mb.AddCylinder({0, y0 + 1.05f, 1.55f}, (bTip - Vec3{0, y0 + 1.05f, 1.55f}), (bTip - Vec3{0, y0 + 1.05f, 1.55f}).Len(), 0.042f, 0.032f, 6, steel);
+            mb.AddBlob(bTip, {0.06f, 0.06f, 0.06f}, 0, 2, steel, 4, 6);
+            mb.AddBlob({ 0.85f, 1.58f, 3.3f}, {0.075f, 0.075f, 0.075f}, 0, 1, HexColor(0xff3a3a), 4, 6);
+            mb.AddBlob({-0.85f, 1.58f, 3.3f}, {0.075f, 0.075f, 0.075f}, 0, 2, HexColor(0x3aff6a), 4, 6);
+            // Foredeck cold fish box + oak cargo locker + anchor bollard
+            mb.AddBox(Mat4::TRS({0, y0 + 0.15f, 0.85f}, Quat::Identity(), {1.06f, 0.30f, 0.86f}), wh);
+            mb.AddBox(Mat4::TRS({0, y0 + 0.32f, 0.85f}, Quat::Identity(), {1.10f, 0.06f, 0.90f}), HexColor(0x3b8ac4));
+            mb.AddCylinder({0, 1.55f, 4.10f}, {0, 1, 0}, 0.22f, 0.07f, 0.09f, 8, steel);
+            // Bow steel safety railing
+            for (int sd = -1; sd <= 1; sd += 2) {
+                mb.AddCylinder({sd * 0.72f, 1.28f, 2.55f}, {0, 1, 0}, 0.42f, 0.02f, 0.02f, 5, steel);
+                mb.AddCylinder({sd * 0.38f, 1.50f, 3.65f}, {0, 1, 0}, 0.40f, 0.02f, 0.02f, 5, steel);
+                Vec3 rA{sd * 0.72f, 1.70f, 2.55f}, rB{sd * 0.38f, 1.90f, 3.65f}, rBow{0, 1.96f, 4.35f};
+                mb.AddCylinder(rA, rB - rA, (rB - rA).Len(), 0.02f, 0.02f, 5, steel, false);
+                mb.AddCylinder(rB, rBow - rB, (rBow - rB).Len(), 0.02f, 0.02f, 5, steel, false);
+            }
+            // Side marine fender bumpers
+            float zTires[3] = {0.2f, 1.25f, 2.25f};
             for (int sd = -1; sd <= 1; sd += 2) for (float zt : zTires) {
                 float u = (zt - stern) / LL, bm = beam(u) * 0.92f;
-                mb.AddTorusRing(Mat4::TRS({sd * (bm + 0.09f), 0.9f, zt}, Quat::EulerDeg(0, 90, 0), {1, 1, 1}), 0.2f, 0.07f, 10, 6, rub);
+                mb.AddCylinder({sd * (bm + 0.07f), 0.72f, zt}, {0, 1, 0}, 0.42f, 0.11f, 0.11f, 8, dark);
             }
             mb.Upload(boatHull); mg.Upload(boatGlass);
 
-            // Wooden spoked helm wheel
+            // Stainless Marine 5-Spoke Steering Wheel with Teak Rim
             mb.Clear();
-            mb.AddTorusRing(Mat4::Identity(), 0.26f, 0.035f, 14, 6, dkW);
-            for (int k = 0; k < 4; ++k) mb.AddBox(Mat4::TRS({0,0,0}, Quat::EulerDeg(0, 0, k * 45.0f), {0.03f, 0.52f, 0.03f}), dkW);
-            for (int k = 0; k < 8; ++k) {
-                float a = k * kPi * 0.25f;
-                mb.AddBlob({std::cos(a) * 0.31f, std::sin(a) * 0.31f, 0}, {0.04f, 0.04f, 0.04f}, 0, 1, HexColor(0xd4a84a), 3, 5);
+            mb.AddTorusRing(Mat4::Identity(), 0.25f, 0.032f, 14, 6, teak);
+            for (int k = 0; k < 5; ++k) {
+                float a = k * kTau / 5.0f;
+                mb.AddCylinder({0, 0, 0}, {std::cos(a), std::sin(a), 0}, 0.25f, 0.018f, 0.014f, 5, steel, false);
             }
-            mb.AddBlob({0, 0, 0}, {0.06f, 0.06f, 0.06f}, 0, 1, HexColor(0xd4a84a), 4, 6);
+            mb.AddBlob({0, 0, 0}, {0.055f, 0.055f, 0.055f}, 0, 1, HexColor(0xdcb452), 4, 6);
             mb.Upload(boatWheel);
         }
 

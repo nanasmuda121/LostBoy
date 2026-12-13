@@ -41,10 +41,10 @@ public:
         plank = BakePlank(256);
 
         int tSz = ultra ? 512 : 256;
-        barkTree = BakeBark(tSz, 0x6b4a2a, 0x3b2412, 0);
-        barkBirch = BakeBark(tSz, 0xece8dc, 0x262420, 1);
-        barkAutumn = BakeBark(tSz, 0x7a766e, 0x45413b, 0);
-        barkPine = BakeBark(tSz, 0x6e4a38, 0x3e2618, 0);
+        barkTree = BakeBark(tSz, 0x6b4a2c, 0x301d0e, 0);
+        barkBirch = BakeBark(tSz, 0xeae5d9, 0x24221e, 1);
+        barkAutumn = BakeBark(tSz, 0x746d64, 0x3d3731, 0);
+        barkPine = BakeBark(tSz, 0x7f4830, 0x31180d, 2);
 
         leaf = BakeLeafCanopyTex(tSz);
         needle = BakePineNeedleTex(tSz);
@@ -72,10 +72,10 @@ public:
         del(barkTree); del(barkBirch); del(barkAutumn); del(barkPine);
         del(leaf); del(needle);
         int tSz = ultra ? 512 : 128;
-        barkTree = BakeBark(tSz, 0x6b4a2a, 0x3b2412, 0);
-        barkBirch = BakeBark(tSz, 0xece8dc, 0x262420, 1);
-        barkAutumn = BakeBark(tSz, 0x7a766e, 0x45413b, 0);
-        barkPine = BakeBark(tSz, 0x6e4a38, 0x3e2618, 0);
+        barkTree = BakeBark(tSz, 0x6b4a2c, 0x301d0e, 0);
+        barkBirch = BakeBark(tSz, 0xeae5d9, 0x24221e, 1);
+        barkAutumn = BakeBark(tSz, 0x746d64, 0x3d3731, 0);
+        barkPine = BakeBark(tSz, 0x7f4830, 0x31180d, 2);
         leaf = BakeLeafCanopyTex(tSz);
         needle = BakePineNeedleTex(tSz);
     }
@@ -227,60 +227,75 @@ private:
         return UploadRGBA(p.data(), w, 1, false, false);
     }
 
-    // Matches grassCv() in web script.js:47-58: earth base + thousands of layered foliage blades/leaves + dry twigs
+    // Remade organic forest turf: rich humus soil + mossy clumps + layered curved meadow blades + wildflowers
     static GLuint BakeGrass(int n) {
-        std::vector<uint32_t> p(n * n);
+        std::vector<float> H(n * n), R(n * n), G(n * n), B(n * n);
         for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) {
             float u = i / float(n), v = j / float(n);
-            float t = Clamp01((PeriodicFBM(u, v, 5, 4, 51) - 0.35f) * 3.0f);
-            float s = Hash2(i, j, 53) * 18.0f;
-            uint8_t r = uint8_t(Clamp(Lerp(82.0f, 70.0f, t) + s, 0, 255));
-            uint8_t g = uint8_t(Clamp(Lerp(62.0f, 94.0f, t) + s, 0, 255));
-            uint8_t b = uint8_t(Clamp(Lerp(40.0f, 36.0f, t) + s * 0.5f, 0, 255));
-            p[j * n + i] = RGBA(r, g, b, 255);
+            int idx = j * n + i;
+            float nCoarse = PeriodicFBM(u, v, 4, 4, 511);
+            float nMoss = PeriodicFBM(u + 0.17f, v - 0.11f, 8, 3, 517);
+            float nGrain = PeriodicFBM(u, v, 32, 2, 521);
+            float grit = Hash2(i, j, 523);
+            float hh = nCoarse * 0.45f + nMoss * 0.30f + nGrain * 0.20f + grit * 0.05f;
+            float moss = Clamp01((nMoss - 0.38f) * 2.4f);
+            float loam = Clamp01((nCoarse - 0.30f) * 2.1f);
+            float r = Lerp(64.0f, 88.0f, loam) * (1.0f - moss * 0.25f) + (grit - 0.5f) * 14.0f;
+            float g = Lerp(52.0f, 114.0f, loam) + moss * 24.0f + (grit - 0.5f) * 12.0f;
+            float b = Lerp(30.0f, 44.0f, loam) * (1.0f - moss * 0.20f) + (grit - 0.5f) * 8.0f;
+            H[idx] = hh; R[idx] = r; G[idx] = g; B[idx] = b;
         }
-        Mulberry rng(777u);
+        std::vector<uint32_t> p(n * n);
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+            int i = y * n + x;
+            int xm = (x + n - 1) % n, xp = (x + 1) % n;
+            int ym = (y + n - 1) % n, yp = (y + 1) % n;
+            float g = ((H[ym * n + xm] + H[y * n + xm] * 0.5f + H[ym * n + x] * 0.5f) -
+                       (H[yp * n + xp] + H[y * n + xp] * 0.5f + H[yp * n + x] * 0.5f)) * 2.4f;
+            float sh = 1.0f + Clamp(g, -0.35f, 0.35f);
+            p[i] = RGBA(uint8_t(Clamp(R[i] * sh, 0, 255)), uint8_t(Clamp(G[i] * sh, 0, 255)), uint8_t(Clamp(B[i] * sh, 0, 255)), 255);
+        }
+        Mulberry rng(1777u);
         const uint8_t pal[3][3][3] = {
-            {{62, 118, 42}, {78, 134, 48}, {96, 152, 52}},
-            {{92, 162, 54}, {112, 178, 58}, {132, 190, 64}},
-            {{138, 204, 72}, {162, 218, 78}, {188, 224, 88}}
+            {{46, 102, 34}, {62, 122, 40}, {78, 138, 46}},
+            {{84, 152, 48}, {108, 174, 54}, {126, 188, 60}},
+            {{138, 198, 66}, {168, 214, 78}, {190, 224, 92}}
         };
-        const int cnt[3] = {1200, 1400, 1050};
+        const int cnt[3] = {1500, 1650, 1200};
         for (int L = 0; L < 3; ++L) {
             for (int q = 0; q < cnt[L]; ++q) {
                 float px = rng.Next() * n, py = rng.Next() * n;
-                float r = 2.0f + rng.Next() * 2.5f + L * 0.3f;
+                float r = 1.8f + rng.Next() * 2.4f + L * 0.25f;
                 float ang = rng.Next() * kTau;
                 float ca = std::cos(ang), sa = std::sin(ang);
                 const uint8_t* c = pal[L][rng.RangeInt(0, 3)];
                 int radI = int(std::ceil(r)) + 2;
-                for (int dy = -radI; dy <= radI; ++dy) {
-                    for (int dx = -radI; dx <= radI; ++dx) {
-                        int x = ((int(std::floor(px)) + dx) % n + n) % n;
-                        int y = ((int(std::floor(py)) + dy) % n + n) % n;
-                        float lx = dx * ca + dy * sa, ly = (-dx * sa + dy * ca) / 0.86f;
-                        float d2 = (lx * lx + ly * ly) / (r * r);
-                        if (d2 <= 1.0f) {
-                            float hl = Clamp01((-lx - ly * 0.6f) / (r * 1.4f));
-                            uint8_t cr = uint8_t(Lerp(c[0], 235.0f, hl * 0.25f));
-                            uint8_t cg = uint8_t(Lerp(c[1], 245.0f, hl * 0.25f));
-                            uint8_t cb = uint8_t(Lerp(c[2], 150.0f, hl * 0.20f));
-                            BlendPixel(p[y * n + x], cr, cg, cb, Clamp01((1.0f - d2) * 2.2f) * 0.92f);
-                        } else {
-                            float sd2 = ((dx - 1.0f) * ca + (dy - 1.2f) * sa);
-                            float sy2 = (-(dx - 1.0f) * sa + (dy - 1.2f) * ca) / 0.86f;
-                            if ((sd2 * sd2 + sy2 * sy2) <= r * r) {
-                                BlendPixel(p[y * n + x], 16, 22, 8, 0.40f);
-                            }
-                        }
+                for (int dy = -radI; dy <= radI; ++dy) for (int dx = -radI; dx <= radI; ++dx) {
+                    int x = ((int(std::floor(px)) + dx) % n + n) % n;
+                    int y = ((int(std::floor(py)) + dy) % n + n) % n;
+                    float lx = dx * ca + dy * sa, ly = (-dx * sa + dy * ca) / 0.72f;
+                    float d2 = (lx * lx + ly * ly) / (r * r);
+                    if (d2 <= 1.0f) {
+                        float hl = Clamp01((-lx - ly * 0.7f) / (r * 1.4f));
+                        uint8_t cr = uint8_t(Lerp(c[0], 238.0f, hl * 0.28f));
+                        uint8_t cg = uint8_t(Lerp(c[1], 248.0f, hl * 0.28f));
+                        uint8_t cb = uint8_t(Lerp(c[2], 150.0f, hl * 0.22f));
+                        BlendPixel(p[y * n + x], cr, cg, cb, Clamp01((1.0f - d2) * 2.3f) * 0.90f);
                     }
                 }
             }
         }
+        // Subtle clover & pebble flecks
+        for (int f = 0; f < 95; ++f) {
+            int fx = rng.RangeInt(0, n), fy = rng.RangeInt(0, n);
+            bool gold = rng.Next() < 0.35f;
+            BlendPixel(p[fy * n + fx], gold ? 228 : 225, gold ? 210 : 235, gold ? 105 : 210, 0.85f);
+            BlendPixel(p[fy * n + ((fx + 1) % n)], gold ? 210 : 205, gold ? 190 : 220, gold ? 88 : 195, 0.55f);
+        }
         return UploadRGBA(p.data(), n, n, true, true);
     }
 
-    // Emboss height into subtle relief shading matching bake(fn, k) in script.js:24-30
+    // Emboss height into sharp natural relief shading
     static GLuint BakeEmbossed(int n, float k, const std::vector<float>& H, const std::vector<float>& R,
                                const std::vector<float>& G, const std::vector<float>& B) {
         std::vector<uint32_t> p(n * n);
@@ -290,7 +305,7 @@ private:
             int ym = (y + n - 1) % n, yp = (y + 1) % n;
             float g = ((H[ym * n + xm] + H[y * n + xm] * 0.5f + H[ym * n + x] * 0.5f) -
                        (H[yp * n + xp] + H[y * n + xp] * 0.5f + H[yp * n + x] * 0.5f)) * k;
-            float sh = 1.0f + Clamp(g, -0.45f, 0.45f);
+            float sh = 1.0f + Clamp(g, -0.48f, 0.48f);
             p[i] = RGBA(uint8_t(Clamp(R[i] * sh, 0, 255)),
                         uint8_t(Clamp(G[i] * sh, 0, 255)),
                         uint8_t(Clamp(B[i] * sh, 0, 255)), 255);
@@ -298,80 +313,81 @@ private:
         return UploadRGBA(p.data(), n, n, true, true);
     }
 
-    // Stratified sedimentary rock + cracks + lichen + ochre matching rockFn (script.js:32-37)
+    // Remade granite + slate cliff fractures + mineral quartz veins + mossy crevices
     static GLuint BakeRock(int n) {
         std::vector<float> H(n * n), R(n * n), G(n * n), B(n * n);
         for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
             float u = x / float(n), v = y / float(n);
             int i = y * n + x;
-            float w1 = PeriodicFBM(u, v, 4, 4, 11);
-            float vv = v + w1 * 0.32f;
-            float st = PeriodicN(u, vv, 3, 12) * 0.6f + PeriodicN(u * 2.0f, vv * 2.0f, 6, 13) * 0.4f;
-            float wx = PeriodicFBM(u, v, 3, 3, 14);
-            float r1 = PeriodicFBM(u + wx * 0.08f, v, 8, 4, 15);
-            float crack = std::max(0.0f, (1.0f - std::abs(2.0f * r1 - 1.0f) - 0.88f) * 9.0f);
-            float r2 = PeriodicFBM(u, v, 16, 3, 16);
-            float hh = st * 0.6f + r2 * 0.3f - crack * 0.55f;
-            float t = Clamp01(hh * 1.2f + 0.1f);
-            float r = Lerp(84.0f, 186.0f, t), g = Lerp(76.0f, 174.0f, t), b = Lerp(68.0f, 158.0f, t);
-            float wm = PeriodicFBM(u, v, 2, 3, 17);
-            r += wm * 22.0f; g += wm * 10.0f; b -= wm * 8.0f;
-            float li = PeriodicFBM(u, v, 9, 4, 18);
-            if (li > 0.6f) {
-                float k = Clamp01((li - 0.6f) * 7.0f) * (r2 > 0.4f ? 1.0f : 0.5f);
-                r = Lerp(r, 210.0f, k); g = Lerp(g, 208.0f, k); b = Lerp(b, 192.0f, k);
+            float warpX = PeriodicFBM(u, v, 3, 3, 211);
+            float warpY = PeriodicFBM(u + 0.4f, v + 0.2f, 4, 3, 212);
+            float strata = PeriodicFBM(u + warpX * 0.14f, v * 1.4f + warpY * 0.28f, 4, 4, 213);
+            float fissureA = std::max(0.0f, (1.0f - std::abs(2.0f * PeriodicFBM(u + warpX * 0.12f, v, 6, 4, 214) - 1.0f) - 0.87f) * 9.5f);
+            float fissureB = std::max(0.0f, (1.0f - std::abs(2.0f * PeriodicFBM(u, v + warpY * 0.12f, 9, 3, 215) - 1.0f) - 0.90f) * 11.0f);
+            float crack = std::min(1.0f, fissureA + fissureB * 0.7f);
+            float fine = PeriodicFBM(u, v, 24, 3, 216);
+            float spark = Hash2(x, y, 217) > 0.994f ? 1.0f : 0.0f;
+            float hh = strata * 0.65f + fine * 0.35f - crack * 0.72f;
+            float t = Clamp01(hh * 1.25f + 0.08f);
+            float r = Lerp(72.0f, 178.0f, t), g = Lerp(68.0f, 172.0f, t), b = Lerp(64.0f, 162.0f, t);
+            float warm = PeriodicFBM(u, v, 3, 2, 218);
+            r += warm * 24.0f; g += warm * 12.0f; b -= warm * 6.0f;
+            float moss = PeriodicFBM(u + 0.3f, v - 0.2f, 7, 3, 219);
+            if (moss > 0.65f && strata < 0.56f) {
+                float mk = Clamp01((moss - 0.65f) * 4.5f);
+                r = Lerp(r, 98.0f, mk); g = Lerp(g, 134.0f, mk); b = Lerp(b, 72.0f, mk);
             }
-            float yl = PeriodicFBM(u, v, 7, 3, 19);
-            if (yl > 0.7f) {
-                float k = Clamp01((yl - 0.7f) * 9.0f);
-                r = Lerp(r, 210.0f, k); g = Lerp(g, 175.0f, k); b = Lerp(b, 65.0f, k);
-            }
+            if (spark > 0.5f) { r = 240; g = 238; b = 232; }
             if (crack > 0.0f) {
-                float k = Clamp01(crack) * 0.72f;
-                r *= 1.0f - k; g *= 1.0f - k; b *= 1.0f - k;
+                float dk = Clamp01(crack) * 0.78f;
+                r *= 1.0f - dk; g *= 1.0f - dk; b *= 1.0f - dk;
             }
             H[i] = hh; R[i] = r; G[i] = g; B[i] = b;
         }
-        return BakeEmbossed(n, 2.5f, H, R, G, B);
+        return BakeEmbossed(n, 3.2f, H, R, G, B);
     }
 
-    // Wind-rippled sand + grains + pebbles matching sandFn (script.js:38-41)
+    // Remade coastal wind-rippled beach sand + shell/quartz flecks + grain micro-relief
     static GLuint BakeSand(int n) {
         std::vector<float> H(n * n), R(n * n), G(n * n), B(n * n);
         for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
             float u = x / float(n), v = y / float(n);
             int i = y * n + x;
-            float wv = PeriodicFBM(u, v, 3, 3, 21);
-            float ph = v * 8.0f + wv * 1.4f + PeriodicFBM(u, v, 6, 3, 22) * 0.35f;
-            float rr = std::pow(std::sin(ph * kTau) * 0.5f + 0.5f, 1.6f);
-            float fine = PeriodicFBM(u, v, 48, 2, 23);
-            float gr = Hash2(x, y, 24);
-            float hh = rr * 0.55f + fine * 0.3f + gr * 0.08f;
+            float wv = PeriodicFBM(u, v, 3, 3, 321);
+            float ph = v * 9.0f + u * 2.0f + wv * 1.5f;
+            float rr = std::pow(std::sin(ph * kTau) * 0.5f + 0.5f, 1.85f);
+            float fine = PeriodicFBM(u, v, 40, 2, 323);
+            float gr = Hash2(x, y, 324);
+            float hh = rr * 0.52f + fine * 0.34f + gr * 0.14f;
             float t = Clamp01(hh * 1.15f);
-            float r = Lerp(168.0f, 242.0f, t) + (gr - 0.5f) * 14.0f;
-            float g = Lerp(134.0f, 216.0f, t) + (gr - 0.5f) * 12.0f;
-            float b = Lerp(92.0f, 174.0f, t) + (gr - 0.5f) * 10.0f;
-            if (Hash2(x, y, 25) > 0.9985f) { r = 70; g = 54; b = 38; }
+            float r = Lerp(174.0f, 244.0f, t) + (gr - 0.5f) * 16.0f;
+            float g = Lerp(142.0f, 218.0f, t) + (gr - 0.5f) * 14.0f;
+            float b = Lerp(98.0f, 172.0f, t) + (gr - 0.5f) * 11.0f;
+            float speck = Hash2(x, y, 325);
+            if (speck > 0.997f) { r = 250; g = 246; b = 236; } // pale shell shard
+            else if (speck < 0.004f) { r = 82; g = 66; b = 50; } // tiny pebble
             H[i] = hh; R[i] = r; G[i] = g; B[i] = b;
         }
-        return BakeEmbossed(n, 2.2f, H, R, G, B);
+        return BakeEmbossed(n, 2.5f, H, R, G, B);
     }
 
-    // Crisp wind-swept snow with sparkle matching snowFn (script.js:42-43)
+    // Remade windswept sastrugi snow ridges + icy blue shadow troughs
     static GLuint BakeSnow(int n) {
         std::vector<float> H(n * n), R(n * n), G(n * n), B(n * n);
         for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
             float u = x / float(n), v = y / float(n);
             int i = y * n + x;
-            float n1 = PeriodicFBM(u, v, 5, 4, 31), n2 = PeriodicFBM(u, v, 24, 2, 32);
-            float hh = n1 * 0.6f + n2 * 0.3f, t = Clamp01(hh * 1.2f);
-            bool sp = Hash2(x, y, 33) > 0.996f;
+            float ridge = PeriodicFBM(u * 0.6f, v * 2.2f, 4, 4, 431);
+            float fine = PeriodicFBM(u, v, 28, 2, 432);
+            float hh = ridge * 0.72f + fine * 0.28f;
+            float t = Clamp01(hh * 1.25f);
+            bool sp = Hash2(x, y, 433) > 0.994f;
             H[i] = hh;
-            R[i] = sp ? 255.0f : Lerp(218.0f, 248.0f, t);
-            G[i] = sp ? 255.0f : Lerp(228.0f, 250.0f, t);
-            B[i] = sp ? 255.0f : Lerp(245.0f, 253.0f, t);
+            R[i] = sp ? 255.0f : Lerp(204.0f, 248.0f, t);
+            G[i] = sp ? 255.0f : Lerp(220.0f, 251.0f, t);
+            B[i] = sp ? 255.0f : Lerp(244.0f, 255.0f, t);
         }
-        return BakeEmbossed(n, 1.5f, H, R, G, B);
+        return BakeEmbossed(n, 2.0f, H, R, G, B);
     }
 
     static GLuint BakeMacro(int s) {
@@ -442,60 +458,77 @@ private:
         return UploadRGBA(p.data(), s, s, true, true);
     }
 
-    static GLuint BakeBark(int s, uint32_t hexA, uint32_t hexB, int birch) {
+    static GLuint BakeBark(int s, uint32_t hexA, uint32_t hexB, int style) {
         Vec4 ca = HexColor(hexA), cb = HexColor(hexB);
-        std::vector<uint32_t> p(s * s);
+        std::vector<float> H(s * s), R(s * s), G(s * s), B(s * s);
         for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) {
             float u = x / float(s), v = y / float(s);
-            if (birch) {
-                float band = PeriodicN(u * 0.3f, v * 6.0f, 16, 701);
-                float spot = PeriodicN(u, v * 4.0f, 24, 703);
-                float k = (band < 0.24f && spot > 0.35f) ? 0.88f : Hash2(x, y, 704) * 0.10f;
-                Vec4 c = LerpColor(ca, cb, k);
-                p[y * s + x] = RGBA(uint8_t(c.x * 255), uint8_t(c.y * 255), uint8_t(c.z * 255));
+            int i = y * s + x;
+            float h = 0.5f; Vec4 c = ca;
+            if (style == 1) {
+                // Peeling silvery white Birch bark with horizontal curling charcoal scars & papery flecks
+                float band = PeriodicFBM(u * 0.35f, v * 5.0f, 12, 3, 701);
+                float spot = PeriodicFBM(u * 1.2f, v * 3.5f, 18, 2, 703);
+                float curl = PeriodicN(u, v * 10.0f, 24, 706);
+                float k = (band < 0.28f && spot > 0.34f) ? 0.88f : ((curl < 0.16f) ? 0.25f : Hash2(x, y, 704) * 0.08f);
+                c = LerpColor(ca, cb, k);
+                h = 1.0f - k * 0.65f;
+            } else if (style == 2) {
+                // Plated puzzle-piece Pine bark scales
+                float wx = PeriodicFBM(u, v, 6, 2, 715);
+                float scale = PeriodicFBM(u + wx * 0.06f, v * 0.6f, 10, 3, 717);
+                float crack = std::max(0.0f, 1.0f - std::abs(2.0f * scale - 1.0f) * 3.2f);
+                h = 0.3f + crack * 0.7f + PeriodicN(u, v, 32, 719) * 0.15f;
+                c = LerpColor(cb, ca, Clamp01(h));
             } else {
-                float n1 = PeriodicN(u * 2.5f, v * 0.4f, 16, 709);
-                float rid = std::abs(std::sin((u * 10.0f + n1 * 1.4f) * kPi));
-                float t = Clamp01(rid * 0.7f + PeriodicN(u * 3.0f, v * 0.8f, 32, 711) * 0.3f);
-                Vec4 c = LerpColor(cb, ca, t);
-                p[y * s + x] = RGBA(uint8_t(c.x * 255), uint8_t(c.y * 255), uint8_t(c.z * 255));
+                // Deeply furrowed vertical diamond Oak/Autumn bark ridges with mossy crevice touch
+                float warp = PeriodicFBM(u * 2.0f, v * 0.45f, 12, 3, 709);
+                float furrow = std::abs(std::sin((u * 9.0f + warp * 1.6f) * kPi));
+                float sub = PeriodicFBM(u * 3.0f, v * 0.9f, 24, 2, 711);
+                h = Clamp01(std::pow(furrow, 0.75f) * 0.74f + sub * 0.26f);
+                c = LerpColor(cb, ca, h);
+                if (h < 0.28f) { c = LerpColor(c, HexColor(0x3a4d22), 0.28f * (1.0f - h / 0.28f)); }
             }
+            H[i] = h; R[i] = c.x * 255.0f; G[i] = c.y * 255.0f; B[i] = c.z * 255.0f;
         }
-        return UploadRGBA(p.data(), s, s, true, true);
+        return BakeEmbossed(s, style == 1 ? 1.8f : 3.0f, H, R, G, B);
     }
 
     // Lush cluster of overlapping veined oval leaf blades matching leafT() (script.js:158-165)
+    // Clustered serrated woodland leaves with translucent mid-vein highlight
     static GLuint BakeLeafCanopyTex(int s) {
         std::vector<uint32_t> p(s * s, 0);
-        Mulberry rng(91u + uint32_t(s));
-        float L0 = s * 0.14f;
-        int N = std::min(550, std::max(140, int(std::round(s * s / (L0 * L0) * 3.8f))));
+        Mulberry rng(193u + uint32_t(s));
+        float L0 = s * 0.165f;
+        int N = std::min(620, std::max(160, int(std::round(s * s / (L0 * L0) * 4.4f))));
         for (int q = 0; q < N; ++q) {
             float t = q / float(N);
             float a = rng.Next() * kTau;
-            float rr = std::sqrt(rng.Next()) * (s * 0.5f - L0 * 0.55f);
+            float rr = std::sqrt(rng.Next()) * (s * 0.48f - L0 * 0.45f);
             float px = s * 0.5f + std::cos(a) * rr, py = s * 0.5f + std::sin(a) * rr;
-            float ang = a + kHalfPi + (rng.Next() - 0.5f) * 1.6f;
+            float ang = a + kHalfPi * 0.72f + (rng.Next() - 0.5f) * 2.1f;
             float ca = std::cos(ang), sa = std::sin(ang);
-            float Lh = L0 * (0.8f + rng.Next() * 0.42f), W = Lh * 0.44f;
-            float l = std::min(255.0f, 130.0f + rng.Next() * 45.0f + t * 85.0f);
-            int radI = int(std::ceil(Lh * 0.6f)) + 1;
+            float Lh = L0 * (0.72f + rng.Next() * 0.48f), W = Lh * 0.46f;
+            float l = std::min(255.0f, 118.0f + rng.Next() * 52.0f + t * 88.0f);
+            int radI = int(std::ceil(Lh * 0.65f)) + 1;
             for (int dy = -radI; dy <= radI; ++dy) for (int dx = -radI; dx <= radI; ++dx) {
                 int ix = int(std::round(px)) + dx, iy = int(std::round(py)) + dy;
                 if (ix < 0 || ix >= s || iy < 0 || iy >= s) continue;
                 float lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
                 float ny = ly / (Lh * 0.5f);
-                float profile = std::max(0.05f, 1.0f - ny * ny);
+                float serr = 1.0f + 0.08f * std::sin(ny * 18.0f);
+                float profile = std::max(0.05f, (1.0f - ny * ny) * (1.0f - 0.16f * ny)) * serr;
                 float nx = lx / (W * std::sqrt(profile));
                 float d = nx * nx + ny * ny;
                 if (d <= 1.0f) {
-                    float grad = Clamp01(0.75f + 0.3f * (-ny * 0.5f + 0.5f));
-                    uint8_t cr = uint8_t(Clamp(l * grad, 0, 255));
-                    uint8_t cg = uint8_t(Clamp(l * grad * 1.02f, 0, 255));
-                    uint8_t cb = uint8_t(Clamp(l * grad * 0.85f, 0, 255));
-                    if (d > 0.82f) { cr = uint8_t(cr * 0.45f); cg = uint8_t(cg * 0.45f); cb = uint8_t(cb * 0.45f); }
-                    else if (std::abs(lx) < std::max(0.7f, s * 0.004f) && ny > -0.85f && ny < 0.85f) {
-                        cr = uint8_t(std::min(255.0f, cr * 1.15f)); cg = uint8_t(std::min(255.0f, cg * 1.15f));
+                    float vein = std::sin(std::abs(nx) * 9.0f - ny * 5.0f) * 0.06f;
+                    float grad = Clamp01(0.72f + 0.34f * (-ny * 0.5f + 0.5f) + vein);
+                    uint8_t cr = uint8_t(Clamp(l * grad * 0.96f, 0, 255));
+                    uint8_t cg = uint8_t(Clamp(l * grad * 1.04f, 0, 255));
+                    uint8_t cb = uint8_t(Clamp(l * grad * 0.82f, 0, 255));
+                    if (d > 0.80f) { cr = uint8_t(cr * 0.42f); cg = uint8_t(cg * 0.44f); cb = uint8_t(cb * 0.40f); }
+                    else if (std::abs(lx) < std::max(0.7f, s * 0.0045f) && ny > -0.82f && ny < 0.85f) {
+                        cr = uint8_t(std::min(255.0f, cr * 1.18f)); cg = uint8_t(std::min(255.0f, cg * 1.20f));
                     }
                     p[iy * s + ix] = RGBA(cr, cg, cb, 255);
                 }
@@ -504,10 +537,10 @@ private:
         return UploadRGBA(p.data(), s, s, false, true);
     }
 
-    // Evergreen pine branchlet needles matching needleT() (script.js:166-170)
+    // Layered alpine pine bough with tufted needles & sunlit spruce tips
     static GLuint BakePineNeedleTex(int s) {
         std::vector<uint32_t> p(s * s, 0);
-        Mulberry rng(37u + uint32_t(s));
+        Mulberry rng(137u + uint32_t(s));
         auto drawLine = [&](float x0, float y0, float x1, float y1, float lw, uint8_t r, uint8_t g, uint8_t b) {
             float dx = x1 - x0, dy = y1 - y0, L = std::hypot(dx, dy);
             int steps = std::max(2, int(std::ceil(L)));
@@ -523,19 +556,20 @@ private:
             }
         };
         float lw = std::max(1.5f, s * 0.011f);
-        drawLine(s * 0.5f, s * 0.99f, s * 0.5f, s * 0.04f, lw * 1.1f, 95, 75, 55);
-        int n = std::max(36, int(std::round(s / (lw * 0.8f))));
+        drawLine(s * 0.5f, s * 0.99f, s * 0.5f, s * 0.05f, lw * 1.2f, 108, 82, 54);
+        int n = std::max(44, int(std::round(s / (lw * 0.72f))));
         for (int i = 0; i < n; ++i) {
             float t = i / float(n);
-            float y = s * (0.98f - 0.92f * t);
-            float w = s * 0.44f * std::pow(1.0f - t, 0.55f) * std::min(1.0f, 0.35f + t * 3.0f);
+            float y = s * (0.97f - 0.91f * t);
+            float w = s * 0.46f * std::pow(1.0f - t, 0.52f) * std::min(1.0f, 0.30f + t * 3.2f);
             for (int sd = -1; sd <= 1; sd += 2) {
-                for (int k = 0; k < 2; ++k) {
-                    float len = w * (0.52f + rng.Next() * 0.48f);
-                    float v = 135.0f + rng.Next() * 105.0f;
-                    drawLine(s * 0.5f, y + rng.Next() * lw,
-                             s * 0.5f + sd * len, y - len * (0.35f + rng.Next() * 0.3f),
-                             lw * 0.7f, uint8_t(v * 0.95f), uint8_t(v), uint8_t(v * 0.82f));
+                for (int k = 0; k < 3; ++k) {
+                    float len = w * (0.45f + rng.Next() * 0.55f);
+                    float tipGlow = 0.88f + 0.12f * t;
+                    float v = (128.0f + rng.Next() * 114.0f) * tipGlow;
+                    drawLine(s * 0.5f, y + (rng.Next() - 0.5f) * lw,
+                             s * 0.5f + sd * len, y - len * (0.28f + rng.Next() * 0.38f),
+                             lw * 0.62f, uint8_t(Clamp(v * 0.90f, 0, 255)), uint8_t(Clamp(v * 1.02f, 0, 255)), uint8_t(Clamp(v * 0.86f, 0, 255)));
                 }
             }
         }
@@ -679,24 +713,34 @@ private:
         return UploadRGBA(p.data(), s, s, false, false);
     }
 
-    // ---- 16x16 Procedural Pixel-Art Icons -----------------------------
+    // ---- 32x32 HD Shaded Model-Matched Pixel-Art Icons -----------------
     struct PixelCanvas {
-        uint32_t buf[256]{};
+        static constexpr int S = 32;
+        uint32_t buf[S * S]{};
         void Rect(uint32_t hex, int x, int y, int w = 1, int h = 1) {
             uint32_t col = HexRGBA(hex, 255);
             for (int py = y; py < y + h; ++py) {
-                if (py < 0 || py >= 16) continue;
+                if (py < 0 || py >= S) continue;
                 for (int px = x; px < x + w; ++px) {
-                    if (px < 0 || px >= 16) continue;
-                    buf[py * 16 + px] = col;
+                    if (px < 0 || px >= S) continue;
+                    buf[py * S + px] = col;
                 }
             }
         }
-        void Line(int x0, int y0, int x1, int y1, uint32_t hex) {
+        void Disc(float cx, float cy, float rx, float ry, uint32_t hex) {
+            uint32_t col = HexRGBA(hex, 255);
+            for (int py = 0; py < S; ++py) for (int px = 0; px < S; ++px) {
+                float dx = (px - cx) / std::max(0.5f, rx);
+                float dy = (py - cy) / std::max(0.5f, ry);
+                if (dx * dx + dy * dy <= 1.0f) buf[py * S + px] = col;
+            }
+        }
+        void Line(int x0, int y0, int x1, int y1, uint32_t hex, int thick = 1) {
             int dx = std::abs(x1 - x0), dy = std::abs(y1 - y0);
             int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx - dy;
-            for (int g = 0; g < 64; ++g) {
-                Rect(hex, x0, y0, 1, 1);
+            int r0 = -(thick / 2), r1 = thick - 1 + r0;
+            for (int g = 0; g < 128; ++g) {
+                for (int oy = r0; oy <= r1; ++oy) for (int ox = r0; ox <= r1; ++ox) Rect(hex, x0 + ox, y0 + oy, 1, 1);
                 if (x0 == x1 && y0 == y1) break;
                 int e2 = 2 * e;
                 if (e2 > -dy) { e -= dy; x0 += sx; }
@@ -706,24 +750,24 @@ private:
         void Blob(int cx, int cy, int rad, const uint32_t pal[4], uint32_t sd) {
             Mulberry rng(sd);
             for (int j = -rad; j <= rad; ++j) for (int i = -rad; i <= rad; ++i) {
-                if (i * i + j * j > rad * rad + rad * 0.6f) continue;
-                float l = (-i - j) / (rad * 1.5f) + (rng.Next() - 0.5f) * 0.55f;
-                uint32_t c = l > 0.6f ? pal[3] : l > 0.15f ? pal[2] : l > -0.35f ? pal[1] : pal[0];
+                if (i * i + j * j > rad * rad + rad * 0.7f) continue;
+                float l = (-i - j) / (rad * 1.45f) + (rng.Next() - 0.5f) * 0.42f;
+                uint32_t c = l > 0.58f ? pal[3] : l > 0.14f ? pal[2] : l > -0.35f ? pal[1] : pal[0];
                 Rect(c, cx + i, cy + j);
             }
         }
         GLuint Commit() const {
-            uint32_t out[256];
+            uint32_t out[S * S];
             std::memcpy(out, buf, sizeof(out));
-            uint32_t ol = HexRGBA(0x2a1a1e, 255);
-            for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
-                int idx = y * 16 + x;
+            uint32_t ol = HexRGBA(0x1c1418, 255);
+            for (int y = 0; y < S; ++y) for (int x = 0; x < S; ++x) {
+                int idx = y * S + x;
                 if ((buf[idx] >> 24) > 0) continue;
-                bool edge = (x > 0 && (buf[idx - 1] >> 24) > 0) || (x < 15 && (buf[idx + 1] >> 24) > 0) ||
-                            (y > 0 && (buf[idx - 16] >> 24) > 0) || (y < 15 && (buf[idx + 16] >> 24) > 0);
+                bool edge = (x > 0 && (buf[idx - 1] >> 24) > 0) || (x < S - 1 && (buf[idx + 1] >> 24) > 0) ||
+                            (y > 0 && (buf[idx - S] >> 24) > 0) || (y < S - 1 && (buf[idx + S] >> 24) > 0);
                 if (edge) out[idx] = ol;
             }
-            return UploadRGBA(out, 16, 16, false, false, true);
+            return UploadRGBA(out, S, S, false, false, true);
         }
     };
 
@@ -736,105 +780,193 @@ private:
 
     void MakeArt(const std::string& id, const std::vector<std::string>& rows, uint32_t col, uint32_t col2 = 0, uint32_t col3 = 0) {
         MakeIcon(id, [&](PixelCanvas& r) {
-            int ox = (16 - int(rows[0].size())) / 2;
-            int oy = (16 - int(rows.size())) / 2;
+            int ox = (PixelCanvas::S - int(rows[0].size()) * 2) / 2;
+            int oy = (PixelCanvas::S - int(rows.size()) * 2) / 2;
             for (int j = 0; j < int(rows.size()); ++j) {
                 for (int i = 0; i < int(rows[j].size()); ++i) {
                     char ch = rows[j][i];
-                    if (ch == 'x') r.Rect(col, ox + i, oy + j);
-                    else if (ch == 's' || ch == 'a' || ch == 'h') r.Rect(col2, ox + i, oy + j);
-                    else if (ch == 'b' || ch == 'w') r.Rect(col3, ox + i, oy + j);
+                    if (ch == 'x') r.Rect(col, ox + i * 2, oy + j * 2, 2, 2);
+                    else if (ch == 's' || ch == 'a' || ch == 'h') r.Rect(col2, ox + i * 2, oy + j * 2, 2, 2);
+                    else if (ch == 'b' || ch == 'w') r.Rect(col3, ox + i * 2, oy + j * 2, 2, 2);
                 }
             }
         });
     }
 
     void BuildIcons() {
+        // Logs with bark & inner growth rings
         MakeIcon("kayu", [](PixelCanvas& r) {
-            r.Rect(0xa9713a,2,9,11,4); r.Rect(0xc98b4b,2,9,11,1); r.Rect(0x6e4420,2,12,11,1); r.Rect(0xe0b070,12,9,2,4);
-            r.Rect(0xa9713a,3,3,11,4); r.Rect(0xc98b4b,3,3,11,1); r.Rect(0x6e4420,3,6,11,1); r.Rect(0xe0b070,13,3,2,4);
+            r.Rect(0x6b4322, 4, 17, 22, 8); r.Rect(0x9a6234, 4, 18, 22, 3); r.Rect(0xc98b4b, 4, 18, 22, 1);
+            r.Rect(0xdcb072, 23, 17, 5, 8); r.Rect(0xa87640, 25, 19, 2, 4);
+            r.Rect(0x6b4322, 6, 7, 21, 8); r.Rect(0x9a6234, 6, 8, 21, 3); r.Rect(0xc98b4b, 6, 8, 21, 1);
+            r.Rect(0xdcb072, 24, 7, 5, 8); r.Rect(0xa87640, 26, 9, 2, 4);
         });
-        const uint32_t rockP[4] = {0x5d5b6b, 0x7f7d8e, 0xa2a0b2, 0xc9c7d6};
-        MakeIcon("batu", [&](PixelCanvas& r) { r.Blob(8, 9, 5, rockP, 2); });
+        const uint32_t rockP[4] = {0x52525e, 0x767584, 0x9ea0b0, 0xcacbd6};
+        MakeIcon("batu", [&](PixelCanvas& r) {
+            r.Blob(15, 17, 9, rockP, 22);
+            r.Blob(20, 19, 6, rockP, 29);
+            r.Line(11, 16, 17, 21, 0x3b3a44, 1);
+        });
         MakeIcon("serat", [](PixelCanvas& r) {
-            for (int k = 0; k < 5; ++k) r.Line(3 + k * 2, 13, 5 + k, 3, (k & 1) ? 0xc9d96a : 0x8fb43a);
-            r.Rect(0xa8742e, 3, 8, 10, 2);
+            for (int k = 0; k < 7; ++k) r.Line(7 + k * 3, 27, 11 + k * 2, 5, (k & 1) ? 0xc2d964 : 0x7da834, 2);
+            r.Rect(0x9e6a26, 6, 15, 20, 4); r.Rect(0xc88e42, 6, 15, 20, 1);
         });
         MakeIcon("besi", [&](PixelCanvas& r) {
-            r.Blob(8, 9, 5, rockP, 3);
-            int sp[4][2] = {{5,6},{9,8},{7,11},{10,5}};
-            for (auto& s : sp) { r.Rect(0xb5602a, s[0], s[1], 2, 2); r.Rect(0xe8a06a, s[0], s[1], 1, 1); }
+            r.Blob(16, 17, 10, rockP, 33);
+            int sp[5][2] = {{9,13},{18,16},{13,21},{21,11},{16,9}};
+            for (auto& s : sp) { r.Rect(0xb55e28, s[0], s[1], 4, 4); r.Rect(0xf09c5a, s[0], s[1], 2, 2); }
         });
         MakeIcon("beri", [](PixelCanvas& r) {
-            r.Rect(0x3a9a44,7,2,4,2); r.Rect(0x58bf52,8,2,2,1);
-            int bs[3][2] = {{3,7},{8,6},{6,10}};
-            for (auto& b : bs) { r.Rect(0x34508f,b[0],b[1],4,4); r.Rect(0x4d6fb8,b[0],b[1],3,3); r.Rect(0xcfe0ff,b[0],b[1],1,1); }
+            r.Line(16, 4, 12, 12, 0x4b321b, 2);
+            r.Rect(0x3a9a44, 14, 4, 9, 4); r.Rect(0x5ec956, 16, 5, 5, 2);
+            r.Disc(10.5f, 19.0f, 5.0f, 5.0f, 0x2f4d8e); r.Disc(9.5f, 17.5f, 3.0f, 3.0f, 0x5276c8); r.Rect(0xdcf0ff, 8, 16, 2, 2);
+            r.Disc(20.5f, 16.5f, 4.8f, 4.8f, 0x2f4d8e); r.Disc(19.5f, 15.0f, 2.8f, 2.8f, 0x5276c8); r.Rect(0xdcf0ff, 18, 14, 2, 2);
+            r.Disc(15.5f, 23.0f, 5.0f, 5.0f, 0x29447e); r.Disc(14.5f, 21.5f, 3.0f, 3.0f, 0x4a6bb8); r.Rect(0xdcf0ff, 13, 20, 2, 2);
         });
         MakeIcon("matang", [](PixelCanvas& r) {
             const uint32_t mp[4] = {0x5a2a14, 0x8a4a24, 0xb8743a, 0xe0a060};
-            r.Blob(6, 7, 4, mp, 5);
-            r.Rect(0xf2efe9,9,10,3,2); r.Rect(0xf2efe9,12,11,2,3); r.Rect(0xffffff,13,13,2,2);
+            r.Blob(12, 14, 8, mp, 5);
+            r.Rect(0xf2efe9, 17, 19, 6, 4); r.Rect(0xffffff, 22, 22, 5, 5);
         });
         MakeIcon("kaktus", [](PixelCanvas& r) {
-            int rs[6][3] = {{8,2,1},{7,4,3},{6,6,5},{5,8,7},{5,10,7},{6,12,5}};
-            for (auto& row : rs) r.Rect(0x4aaa5a, row[0], row[1], row[2], 2);
-            r.Rect(0x2a7a3a,10,8,2,5); r.Rect(0xa8e8b0,6,6,1,5);
+            r.Disc(16, 18, 6.5f, 9.5f, 0x3b9648);
+            r.Disc(15, 17, 4.5f, 7.5f, 0x55bb5e);
+            r.Rect(0x286e34, 12, 10, 2, 16); r.Rect(0x286e34, 18, 10, 2, 16);
+            r.Disc(16, 7, 3.5f, 2.5f, 0xe8509a); r.Disc(16, 6, 1.8f, 1.5f, 0xf4d03f);
+            r.Rect(0xb8f0b8, 9, 14, 2, 1); r.Rect(0xb8f0b8, 22, 18, 2, 1);
         });
-        auto mkTool = [&](const std::string& id, int kind, uint32_t c1, uint32_t c2) {
-            MakeIcon(id, [=](PixelCanvas& r) {
-                if (kind == 2) {
-                    for (int k = 0; k < 9; ++k) { r.Rect(c1,5+k,10-k,2,2); r.Rect(c2,6+k,10-k,1,1); }
-                    r.Rect(0x7b4a22,3,12,2,2); r.Line(6,9,8,11,0xe8c27a); r.Line(5,10,9,10,0xe8c27a); r.Rect(0x7b4a22,2,13,2,2);
-                } else {
-                    r.Line(3,13,11,5,0x7b4a22); r.Line(4,13,12,5,0xa06a35);
-                    if (kind == 0) { r.Rect(c1,8,2,6,5); r.Rect(c2,8,2,6,1); r.Rect(c2,8,2,1,5); }
-                    else { r.Line(5,4,13,4,c1); r.Line(5,5,13,5,c1); r.Line(4,5,5,7,c1); r.Line(14,5,14,7,c1); r.Rect(c2,5,4,8,1); }
-                }
-            });
-        };
-        mkTool("kapak", 0, 0x9a9aa8, 0xd4d4e0);
-        mkTool("beliung", 1, 0x9a9aa8, 0xd4d4e0);
-        mkTool("pedang", 2, 0x9a9aa8, 0xd4d4e0);
-        mkTool("pedangB", 2, 0xc8d8f0, 0xffffff);
 
-        MakeIcon("obor", [](PixelCanvas& r) { r.Rect(0x8a5a2c,7,7,3,8); r.Rect(0xb07a40,7,7,1,8); r.Rect(0xff7a2a,6,2,5,5); r.Rect(0xffd24a,7,3,3,3); r.Rect(0xfff2a0,8,4,1,2); });
-        MakeIcon("api", [](PixelCanvas& r) { r.Rect(0x8a5a2c,2,11,12,3); r.Rect(0xb07a40,2,11,12,1); r.Rect(0x8a8898,1,13,3,2); r.Rect(0x8a8898,12,13,3,2); r.Rect(0xe8481c,6,4,5,7); r.Rect(0xff9a2a,7,6,3,5); r.Rect(0xffe27a,8,8,1,3); });
-        MakeIcon("tenda", [](PixelCanvas& r) {
-            for (int j = 0; j < 10; ++j) { int h = int(std::round(7.0f * (j + 1) / 10)); r.Rect(0xd65a4a, 8 - h, 3 + j, h, 1); r.Rect(0xa83e36, 8, 3 + j, h, 1); }
-            for (int j = 0; j < 5; ++j) { int h = int(std::round(3.0f * (j + 1) / 5)); r.Rect(0x2a1a22, 8 - h, 8 + j, h * 2, 1); }
+        // 1:1 Model-Matched Weapons & Tools!
+        // stillson_axe.glb -> charcoal steel head + bright cutting edge + wrapped mahogany shaft
+        MakeIcon("kapak", [](PixelCanvas& r) {
+            r.Line(6, 26, 23, 9, 0x5a3622, 3);
+            r.Line(7, 25, 22, 10, 0x8c5c36, 1);
+            r.Rect(0x3a2a24, 5, 24, 4, 4);
+            // Wide dark-gunmetal axe poll & flaring silver cutting blade forward!
+            for (int y = 4; y <= 16; ++y) {
+                int x0 = 17 - (y / 4);
+                int x1 = 26 + ((y > 6 && y < 14) ? 2 : 0);
+                r.Rect(0x463d3d, x0, y, x1 - x0 - 2, 1);
+                r.Rect(0x8e929c, x1 - 3, y, 2, 1);
+                r.Rect(0xd8dde8, x1 - 1, y, 2, 1);
+            }
+            r.Rect(0x6c6668, 17, 8, 6, 4);
         });
+        // pickaxe.glb -> curved iron/granite prongs + wood handle
+        MakeIcon("beliung", [](PixelCanvas& r) {
+            r.Line(6, 26, 23, 9, 0x6b4524, 3);
+            r.Line(7, 25, 22, 10, 0x9b6b3a, 1);
+            r.Line(10, 7, 24, 21, 0x86847e, 4);
+            r.Line(11, 6, 25, 20, 0xc2c0b8, 2);
+            r.Line(7, 9, 10, 7, 0xd8d8d0, 2);
+            r.Line(24, 21, 22, 24, 0xd8d8d0, 2);
+            r.Rect(0xd6d6d0, 20, 8, 5, 5);
+        });
+        // autumn_sword.glb -> warm bronze/amber leaf blade + gold crossguard!
+        MakeIcon("pedang", [](PixelCanvas& r) {
+            r.Line(5, 27, 10, 22, 0x4c2a19, 3);
+            r.Rect(0xd99b44, 4, 25, 4, 4);
+            r.Line(7, 19, 13, 25, 0xc97b38, 3);
+            r.Line(10, 22, 26, 6, 0x964e2c, 4);
+            r.Line(11, 21, 27, 5, 0xd4844e, 2);
+            r.Line(12, 20, 27, 5, 0xf6c27a, 1);
+        });
+        // Knight Blue-Steel Broadsword
+        MakeIcon("pedangB", [](PixelCanvas& r) {
+            r.Line(5, 27, 10, 22, 0x263244, 3);
+            r.Rect(0xe8c448, 4, 25, 4, 4);
+            r.Line(7, 19, 13, 25, 0xd8a836, 3);
+            r.Line(10, 22, 26, 6, 0x6c88ac, 4);
+            r.Line(11, 21, 27, 5, 0xb8d4f2, 2);
+            r.Line(12, 20, 27, 5, 0xffffff, 1);
+        });
+
+        MakeIcon("obor", [](PixelCanvas& r) {
+            r.Rect(0x6e4420, 14, 14, 5, 15); r.Rect(0xa06a35, 14, 14, 2, 15);
+            r.Rect(0x3a261c, 13, 12, 7, 3);
+            r.Disc(16.0f, 8.5f, 5.0f, 5.5f, 0xff6b22);
+            r.Disc(16.0f, 9.0f, 3.4f, 4.0f, 0xffc236);
+            r.Disc(16.0f, 9.5f, 1.8f, 2.2f, 0xfff6a8);
+        });
+        MakeIcon("api", [](PixelCanvas& r) {
+            r.Line(5, 26, 26, 22, 0x6b4220, 3);
+            r.Line(6, 22, 26, 27, 0x8b582c, 3);
+            r.Disc(6, 26, 2.5f, 2.0f, 0x7f7d8c); r.Disc(26, 26, 2.5f, 2.0f, 0x7f7d8c);
+            r.Disc(16.0f, 15.0f, 6.0f, 8.5f, 0xe8481c);
+            r.Disc(16.0f, 17.0f, 4.0f, 6.0f, 0xff9a2a);
+            r.Disc(16.0f, 19.0f, 2.0f, 3.5f, 0xffeb7a);
+        });
+        // tenda_camping_25m -> Khaki-Olive & Tan Dome Expedition Tent with arched black doorway!
+        MakeIcon("tenda", [](PixelCanvas& r) {
+            for (int j = 0; j < 18; ++j) {
+                float u = j / 17.0f;
+                int hw = int(std::round(13.0f * std::sqrt(std::max(0.12f, 1.0f - (1.0f - u) * (1.0f - u)))));
+                r.Rect(0x9a7536, 16 - hw, 8 + j, hw, 1);
+                r.Rect(0x6e5424, 16, 8 + j, hw, 1);
+            }
+            r.Rect(0xc9964e, 10, 9, 12, 3);
+            // Cross dome fiberglass poles
+            r.Line(4, 25, 26, 8, 0x26262a, 1);
+            r.Line(27, 25, 6, 8, 0x26262a, 1);
+            // Open dark arch entrance
+            for (int j = 0; j < 10; ++j) {
+                int hw = 2 + (j * 4) / 10;
+                r.Rect(0x21181c, 16 - hw, 16 + j, hw * 2, 1);
+            }
+        });
+        // Remodeled Boat -> Sleek Marine White/Navy/Teak Cabin Cruiser + windshield & mast!
         MakeIcon("perahu", [](PixelCanvas& r) {
-            r.Rect(0x7b4a22,8,2,1,8);
-            for (int j = 0; j < 5; ++j) r.Rect(0xf2efe9,9,3+j,1+j,1);
-            r.Rect(0xa9713a,2,10,12,2); r.Rect(0xc98b4b,2,10,12,1); r.Rect(0x6e4420,3,12,10,1); r.Rect(0xa9713a,1,9,2,1); r.Rect(0xa9713a,13,9,2,1);
+            // Mast & Nav lantern
+            r.Rect(0xa9723c, 21, 5, 2, 12);
+            r.Rect(0xffe990, 20, 4, 4, 2);
+            // Cabin: white walls, blue windshield, red roof & stack
+            r.Rect(0x2e2e36, 7, 9, 3, 5);
+            r.Rect(0xa8402c, 6, 13, 12, 2);
+            r.Rect(0xe8e2cc, 7, 15, 10, 5);
+            r.Rect(0x7ac4ea, 13, 15, 4, 3);
+            // Hull: cream upper gunwale, navy-teal stripe, red keel bottom
+            for (int row = 0; row < 7; ++row) {
+                int x0 = 3 + row, x1 = 29 - row;
+                uint32_t c = (row == 0) ? 0xc89a64 : (row < 3) ? 0x3b7290 : (row == 3 ? 0xe8e2cc : 0x7a2c24);
+                r.Rect(c, x0, 20 + row, x1 - x0, 1);
+            }
         });
         MakeIcon("meja_kerja", [](PixelCanvas& r) {
-            r.Rect(0x6e4420, 2, 2, 12, 12);
-            r.Rect(0xc88d4e, 3, 3, 10, 4);
-            r.Rect(0x4b2c14, 4, 4, 2, 1); r.Rect(0x4b2c14, 7, 4, 2, 1); r.Rect(0x4b2c14, 10, 4, 2, 1);
-            r.Rect(0x9a6432, 3, 7, 10, 6);
-            r.Rect(0x6e4420, 7, 7, 2, 6);
-            r.Rect(0xc8cbd6, 4, 9, 2, 3); r.Rect(0xc8cbd6, 10, 8, 2, 2);
+            r.Rect(0x523117, 4, 4, 24, 24);
+            r.Rect(0xc88d4e, 6, 6, 20, 8);
+            for (int i = 0; i < 3; ++i) r.Rect(0x4b2c14, 8 + i * 6, 8, 4, 2);
+            r.Rect(0x9a6432, 6, 14, 20, 12);
+            r.Rect(0x523117, 15, 14, 2, 12);
+            r.Rect(0xc8cbd6, 9, 17, 4, 6); r.Rect(0xc8cbd6, 20, 16, 4, 4);
         });
+        // knight_armor -> blackened forged iron plate & steel highlights!
         MakeIcon("helm_besi", [](PixelCanvas& r) {
-            r.Rect(0xc8ccd6, 4, 3, 8, 9); r.Rect(0xeef2fa, 5, 4, 6, 3);
-            r.Rect(0xd4a43a, 7, 2, 2, 7); r.Rect(0x1f222a, 5, 7, 6, 2);
-            r.Rect(0x8c92a0, 4, 9, 2, 4); r.Rect(0x8c92a0, 10, 9, 2, 4);
+            r.Disc(16, 15, 9, 10, 0x3a383a);
+            r.Disc(15, 13, 7, 6, 0x6c6e76);
+            r.Rect(0x9ea2ad, 14, 5, 4, 14);
+            r.Rect(0x161418, 9, 14, 14, 3);
+            r.Rect(0x54545c, 7, 17, 4, 9); r.Rect(0x54545c, 21, 17, 4, 9);
+            r.Rect(0xc6983c, 15, 6, 2, 9);
         });
         MakeIcon("baju_besi", [](PixelCanvas& r) {
-            r.Rect(0xc8ccd6, 3, 3, 10, 10); r.Rect(0x7c8290, 6, 3, 4, 2);
-            r.Rect(0xeef2fa, 4, 4, 8, 3); r.Rect(0xd4a43a, 5, 9, 6, 2);
-            r.Rect(0x9a9fad, 2, 4, 2, 5); r.Rect(0x9a9fad, 12, 4, 2, 5);
+            r.Rect(0x3a383a, 6, 6, 20, 20);
+            r.Rect(0x5a5b62, 8, 8, 16, 8);
+            r.Rect(0x8c8f98, 9, 8, 14, 3);
+            r.Rect(0x201d20, 13, 6, 6, 4);
+            r.Rect(0x6c6e76, 4, 7, 4, 10); r.Rect(0x6c6e76, 24, 7, 4, 10);
+            r.Rect(0xc6983c, 8, 20, 16, 3);
         });
         MakeIcon("celana_besi", [](PixelCanvas& r) {
-            r.Rect(0xd4a43a, 3, 2, 10, 2);
-            r.Rect(0xc8ccd6, 3, 4, 4, 10); r.Rect(0xc8ccd6, 9, 4, 4, 10);
-            r.Rect(0x9298a8, 7, 4, 2, 3); r.Rect(0xeef2fa, 4, 8, 2, 2); r.Rect(0xeef2fa, 10, 8, 2, 2);
+            r.Rect(0xc6983c, 7, 5, 18, 4);
+            r.Rect(0x3a383a, 7, 9, 8, 19); r.Rect(0x3a383a, 17, 9, 8, 19);
+            r.Rect(0x6c6e76, 9, 11, 5, 14); r.Rect(0x6c6e76, 19, 11, 5, 14);
+            r.Rect(0x9ea2ad, 10, 17, 4, 4); r.Rect(0x9ea2ad, 20, 17, 4, 4);
         });
         MakeIcon("sepatu_besi", [](PixelCanvas& r) {
-            r.Rect(0xb8becb, 2, 7, 4, 6); r.Rect(0xb8becb, 10, 7, 4, 6);
-            r.Rect(0xe4e8f2, 2, 11, 5, 2); r.Rect(0xe4e8f2, 9, 11, 5, 2);
-            r.Rect(0xd4a43a, 3, 7, 2, 2); r.Rect(0xd4a43a, 11, 7, 2, 2);
+            r.Rect(0x3a383a, 4, 13, 9, 14); r.Rect(0x3a383a, 19, 13, 9, 14);
+            r.Rect(0x6c6e76, 4, 22, 11, 5); r.Rect(0x6c6e76, 17, 22, 11, 5);
+            r.Rect(0x9ea2ad, 6, 14, 4, 5); r.Rect(0x9ea2ad, 21, 14, 4, 5);
+            r.Rect(0xc6983c, 5, 13, 7, 2); r.Rect(0xc6983c, 20, 13, 7, 2);
         });
         MakeArt("slot_helm", {"..xxxx..",".xxxxxx.","xxxxxxxx","xx....xx","xx....xx"}, 0x7a7670);
         MakeArt("slot_baju", {"xx....xx","xxxxxxxx","xxxxxxxx",".xxxxxx.",".xxxxxx.",".xxxxxx."}, 0x7a7670);
@@ -862,30 +994,34 @@ private:
         MakeArt("gelas", {".xxxxxx..",".xaaaaxxx",".xaabbxax",".xaabbxax",".xaaaaxxx",".xaaaax..","..xxxx..."}, 0xdcdcd6, 0xffffff, 0xe9e9e4);
         MakeArt("gelasA", {"xxxxxxx","xhwwwwx","xhwwwwx",".xwwwx.",".xwwwx.",".xxxxx."}, 0xcfe6f2, 0xffffff, 0x4aa3f0);
 
-        auto mkRod = [&](const std::string& id, uint32_t c, uint32_t gCol) {
+        // fishing_rod.glb -> charcoal-graphite shaft, crimson handle, silver reel & dangling bobber!
+        auto mkRod = [&](const std::string& id, uint32_t shaft, uint32_t trim) {
             MakeIcon(id, [=](PixelCanvas& r) {
-                for (int i = 0; i < 11; ++i) r.Rect(i < 4 ? 0xc98b4b : c, 3 + i, 13 - i);
-                r.Rect(0x2a2a30,2,13,2,2); r.Rect(gCol,4,9,3,3); r.Rect(0xdddddd,5,10);
-                for (int j = 2; j < 11; ++j) r.Rect(0xe8e8e8, 14, j);
-                r.Rect(0xe23a3a,13,10,3,2);
+                r.Line(5, 27, 26, 6, shaft, 2);
+                r.Line(5, 27, 11, 21, 0x8f2222, 3);
+                r.Disc(10, 19, 3.0f, 3.0f, 0xd6dce2);
+                r.Rect(trim, 10, 19, 2, 2);
+                r.Line(26, 6, 26, 21, 0xe8eef4, 1);
+                r.Disc(26, 23, 2.5f, 2.5f, 0xe23a3a);
+                r.Rect(0xf8f8f8, 25, 23, 2, 2);
             });
         };
-        mkRod("pancing1", 0xc9a24a, 0x3a8a3a);
-        mkRod("pancing2", 0x4a6a9a, 0x1f8a3a);
-        mkRod("pancing3", 0x44444c, 0xd4a017);
+        mkRod("pancing1", 0xb88b42, 0x3a8a3a);
+        mkRod("pancing2", 0x485870, 0x4aa3f0);
+        mkRod("pancing3", 0x2b2e34, 0xf2c23a);
 
         auto mkFish = [&](const std::string& id, uint32_t a, uint32_t b, uint32_t c, bool sh, bool gr, bool stripe) {
             MakeIcon(id, [=](PixelCanvas& r) {
-                for (int j = -3; j <= 3; ++j) {
-                    int w = int(std::round(std::sqrt(std::max(0.0f, 1.0f - (j / 3.6f) * (j / 3.6f))) * (sh ? 6.0f : 5.0f)));
-                    r.Rect(j < -1 ? a : j < 1 ? b : c, 8 - w + 1, 8 + j, w * 2, 1);
+                for (int j = -6; j <= 6; ++j) {
+                    int w = int(std::round(std::sqrt(std::max(0.0f, 1.0f - (j / 6.8f) * (j / 6.8f))) * (sh ? 11.5f : 9.5f)));
+                    r.Rect(j < -2 ? a : j < 2 ? b : c, 17 - w, 16 + j, w * 2, 1);
                 }
-                r.Rect(a,1,4,2,3); r.Rect(a,1,9,2,3); r.Rect(a,3,7,2,2);
-                r.Rect(a, sh ? 7 : 6, sh ? 2 : 4, 3, 2);
-                if (gr) for (int i = 5; i < 13; i += 3) r.Rect(0x2a140a, i, 5, 1, 7);
-                r.Rect(gr ? 0xe8d0a0 : 0xffffff, 12, 6, 2, 2); r.Rect(0x111111, 13, 6);
-                if (stripe) for (int i = 4; i < 13; ++i) r.Rect(0x3a3420, i, 7);
-                if (gr) r.Rect(0x6b4423, 0, 8, 16, 1);
+                r.Rect(a, 2, 9, 4, 6); r.Rect(a, 2, 17, 4, 6); r.Rect(a, 6, 13, 3, 6);
+                r.Rect(a, sh ? 14 : 12, sh ? 5 : 8, 5, 4);
+                if (gr) for (int i = 10; i < 25; i += 5) r.Rect(0x2a140a, i, 10, 2, 13);
+                r.Rect(gr ? 0xe8d0a0 : 0xffffff, 23, 13, 3, 3); r.Rect(0x111111, 24, 13, 2, 2);
+                if (stripe) for (int i = 8; i < 26; ++i) r.Rect(0x3a3420, i, 14, 1, 2);
+                if (gr) r.Rect(0x6b4423, 1, 15, 30, 2);
             });
         };
         for (const auto& f : GameData::Get().fish) {

@@ -18,7 +18,7 @@ struct SettingsData {
 
 struct WorldEntry {
     std::string id, name, playerName = "Boy";
-    int day = 1, diff = 1, gender = 0;
+    int day = 1, diff = 1, gender = 0, mode = 0; // mode: 0 = Survival, 1 = Kreatif
     int64_t timestamp = 0;
 };
 
@@ -29,7 +29,7 @@ struct WorldSave {
     uint32_t seed = 1;
     float px = 0, pz = 0, hp = 100, hu = 100, th = 100;
     float T = 0.05f;
-    int day = 1, hd = -1, diff = 1, dc = 1, wc = 1, gender = 0;
+    int day = 1, hd = -1, diff = 1, dc = 1, wc = 1, gender = 0, mode = 0;
     std::string playerName = "Boy";
     float spX = 0, spZ = 0;
     bool hasBed = false;
@@ -170,6 +170,7 @@ inline std::vector<WorldEntry> LoadIndex() {
             w.diff = static_cast<int>(std::strtol(parts[4].c_str(), nullptr, 10));
             w.timestamp = std::strtoll(parts[5].c_str(), nullptr, 10);
             if (parts.size() >= 7) w.gender = std::max(0, std::min(1, static_cast<int>(std::strtol(parts[6].c_str(), nullptr, 10))));
+            if (parts.size() >= 8) w.mode = std::max(0, std::min(1, static_cast<int>(std::strtol(parts[7].c_str(), nullptr, 10))));
             out.push_back(w);
         }
     }
@@ -187,7 +188,7 @@ inline void SaveIndex(const std::vector<WorldEntry>& list) {
     for (const auto& w : list) {
         out += CleanPipe(w.id) + "|" + CleanPipe(w.name) + "|" + CleanPipe(w.playerName) + "|" +
                std::to_string(w.day) + "|" + std::to_string(w.diff) + "|" + std::to_string(w.timestamp) + "|" +
-               std::to_string(w.gender) + "\n";
+               std::to_string(w.gender) + "|" + std::to_string(w.mode) + "\n";
     }
     WriteText(BaseDir() + "/lb_worlds.dat", out);
 }
@@ -196,9 +197,9 @@ inline bool SaveWorld(const std::string& id, const WorldSave& d) {
     std::string out;
     char buf[512];
     std::snprintf(buf, sizeof(buf),
-        "seed=%u\np=%.3f,%.3f,%.2f,%.2f,%.2f\nT=%.5f\nday=%d\nhd=%d\ndiff=%d\ndc=%d\nwc=%d\ngender=%d\n"
+        "seed=%u\np=%.3f,%.3f,%.2f,%.2f,%.2f\nT=%.5f\nday=%d\nhd=%d\ndiff=%d\ndc=%d\nwc=%d\ngender=%d\nmode=%d\n"
         "sp=%.3f,%.3f\nbed=%d,%.3f,%.3f\nq=%.2f,%.2f,%.3f\nwx=%.4f,%.4f,%.4f,%.4f,%.4f\n",
-        d.seed, d.px, d.pz, d.hp, d.hu, d.th, d.T, d.day, d.hd, d.diff, d.dc, d.wc, d.gender,
+        d.seed, d.px, d.pz, d.hp, d.hu, d.th, d.T, d.day, d.hd, d.diff, d.dc, d.wc, d.gender, d.mode,
         d.spX, d.spZ, d.hasBed ? 1 : 0, d.bdX, d.bdZ, d.st, d.tp, d.wet,
         d.wx[0], d.wx[1], d.wx[2], d.wx[3], d.wx[4]);
     out += buf;
@@ -247,6 +248,7 @@ inline bool LoadWorld(const std::string& id, WorldSave& d) {
         else if (k == "dc") d.dc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "wc") d.wc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "gender") d.gender = std::max(0, std::min(1, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
+        else if (k == "mode") d.mode = std::max(0, std::min(1, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
         else if (k == "n") d.playerName = v;
         else if (k == "sp") std::sscanf(v.c_str(), "%f,%f", &d.spX, &d.spZ);
         else if (k == "bed") { int b = 0; std::sscanf(v.c_str(), "%d,%f,%f", &b, &d.bdX, &d.bdZ); d.hasBed = (b != 0); }
