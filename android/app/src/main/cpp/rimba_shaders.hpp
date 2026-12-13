@@ -1,6 +1,10 @@
 #pragma once
 #include "rimba_math.hpp"
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#ifndef GL_TEXTURE_EXTERNAL_OES
+#define GL_TEXTURE_EXTERNAL_OES 0x8D65
+#endif
 #include <android/log.h>
 #include <cstring>
 #include <string>
@@ -90,9 +94,17 @@ private:
 
 class ShaderBank {
 public:
-    GLShader terrain, object, skinnedObj, foliage, water, sky, overcast, flame, wake, splashDrop, unlit, shadow, skinnedShadow, ui;
+    GLShader terrain, object, skinnedObj, foliage, water, sky, overcast, flame, wake, splashDrop, unlit, shadow, skinnedShadow, ui, videoOES;
 
-    bool CompileAll() {
+    bool CompileCoreShaders() {
+        bool ok = ui.Compile(kUIVS, kUIFS, "UI");
+        if (!videoOES.Compile(kVideoOESVS, kVideoOESFS, "VideoOES3")) {
+            videoOES.Compile(kVideoOESVS100, kVideoOESFS100, "VideoOES2");
+        }
+        return ok;
+    }
+
+    bool CompileWorldShaders() {
         bool ok = true;
         ok &= shadow.Compile(kShadowVS, kShadowFS, "Shadow");
         ok &= skinnedShadow.Compile(kSkinnedShadowVS, kShadowFS, "SkinnedShadow");
@@ -107,14 +119,17 @@ public:
         ok &= wake.Compile(kWakeVS, kWakeFS, "Wake");
         ok &= splashDrop.Compile(kSplashDropVS, kSplashDropFS, "SplashDrop");
         ok &= unlit.Compile(kUnlitVS, kUnlitFS, "Unlit");
-        ok &= ui.Compile(kUIVS, kUIFS, "UI");
         return ok;
+    }
+
+    bool CompileAll() {
+        return CompileCoreShaders() && CompileWorldShaders();
     }
 
     void DestroyAll() {
         shadow.Destroy(); skinnedShadow.Destroy(); terrain.Destroy(); object.Destroy(); skinnedObj.Destroy(); foliage.Destroy();
         water.Destroy(); sky.Destroy(); overcast.Destroy(); flame.Destroy();
-        wake.Destroy(); splashDrop.Destroy(); unlit.Destroy(); ui.Destroy();
+        wake.Destroy(); splashDrop.Destroy(); unlit.Destroy(); ui.Destroy(); videoOES.Destroy();
     }
 
 private:
@@ -1152,6 +1167,63 @@ void main() {
     vec4 c = texture(u_tex, v_uv) * u_color;
     if (c.a < 0.005) discard;
     fragColor = c;
+}
+)";
+
+    static constexpr const char* kVideoOESVS = R"(#version 300 es
+precision highp float;
+layout(location=0) in vec2 a_pos;
+layout(location=1) in vec2 a_uv;
+uniform vec2 u_uvScale;
+uniform mat4 u_stMat;
+out vec2 v_uv;
+void main() {
+    vec2 ndc = vec2(a_pos.x * 2.0 - 1.0, 1.0 - a_pos.y * 2.0);
+    vec2 baseUv = vec2(a_uv.x, 1.0 - a_uv.y);
+    vec2 cov = (baseUv - 0.5) * u_uvScale + 0.5;
+    v_uv = (u_stMat * vec4(cov, 0.0, 1.0)).xy;
+    gl_Position = vec4(ndc, 0.0, 1.0);
+}
+)";
+
+    static constexpr const char* kVideoOESFS = R"(#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision mediump float;
+in vec2 v_uv;
+uniform samplerExternalOES u_tex;
+uniform float u_alpha;
+out vec4 fragColor;
+void main() {
+    vec4 c = texture(u_tex, v_uv);
+    fragColor = vec4(c.rgb, u_alpha);
+}
+)";
+
+    static constexpr const char* kVideoOESVS100 = R"(#version 100
+precision highp float;
+attribute vec2 a_pos;
+attribute vec2 a_uv;
+uniform vec2 u_uvScale;
+uniform mat4 u_stMat;
+varying vec2 v_uv;
+void main() {
+    vec2 ndc = vec2(a_pos.x * 2.0 - 1.0, 1.0 - a_pos.y * 2.0);
+    vec2 baseUv = vec2(a_uv.x, 1.0 - a_uv.y);
+    vec2 cov = (baseUv - 0.5) * u_uvScale + 0.5;
+    v_uv = (u_stMat * vec4(cov, 0.0, 1.0)).xy;
+    gl_Position = vec4(ndc, 0.0, 1.0);
+}
+)";
+
+    static constexpr const char* kVideoOESFS100 = R"(#version 100
+#extension GL_OES_EGL_image_external : require
+precision mediump float;
+varying vec2 v_uv;
+uniform samplerExternalOES u_tex;
+uniform float u_alpha;
+void main() {
+    vec4 c = texture2D(u_tex, v_uv);
+    gl_FragColor = vec4(c.rgb, u_alpha);
 }
 )";
 };

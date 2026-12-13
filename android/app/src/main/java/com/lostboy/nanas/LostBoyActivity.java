@@ -3,17 +3,22 @@ package com.lostboy.nanas;
 import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.text.InputType;
 import android.view.DisplayCutout;
+import android.view.Surface;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -29,6 +34,30 @@ public class LostBoyActivity extends NativeActivity {
 
     private static native void nativeOnTextResult(int tag, String value);
 
+    // Dual-slot hardware video decoder engine for zero-stutter intro sequence
+    private static final class VideoSlot {
+        int texId = 0;
+        SurfaceTexture st;
+        Surface surface;
+        MediaPlayer mp;
+        boolean prepared = false;
+        boolean pendingPlay = false;
+        boolean completed = false;
+        boolean hasFrame = false;
+        boolean looping = false;
+        boolean pausedByLifecycle = false;
+        volatile boolean frameDirty = false;
+        int width = 1280, height = 720;
+        int durationMs = 0;
+        int lastPosMs = 0;
+        int gen = 0;
+        float volume = 1.0f;
+        final float[] stMat = new float[16];
+    }
+
+    private final Object videoLock = new Object();
+    private final VideoSlot[] videoSlots = new VideoSlot[]{new VideoSlot(), new VideoSlot()};
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -39,6 +68,45 @@ public class LostBoyActivity extends NativeActivity {
             getWindow().setAttributes(lp);
         }
         applyImmersive();
+    }
+
+    @Override
+    protected void onPause() {
+        synchronized (videoLock) {
+            for (VideoSlot s : videoSlots) {
+                try {
+                    if (s.mp != null && s.prepared && s.mp.isPlaying()) {
+                        s.lastPosMs = s.mp.getCurrentPosition();
+                        s.mp.pause();
+                        s.pausedByLifecycle = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        synchronized (videoLock) {
+            for (VideoSlot s : videoSlots) {
+                try {
+                    if (s.mp != null && s.prepared && s.pausedByLifecycle) {
+                        s.pausedByLifecycle = false;
+                        s.mp.start();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        releaseAllVideos();
+        super.onDestroy();
     }
 
     @Override
@@ -56,6 +124,216 @@ public class LostBoyActivity extends NativeActivity {
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_FULLSCREEN);
+    }
+
+    // ---- Video JNI Bridge (called from C++ OpenGL render thread) ----
+
+    public void initVideoSlots(int tex0, int tex1) {
+        synchronized (videoLock) {
+            releaseAllVideosLocked();
+            int[] tids = new int[]{tex0, tex1};
+            for (int i = 0; i < 2; i++) {
+                final VideoSlot s = videoSlots[i];
+                s.texId = tids[i];
+                s.st = new SurfaceTexture(tids[i]);
+                s.st.setDefaultBufferSize(1280, 720);
+                s.st.setOnFrameAvailableListener(surfaceTexture -> {
+                    synchronized (videoLock) {
+                        s.frameDirty = true;
+                    }
+                });
+                s.surface = new Surface(s.st);
+                android.opengl.Matrix.setIdentityM(s.stMat, 0);
+            }
+        }
+    }
+
+    public void prepareVideoSlot(final int idx, final String assetName, final boolean loop) {
+        if (idx < 0 || idx > 1 || assetName == null) return;
+        synchronized (videoLock) {
+            final VideoSlot s = videoSlots[idx];
+            if (s.surface == null || !s.surface.isValid()) return;
+            final int gen = ++s.gen;
+            releasePlayerOnly(s);
+            s.prepared = false;
+            s.pendingPlay = false;
+            s.completed = false;
+            s.hasFrame = false;
+            s.frameDirty = false;
+            s.looping = loop;
+            s.pausedByLifecycle = false;
+            s.durationMs = 0;
+            s.lastPosMs = 0;
+
+            try {
+                MediaPlayer mp = new MediaPlayer();
+                mp.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build());
+                AssetFileDescriptor afd = getAssets().openFd(assetName);
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                afd.close();
+                mp.setSurface(s.surface);
+                mp.setLooping(loop);
+                mp.setOnPreparedListener(player -> {
+                    synchronized (videoLock) {
+                        if (s.gen != gen || s.mp != player) return;
+                        s.prepared = true;
+                        try {
+                            s.durationMs = Math.max(0, player.getDuration());
+                            int vw = player.getVideoWidth();
+                            int vh = player.getVideoHeight();
+                            if (vw > 0 && vh > 0) { s.width = vw; s.height = vh; }
+                            player.setVolume(s.volume, s.volume);
+                            if (s.pendingPlay) {
+                                s.pendingPlay = false;
+                                player.start();
+                            } else {
+                                // Decode initial keyframe cleanly while paused so preloaded transitions show frame 0 instantaneously
+                                player.seekTo(0);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+                mp.setOnCompletionListener(player -> {
+                    synchronized (videoLock) {
+                        if (s.gen != gen || s.mp != player) return;
+                        if (!s.looping) {
+                            s.completed = true;
+                            s.lastPosMs = s.durationMs;
+                        }
+                    }
+                });
+                mp.setOnErrorListener((player, what, extra) -> {
+                    synchronized (videoLock) {
+                        if (s.gen == gen && !s.looping) s.completed = true;
+                    }
+                    return true;
+                });
+                s.mp = mp;
+                mp.prepareAsync();
+            } catch (Throwable e) {
+                s.completed = !loop;
+            }
+        }
+    }
+
+    public void startVideoSlot(int idx, float volume) {
+        if (idx < 0 || idx > 1) return;
+        synchronized (videoLock) {
+            VideoSlot s = videoSlots[idx];
+            s.volume = Math.max(0f, Math.min(1f, volume));
+            s.completed = false;
+            if (s.mp != null && s.prepared) {
+                try {
+                    s.mp.setVolume(s.volume, s.volume);
+                    if (!s.mp.isPlaying()) s.mp.start();
+                    s.pendingPlay = false;
+                } catch (Throwable ignored) {
+                }
+            } else if (s.mp != null) {
+                s.pendingPlay = true;
+            }
+        }
+    }
+
+    public void setVideoSlotVolume(int idx, float volume) {
+        if (idx < 0 || idx > 1) return;
+        synchronized (videoLock) {
+            VideoSlot s = videoSlots[idx];
+            s.volume = Math.max(0f, Math.min(1f, volume));
+            if (s.mp != null && s.prepared) {
+                try { s.mp.setVolume(s.volume, s.volume); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    public void stopVideoSlot(int idx) {
+        if (idx < 0 || idx > 1) return;
+        synchronized (videoLock) {
+            VideoSlot s = videoSlots[idx];
+            s.gen++;
+            releasePlayerOnly(s);
+            s.prepared = false;
+            s.pendingPlay = false;
+            s.completed = false;
+            s.hasFrame = false;
+            s.frameDirty = false;
+            s.pausedByLifecycle = false;
+        }
+    }
+
+    public void releaseAllVideos() {
+        synchronized (videoLock) {
+            releaseAllVideosLocked();
+        }
+    }
+
+    // Must run on OpenGL render thread! Updates SurfaceTextures & returns transforms + slot status.
+    // outInfo layout per slot (6 ints * 2 = 12): [hasFrame, prepared, completed, posMs, durMs, vidW, ... wait 6: vidH packed? Use 12 ints]
+    public void updateVideoFrames(float[] outStMat0, float[] outStMat1, int[] outInfo) {
+        for (int i = 0; i < 2; i++) {
+            SurfaceTexture stToUpdate = null;
+            VideoSlot s = videoSlots[i];
+            synchronized (videoLock) {
+                if (s.st != null && s.frameDirty) {
+                    s.frameDirty = false;
+                    stToUpdate = s.st;
+                }
+            }
+            if (stToUpdate != null) {
+                try {
+                    stToUpdate.updateTexImage();
+                    stToUpdate.getTransformMatrix(s.stMat);
+                    synchronized (videoLock) { s.hasFrame = true; }
+                } catch (Throwable ignored) {
+                }
+            }
+            synchronized (videoLock) {
+                float[] dst = (i == 0) ? outStMat0 : outStMat1;
+                if (dst != null && dst.length >= 16) {
+                    System.arraycopy(s.stMat, 0, dst, 0, 16);
+                }
+                if (s.mp != null && s.prepared) {
+                    try {
+                        if (s.mp.isPlaying()) s.lastPosMs = Math.max(0, s.mp.getCurrentPosition());
+                    } catch (Throwable ignored) {
+                    }
+                }
+                int base = i * 6;
+                if (outInfo != null && outInfo.length >= base + 6) {
+                    outInfo[base + 0] = s.hasFrame ? 1 : 0;
+                    outInfo[base + 1] = s.prepared ? 1 : 0;
+                    outInfo[base + 2] = s.completed ? 1 : 0;
+                    outInfo[base + 3] = s.lastPosMs;
+                    outInfo[base + 4] = s.durationMs;
+                    outInfo[base + 5] = (s.width << 16) | (s.height & 0xFFFF);
+                }
+            }
+        }
+    }
+
+    private void releasePlayerOnly(VideoSlot s) {
+        if (s.mp != null) {
+            try { if (s.mp.isPlaying()) s.mp.stop(); } catch (Throwable ignored) {}
+            try { s.mp.reset(); } catch (Throwable ignored) {}
+            try { s.mp.release(); } catch (Throwable ignored) {}
+            s.mp = null;
+        }
+    }
+
+    private void releaseAllVideosLocked() {
+        for (VideoSlot s : videoSlots) {
+            s.gen++;
+            releasePlayerOnly(s);
+            if (s.surface != null) { try { s.surface.release(); } catch (Throwable ignored) {} s.surface = null; }
+            if (s.st != null) { try { s.st.release(); } catch (Throwable ignored) {} s.st = null; }
+            s.prepared = false; s.pendingPlay = false; s.completed = false;
+            s.hasFrame = false; s.frameDirty = false; s.pausedByLifecycle = false;
+            s.texId = 0;
+        }
     }
 
     public void vibrateMs(int ms) {
@@ -117,8 +395,6 @@ public class LostBoyActivity extends NativeActivity {
         runOnUiThread(this::finish);
     }
 
-    // Renders 1024x512 RGBA8888 crisp sans-serif glyph atlas (16x8 grid of 64x64 cells)
-    // metricsOut has length GLYPHS.length() * 6: u0, v0, u1, v1, advancePx, baselineRatio
     public byte[] buildFontAtlas(float[] metricsOut) {
         final int W = 1024, H = 512, CELL = 64, COLS = 16;
         Bitmap bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
@@ -130,10 +406,7 @@ public class LostBoyActivity extends NativeActivity {
         p.setTextSize(38f);
         p.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
 
-        Paint.FontMetrics fm = p.getFontMetrics();
-        float lineH = fm.descent - fm.ascent;
         float baselineInCell = 46f;
-
         int n = GLYPHS.length();
         for (int i = 0; i < n; i++) {
             String ch = GLYPHS.substring(i, i + 1);

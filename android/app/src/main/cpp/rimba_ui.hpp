@@ -137,6 +137,8 @@ public:
     std::function<void()> cfmYes, cfmNo;
     std::string feedMsg;
     float feedTimer = 0, dmgAlpha = 0, sleepFade = 0;
+    float introCurtainAlpha = 0.0f;
+    Vec3 introCurtainRgb{0.992f, 0.984f, 0.933f};
     int fpsDisplay = 60, fpsCounter = 0;
     float fpsTimer = 0;
     bool hudSpyglass = false;
@@ -236,6 +238,7 @@ public:
     void Tick(float dt, float unscaledDt) {
         if (feedTimer > 0) feedTimer = std::max(0.0f, feedTimer - dt);
         if (dmgAlpha > 0) dmgAlpha = std::max(0.0f, dmgAlpha - dt * 2.5f);
+        if (introCurtainAlpha > 0) introCurtainAlpha = std::max(0.0f, introCurtainAlpha - unscaledDt / 0.30f);
         auto dec = [&](float& v) { if (v > 0.0f) v = std::max(0.0f, v - unscaledDt); };
         dec(actFlashT); dec(jmpFlashT); dec(runFlashT); dec(sitFlashT); dec(snkFlashT); dec(handFlashT); dec(btnFlashT);
         fpsTimer += unscaledDt;
@@ -374,6 +377,51 @@ public:
         else if (r == R_CAM) RefreshCamPointers();
     }
 
+    GLuint QuadVAO() const { return quadVao; }
+
+    void RenderIntroOverlay(const ShaderBank& sh, const TextureBank& tx,
+                            bool showLoadingCorner, float timeNow,
+                            bool showPressPrompt, float pressAlpha,
+                            const Vec4& curtainCol) const {
+        if (!quadVao || !sh.ui.prog) return;
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(sh.ui.prog);
+        sh.ui.SetV2("u_screen", virtW, virtH);
+        glBindVertexArray(quadVao);
+
+        if (showLoadingCorner && tx.circleSoft && tx.white) {
+            float rx = virtW - safeR - 138.0f, ry = virtH - safeB - 34.0f;
+            float pulse = 0.55f + 0.45f * std::sin(timeNow * 5.2f);
+            DrawRect(sh, tx.rounded, rx, ry, 122.0f, 24.0f, {0.03f, 0.06f, 0.11f, 0.52f});
+            DrawRect(sh, tx.circleSoft, rx + 7.0f, ry + 5.0f, 14.0f, 14.0f, {0.42f, 0.88f, 1.0f, 0.35f + 0.55f * pulse});
+            DrawRect(sh, tx.circle, rx + 10.5f, ry + 8.5f, 7.0f, 7.0f, {0.72f, 0.96f, 1.0f, 0.65f + 0.35f * pulse});
+            DrawText(sh, tx, "Memuat aset...", rx + 26.0f, ry + 5.5f, 10.8f, {0.92f, 0.96f, 1.0f, 0.88f});
+        }
+
+        if (showPressPrompt && pressAlpha > 0.01f && tx.white) {
+            float pulse = 0.72f + 0.28f * std::sin(timeNow * 2.8f);
+            float a = Clamp01(pressAlpha) * pulse;
+            float cy = virtH - safeB - 58.0f;
+            float cx = virtW * 0.5f;
+            float barW = 280.0f;
+            DrawRect(sh, tx.rounded, cx - barW * 0.5f, cy - 10.0f, barW, 42.0f, {0.04f, 0.07f, 0.12f, 0.34f * Clamp01(pressAlpha)});
+            DrawRect(sh, tx.white, cx - 108.0f, cy - 9.0f, 216.0f, 1.4f, {0.96f, 0.86f, 0.58f, 0.55f * a});
+            DrawRect(sh, tx.white, cx - 108.0f, cy + 30.0f, 216.0f, 1.4f, {0.96f, 0.86f, 0.58f, 0.55f * a});
+            DrawText(sh, tx, "PRESS TO PLAY", cx, cy - 2.0f, 15.5f, {1.0f, 0.95f, 0.80f, a}, 1);
+            DrawText(sh, tx, "Ketuk layar atau tekan tombol apa saja", cx, cy + 16.5f, 9.6f, {0.92f, 0.96f, 0.99f, 0.82f * a}, 1);
+        }
+
+        if (curtainCol.w > 0.005f && tx.white) {
+            DrawRect(sh, tx.white, 0, 0, virtW, virtH, curtainCol);
+        }
+
+        glBindVertexArray(0);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+    }
+
     // ---- Rendering ---------------------------------------------------
     void Render(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps, const SettingsData& S,
                 const Inventory& inv, const Boats& boats, const FishingSystem& fishing,
@@ -432,6 +480,10 @@ public:
         else if (screen == Screen::Map) RenderMap(sh, tx, ps, world, bedSpawn, hasBed);
 
         if (cfmOpen) RenderConfirm(sh, tx);
+        if (introCurtainAlpha > 0.005f && tx.white) {
+            DrawRect(sh, tx.white, 0, 0, virtW, virtH,
+                     {introCurtainRgb.x, introCurtainRgb.y, introCurtainRgb.z, Clamp01(introCurtainAlpha)});
+        }
 
         glBindVertexArray(0);
         glDisable(GL_BLEND);

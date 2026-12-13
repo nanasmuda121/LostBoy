@@ -55,9 +55,13 @@ jobs:
           name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Realistic Boat Helm Captain Pose & Chair: added 3D Captain's pedestal helm seat, footrest, and console alignment; seated captain animation with real-time 2-bone IK gripping & turning the steering wheel + boat deck floor height & 1P/3P camera alignment
-            - Green Button Active & Press Feedback: active Run & Sneak/Dive buttons highlight bright emerald green, and Jump/Attack/Interact/menu buttons flash bright green on click/press inside the Genshin Impact medallions
-            - Genshin Impact Inspired HUD Buttons & Menus, Man & Woman 3D Rigs, Winged-Sword Title Logo, Campfire Icons, World Map (`peta`), Over-the-Shoulder Bow Camera & Sticky Arrows
+            - 4-State Full-Screen Video Intro Sequence with Active Audio & Seamless Preloading:
+              1. `SPLASH` (`intro_splash.mp4`, 5s, tap/key skip with 0.25s fade-out)
+              2. `LOADING` (`intro_loading.mp4`, 14s underwater flip + background chunked asset preload + 0.15s water surface crossfade)
+              3. `PRESS_TO_PLAY` (`intro_press.mp4`, 12s seamless loop + faded `"PRESS TO PLAY"` prompt, input-locked 0.3s fade-out on tap)
+              4. `ENTER_MAIN_MENU` (`intro_portal.mp4`, 12s portal transition + 0.3s golden-white flash into Main Menu + clean video disposal)
+            - Dual-slot hardware `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES`) aspect-fill cover renderer with `MediaPlayer` audio & preload buffering
+            - Captain's Helm Seat & 2-Bone IK Steering + Green Active/Press Feedback on Genshin HUD Buttons
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

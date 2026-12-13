@@ -23,13 +23,25 @@ public:
     bool ready = false;
     bool hiTreeTex = false;
 
-    void BuildAll(bool ultra = true) {
-        DestroyAll();
-        hiTreeTex = ultra;
+    void BuildCore() {
         uint32_t wPx = 0xFFFFFFFFu;
-        white = UploadRGBA(&wPx, 1, 1, false, false);
-        rounded = BakeRounded(64);
-        circle = BakeCircle(64);
+        if (!white) white = UploadRGBA(&wPx, 1, 1, false, false);
+        if (!rounded) rounded = BakeRounded(64);
+        if (!circle) circle = BakeCircle(64);
+        if (!circleSoft) circleSoft = BakeCircleSoft(64);
+    }
+
+    void BuildWorldTextures(bool ultra = true) {
+        BuildCore();
+        hiTreeTex = ultra;
+        auto del = [](GLuint& t) { if (t) { glDeleteTextures(1, &t); t = 0; } };
+        del(genshinCircle); del(genshinPill); del(grillGrad);
+        del(grass); del(rock); del(sand); del(snow); del(macro); del(water); del(plank);
+        del(barkTree); del(barkBirch); del(barkAutumn); del(barkPine);
+        del(leaf); del(needle); del(bushLeaf);
+        del(waterNormal); del(splashRing); del(rainSplash);
+        del(rainTex); del(snowTex); del(overcast); del(fireGlow); del(zSprite); del(craftTableTop);
+
         genshinCircle = BakeGenshinCircle(128);
         genshinPill = BakeGenshinPill(256, 64);
         grillGrad = BakeGrillGrad(128);
@@ -53,7 +65,6 @@ public:
         bushLeaf = BakeBushLeafTex(128);
 
         waterNormal = BakeWaterNormal(256);
-        circleSoft = BakeCircleSoft(64);
         splashRing = BakeSplashRing(64);
         rainSplash = BakeRainSplash(32);
         rainTex = BakeRainTex(16, 64);
@@ -65,6 +76,11 @@ public:
 
         BuildIcons();
         ready = true;
+    }
+
+    void BuildAll(bool ultra = true) {
+        DestroyAll();
+        BuildWorldTextures(ultra);
     }
 
     void SetTreeDetail(bool ultra) {

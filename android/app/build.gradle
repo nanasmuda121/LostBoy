@@ -57,6 +57,10 @@ android {
             res.srcDirs = ['src/main/res']
         }
     }
+
+    androidResources {
+        noCompress += ['mp4', 'bin']
+    }
 }
 
 dependencies {

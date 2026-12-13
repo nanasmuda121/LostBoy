@@ -5,6 +5,10 @@
 #include <jni.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#ifndef GL_TEXTURE_EXTERNAL_OES
+#define GL_TEXTURE_EXTERNAL_OES 0x8D65
+#endif
 
 #include "rimba_math.hpp"
 #include "rimba_data.hpp"
@@ -54,6 +58,29 @@ public:
     JNIEnv* env = nullptr;
     jclass actCls = nullptr;
     jmethodID midVib = nullptr, midSafe = nullptr, midPrompt = nullptr, midQuit = nullptr, midAtlas = nullptr;
+    jmethodID midVidInit = nullptr, midVidPrep = nullptr, midVidStart = nullptr, midVidVol = nullptr;
+    jmethodID midVidStop = nullptr, midVidRel = nullptr, midVidUpd = nullptr;
+
+    enum class IntroState { SPLASH, LOADING, PRESS_TO_PLAY, ENTER_MAIN_MENU, DONE };
+    IntroState introState = IntroState::SPLASH;
+    GLuint oesTex[2]{0, 0};
+    bool videoEngineReady = false;
+    bool assetsPreloaded = false;
+    int preloadStage = 0;
+    float introStateTime = 0.0f;
+    int activeVidSlot = 0, prevVidSlot = -1;
+    float crossfadeRem = 0.0f, crossfadeDur = 0.0f;
+    bool splashSkipping = false;
+    float splashSkipT = 0.0f;
+    bool loadingNextPreloaded = false, loadingHoldLastFrame = false;
+    bool pressNextPreloaded = false, pressInputLocked = false, pressExiting = false;
+    float pressExitT = 0.0f;
+    bool portalClearedPrev = false;
+
+    jfloatArray jVidSt0 = nullptr, jVidSt1 = nullptr;
+    jintArray jVidInfo = nullptr;
+    float vidStMat[2][16]{};
+    struct VidSlotInfo { bool hasFrame = false, prepared = false, completed = false; int posMs = 0, durMs = 0, w = 1280, h = 720; } vidInfo[2]{};
 
     EGLDisplay display = EGL_NO_DISPLAY;
     EGLSurface surface = EGL_NO_SURFACE;
@@ -119,8 +146,6 @@ public:
         playerName = (ps.gender == 1) ? "Woman" : "Man";
         audio.Init();
         audio.Set(settings.sfx, settings.music, settings.vol);
-        LoadQuaterniusClips();
-        entities.animBankPtr = &boy.bank;
 
         ui.editSettingsPtr = &settings;
         ui.editInvPtr = &inv;
@@ -141,8 +166,12 @@ public:
 
     void Shutdown() {
         if (started && settings.autoSave) SaveCurrentWorld();
+        ReleaseVideoEngine();
         audio.Shutdown();
         DestroyGL();
+        if (env && jVidSt0) { env->DeleteGlobalRef(jVidSt0); jVidSt0 = nullptr; }
+        if (env && jVidSt1) { env->DeleteGlobalRef(jVidSt1); jVidSt1 = nullptr; }
+        if (env && jVidInfo) { env->DeleteGlobalRef(jVidInfo); jVidInfo = nullptr; }
         if (env && actCls) { env->DeleteGlobalRef(actCls); actCls = nullptr; }
         if (app && app->activity && app->activity->vm && env) {
             app->activity->vm->DetachCurrentThread();
@@ -196,36 +225,25 @@ public:
         touchScaleY = (rawWinH > 0 && winH > 0) ? (float(winH) / float(rawWinH)) : 1.0f;
         eglSwapInterval(display, 1);
 
-        if (!shaders.CompileAll()) return false;
-        int gfxInit = Clamp(int(std::round(settings.gfx)), 0, 3);
-        textures.BuildAll(gfxInit >= 3);
-        LoadUIIconsAsset();
-        objMeshes.BuildAll();
-        water.Init();
-        boy.BuildMeshes();
-        fishing.InitMeshes();
-        entities.InitGL();
-        LoadCustomModelsAsset();
-        LoadPlayerModelsAsset();
-        LoadUserModelsAsset();
+        if (!shaders.CompileCoreShaders()) return false;
+        textures.BuildCore();
         ui.InitGL();
-        BuildShadowFBO(gfxInit >= 3 ? 1024 : 768);
-        BuildReflFBO(gfxInit >= 3 ? 512 : 384, gfxInit >= 3 ? 288 : 216);
         BakeNativeFontAtlas();
 
         int insets[4] = {0, 0, 0, 0};
         QuerySafeInsets(insets);
         ui.Resize(winW, winH, insets[0], insets[1], insets[2], insets[3]);
 
-        // Rebuild chunk VBOs if GL context recreated
-        for (auto& kv : world.chunks) {
-            BuildTerrainChunkMesh(kv.second.cx, kv.second.cz, seed, kv.second.mesh);
+        if (introState == IntroState::DONE) {
+            EnsureWorldAssetsLoaded();
+        } else {
+            InitVideoEngineForIntroState();
         }
-        if (world.chunks.empty()) world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
         return true;
     }
 
     void DestroyGL() {
+        ReleaseVideoEngine();
         ui.font.Destroy();
         ui.DestroyGL();
         entities.DestroyGL();
@@ -238,6 +256,8 @@ public:
         for (auto& kv : world.chunks) kv.second.mesh.Destroy();
         textures.DestroyAll();
         shaders.DestroyAll();
+        assetsPreloaded = false;
+        preloadStage = 0;
         if (shadowFbo) { glDeleteFramebuffers(1, &shadowFbo); shadowFbo = 0; }
         if (shadowTex) { glDeleteTextures(1, &shadowTex); shadowTex = 0; }
         hasShadowFbo = false;
@@ -256,6 +276,29 @@ public:
 
     int32_t HandleInput(AInputEvent* ev) {
         int type = AInputEvent_getType(ev);
+        if (introState != IntroState::DONE) {
+            if (type == AINPUT_EVENT_TYPE_KEY) {
+                int key = AKeyEvent_getKeyCode(ev);
+                int act = AKeyEvent_getAction(ev);
+                if (key == 24 || key == 25 || key == 164) return 0; // Allow hardware volume keys
+                if (key == AKEYCODE_BACK && act == AKEY_EVENT_ACTION_UP) {
+                    if (ui.ev.onQuit) ui.ev.onQuit();
+                    return 1;
+                }
+                if (act == AKEY_EVENT_ACTION_DOWN && key != AKEYCODE_BACK) {
+                    TriggerIntroInteraction();
+                }
+                return 1;
+            }
+            if (type == AINPUT_EVENT_TYPE_MOTION) {
+                int code = AMotionEvent_getAction(ev) & AMOTION_EVENT_ACTION_MASK;
+                if (code == AMOTION_EVENT_ACTION_DOWN || code == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+                    TriggerIntroInteraction();
+                }
+                return 1;
+            }
+            return 0;
+        }
         if (type == AINPUT_EVENT_TYPE_KEY) {
             int key = AKeyEvent_getKeyCode(ev);
             int act = AKeyEvent_getAction(ev);
@@ -299,6 +342,12 @@ public:
     void TickAndRender(float dt) {
         DrainPrompts();
         if (surface == EGL_NO_SURFACE) return;
+
+        if (introState != IntroState::DONE) {
+            StepAndRenderIntro(dt);
+            eglSwapBuffers(display, surface);
+            return;
+        }
 
         // Apply accumulated touch camera deltas
         if (ui.yawDelta != 0 || ui.pitchDelta != 0) {
@@ -381,6 +430,348 @@ private:
         midPrompt = env->GetMethodID(actCls, "showTextPrompt", "(ILjava/lang/String;Ljava/lang/String;)V");
         midQuit = env->GetMethodID(actCls, "quitApp", "()V");
         midAtlas = env->GetMethodID(actCls, "buildFontAtlas", "([F)[B");
+        midVidInit = env->GetMethodID(actCls, "initVideoSlots", "(II)V");
+        midVidPrep = env->GetMethodID(actCls, "prepareVideoSlot", "(ILjava/lang/String;Z)V");
+        midVidStart = env->GetMethodID(actCls, "startVideoSlot", "(IF)V");
+        midVidVol = env->GetMethodID(actCls, "setVideoSlotVolume", "(IF)V");
+        midVidStop = env->GetMethodID(actCls, "stopVideoSlot", "(I)V");
+        midVidRel = env->GetMethodID(actCls, "releaseAllVideos", "()V");
+        midVidUpd = env->GetMethodID(actCls, "updateVideoFrames", "([F[F[I)V");
+        jfloatArray s0 = env->NewFloatArray(16);
+        jfloatArray s1 = env->NewFloatArray(16);
+        jintArray inf = env->NewIntArray(12);
+        jVidSt0 = static_cast<jfloatArray>(env->NewGlobalRef(s0));
+        jVidSt1 = static_cast<jfloatArray>(env->NewGlobalRef(s1));
+        jVidInfo = static_cast<jintArray>(env->NewGlobalRef(inf));
+        env->DeleteLocalRef(s0); env->DeleteLocalRef(s1); env->DeleteLocalRef(inf);
+    }
+
+    float VidBaseVolume() const {
+        return settings.vol > 0.01f ? Clamp01(settings.vol) : 1.0f;
+    }
+
+    void PrepareVideo(int slot, const char* assetName, bool loop) {
+        if (!env || !midVidPrep) return;
+        jstring js = env->NewStringUTF(assetName);
+        env->CallVoidMethod(app->activity->clazz, midVidPrep, slot, js, jboolean(loop ? 1 : 0));
+        env->DeleteLocalRef(js);
+    }
+
+    void StartVideo(int slot, float vol) {
+        if (env && midVidStart) env->CallVoidMethod(app->activity->clazz, midVidStart, slot, vol);
+    }
+
+    void SetVideoVol(int slot, float vol) {
+        if (env && midVidVol) env->CallVoidMethod(app->activity->clazz, midVidVol, slot, Clamp01(vol));
+    }
+
+    void StopVideo(int slot) {
+        if (env && midVidStop) env->CallVoidMethod(app->activity->clazz, midVidStop, slot);
+    }
+
+    void ReleaseVideoEngine() {
+        if (env && midVidRel) env->CallVoidMethod(app->activity->clazz, midVidRel);
+        if (oesTex[0] || oesTex[1]) {
+            glDeleteTextures(2, oesTex);
+            oesTex[0] = oesTex[1] = 0;
+        }
+        videoEngineReady = false;
+    }
+
+    void PollVideoFrames() {
+        if (!videoEngineReady || !env || !midVidUpd) return;
+        env->CallVoidMethod(app->activity->clazz, midVidUpd, jVidSt0, jVidSt1, jVidInfo);
+        env->GetFloatArrayRegion(jVidSt0, 0, 16, vidStMat[0]);
+        env->GetFloatArrayRegion(jVidSt1, 0, 16, vidStMat[1]);
+        jint buf[12]{};
+        env->GetIntArrayRegion(jVidInfo, 0, 12, buf);
+        for (int i = 0; i < 2; ++i) {
+            int b = i * 6;
+            vidInfo[i].hasFrame = (buf[b + 0] != 0);
+            vidInfo[i].prepared = (buf[b + 1] != 0);
+            vidInfo[i].completed = (buf[b + 2] != 0);
+            vidInfo[i].posMs = buf[b + 3];
+            vidInfo[i].durMs = buf[b + 4];
+            int wh = buf[b + 5];
+            int w = (wh >> 16) & 0xFFFF, h = wh & 0xFFFF;
+            vidInfo[i].w = w > 0 ? w : 1280;
+            vidInfo[i].h = h > 0 ? h : 720;
+        }
+    }
+
+    void InitVideoEngineForIntroState() {
+        if (!env || !midVidInit) return;
+        if (!oesTex[0] && !oesTex[1]) {
+            glGenTextures(2, oesTex);
+            for (int i = 0; i < 2; ++i) {
+                glBindTexture(GL_TEXTURE_EXTERNAL_OES, oesTex[i]);
+                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            }
+            glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+        }
+        env->CallVoidMethod(app->activity->clazz, midVidInit, jint(oesTex[0]), jint(oesTex[1]));
+        videoEngineReady = true;
+        crossfadeRem = 0.0f; crossfadeDur = 0.0f; prevVidSlot = -1;
+
+        if (introState == IntroState::SPLASH) {
+            introStateTime = 0.0f;
+            splashSkipping = false; splashSkipT = 0.0f;
+            activeVidSlot = 0;
+            PrepareVideo(0, "intro_splash.mp4", false);
+            StartVideo(0, VidBaseVolume());
+            PrepareVideo(1, "intro_loading.mp4", false);
+        } else if (introState == IntroState::LOADING) {
+            introStateTime = 0.0f;
+            activeVidSlot = 1;
+            loadingNextPreloaded = false; loadingHoldLastFrame = false;
+            PrepareVideo(1, "intro_loading.mp4", false);
+            StartVideo(1, VidBaseVolume());
+        } else if (introState == IntroState::PRESS_TO_PLAY) {
+            introStateTime = 0.0f;
+            activeVidSlot = 0;
+            pressNextPreloaded = false; pressInputLocked = false; pressExiting = false;
+            PrepareVideo(0, "intro_press.mp4", true);
+            StartVideo(0, VidBaseVolume());
+        } else if (introState == IntroState::ENTER_MAIN_MENU) {
+            introStateTime = 0.0f;
+            activeVidSlot = 1;
+            portalClearedPrev = false;
+            PrepareVideo(1, "intro_portal.mp4", false);
+            StartVideo(1, VidBaseVolume());
+        }
+    }
+
+    bool StepIntroPreload() {
+        if (assetsPreloaded) return true;
+        int gfxInit = Clamp(int(std::round(settings.gfx)), 0, 3);
+        switch (preloadStage) {
+            case 0:
+                textures.BuildWorldTextures(gfxInit >= 3);
+                LoadUIIconsAsset();
+                break;
+            case 1:
+                objMeshes.BuildAll();
+                water.Init();
+                break;
+            case 2:
+                entities.InitGL();
+                LoadCustomModelsAsset();
+                break;
+            case 3:
+                LoadPlayerModelsAsset();
+                boy.BuildMeshes();
+                fishing.InitMeshes();
+                break;
+            case 4:
+                LoadQuaterniusClips();
+                entities.animBankPtr = &boy.bank;
+                LoadUserModelsAsset();
+                break;
+            case 5:
+                shaders.CompileWorldShaders();
+                BuildShadowFBO(gfxInit >= 3 ? 1024 : 768);
+                BuildReflFBO(gfxInit >= 3 ? 512 : 384, gfxInit >= 3 ? 288 : 216);
+                break;
+            case 6:
+            default:
+                for (auto& kv : world.chunks) BuildTerrainChunkMesh(kv.second.cx, kv.second.cz, seed, kv.second.mesh);
+                if (world.chunks.empty()) world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
+                assetsPreloaded = true;
+                break;
+        }
+        ++preloadStage;
+        return assetsPreloaded;
+    }
+
+    void EnsureWorldAssetsLoaded() {
+        while (!assetsPreloaded) StepIntroPreload();
+    }
+
+    void TriggerIntroInteraction() {
+        if (introState == IntroState::SPLASH) {
+            if (!splashSkipping) {
+                splashSkipping = true;
+                splashSkipT = 0.25f;
+            }
+        } else if (introState == IntroState::PRESS_TO_PLAY) {
+            if (!pressInputLocked && !pressExiting && crossfadeRem <= 0.0f) {
+                pressInputLocked = true;
+                pressExiting = true;
+                pressExitT = 0.30f;
+                audio.Play("ui");
+            }
+        }
+    }
+
+    void TransitionSplashToLoading() {
+        bool wasSkip = splashSkipping;
+        introState = IntroState::LOADING;
+        introStateTime = 0.0f;
+        splashSkipping = false;
+        loadingNextPreloaded = false;
+        loadingHoldLastFrame = false;
+        if (wasSkip) {
+            StopVideo(0);
+            prevVidSlot = -1;
+            crossfadeRem = 0.0f; crossfadeDur = 0.0f;
+        } else {
+            prevVidSlot = 0;
+            crossfadeDur = 0.12f; crossfadeRem = 0.12f;
+        }
+        activeVidSlot = 1;
+        StartVideo(1, VidBaseVolume());
+    }
+
+    void FinishIntroToMainMenu() {
+        introState = IntroState::DONE;
+        ReleaseVideoEngine();
+        EnsureWorldAssetsLoaded();
+        cachedHasWorlds = !SaveSys::LoadIndex().empty();
+        ui.screen = RimbaUI::Screen::MainMenu;
+        ui.introCurtainRgb = {0.992f, 0.984f, 0.933f};
+        ui.introCurtainAlpha = 1.0f;
+        // Prime initial Main Menu island camera & frame cleanly underneath the 0.3s golden-white flash fade-out
+        float a = simNow * 0.08f;
+        camPos = {ps.x + std::sin(a) * 22.0f, ps.y + 9.0f, ps.z + std::cos(a) * 22.0f};
+        camTarget = {ps.x, ps.y + 2.0f, ps.z};
+    }
+
+    void DrawVideoSlotQuad(int slot, float alpha) {
+        if (slot < 0 || slot > 1 || !vidInfo[slot].hasFrame || !oesTex[slot] || !shaders.videoOES.prog || alpha <= 0.005f) return;
+        float scrAsp = float(std::max(1, winW)) / float(std::max(1, winH));
+        float vidAsp = float(std::max(1, vidInfo[slot].w)) / float(std::max(1, vidInfo[slot].h));
+        float uvSx = 1.0f, uvSy = 1.0f;
+        if (scrAsp > vidAsp) uvSy = vidAsp / scrAsp;
+        else uvSx = scrAsp / vidAsp;
+
+        glUseProgram(shaders.videoOES.prog);
+        shaders.videoOES.SetV2("u_uvScale", uvSx, uvSy);
+        glUniformMatrix4fv(shaders.videoOES.Loc("u_stMat"), 1, GL_FALSE, vidStMat[slot]);
+        shaders.videoOES.SetF1("u_alpha", Clamp01(alpha));
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, oesTex[slot]);
+        shaders.videoOES.SetI1("u_tex", 0);
+        glBindVertexArray(ui.QuadVAO());
+        glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
+        glBindVertexArray(0);
+    }
+
+    void StepAndRenderIntro(float dt) {
+        PollVideoFrames();
+        ui.Tick(dt, dt);
+
+        if (crossfadeRem > 0.0f) {
+            crossfadeRem = std::max(0.0f, crossfadeRem - dt);
+            float u = (crossfadeDur > 0.001f) ? (1.0f - crossfadeRem / crossfadeDur) : 1.0f;
+            if (prevVidSlot >= 0) SetVideoVol(prevVidSlot, VidBaseVolume() * (1.0f - u));
+            SetVideoVol(activeVidSlot, VidBaseVolume() * u);
+            if (crossfadeRem <= 0.0f && prevVidSlot >= 0) {
+                if (introState == IntroState::LOADING) StopVideo(0);
+                else if (introState == IntroState::PRESS_TO_PLAY) StopVideo(1);
+                else if (introState == IntroState::ENTER_MAIN_MENU) { StopVideo(0); portalClearedPrev = true; }
+                prevVidSlot = -1;
+            }
+        }
+
+        Vec4 curtain{0, 0, 0, 0};
+        bool showLoadingCorner = false;
+        bool showPressPrompt = false;
+        float pressAlpha = 0.0f;
+
+        if (introState == IntroState::SPLASH) {
+            if (vidInfo[0].hasFrame || introStateTime > 0.6f) introStateTime += dt;
+            if (splashSkipping) {
+                splashSkipT = std::max(0.0f, splashSkipT - dt);
+                float k = Clamp01(splashSkipT / 0.25f);
+                SetVideoVol(0, VidBaseVolume() * k);
+                curtain = {0, 0, 0, 1.0f - k};
+                if (splashSkipT <= 0.0f) TransitionSplashToLoading();
+            } else if (vidInfo[0].completed || (vidInfo[0].durMs > 1000 && vidInfo[0].posMs >= vidInfo[0].durMs - 60) || introStateTime >= 5.6f) {
+                TransitionSplashToLoading();
+            }
+        } else if (introState == IntroState::LOADING) {
+            introStateTime += dt;
+            if (!loadingNextPreloaded && crossfadeRem <= 0.0f && introStateTime >= 0.20f) {
+                PrepareVideo(0, "intro_press.mp4", true);
+                loadingNextPreloaded = true;
+            }
+            if (!assetsPreloaded) StepIntroPreload();
+            bool vidDone = vidInfo[1].completed || (vidInfo[1].durMs > 2000 && vidInfo[1].posMs >= vidInfo[1].durMs - 140) || introStateTime >= 14.35f;
+            if (vidDone) loadingHoldLastFrame = true;
+            showLoadingCorner = !assetsPreloaded;
+            if (vidDone && assetsPreloaded) {
+                if (!loadingNextPreloaded) { PrepareVideo(0, "intro_press.mp4", true); loadingNextPreloaded = true; }
+                introState = IntroState::PRESS_TO_PLAY;
+                introStateTime = 0.0f;
+                prevVidSlot = 1;
+                activeVidSlot = 0;
+                crossfadeDur = 0.15f; crossfadeRem = 0.15f;
+                pressNextPreloaded = false; pressInputLocked = false; pressExiting = false;
+                StartVideo(0, 0.0f);
+            }
+        } else if (introState == IntroState::PRESS_TO_PLAY) {
+            introStateTime += dt;
+            if (!pressNextPreloaded && crossfadeRem <= 0.0f) {
+                StopVideo(1);
+                PrepareVideo(1, "intro_portal.mp4", false);
+                pressNextPreloaded = true;
+            }
+            showPressPrompt = true;
+            if (pressExiting) {
+                pressExitT = std::max(0.0f, pressExitT - dt);
+                pressAlpha = Clamp01(pressExitT / 0.30f);
+                if (pressExitT <= 0.0f) {
+                    if (!pressNextPreloaded) { PrepareVideo(1, "intro_portal.mp4", false); pressNextPreloaded = true; }
+                    introState = IntroState::ENTER_MAIN_MENU;
+                    introStateTime = 0.0f;
+                    prevVidSlot = 0;
+                    activeVidSlot = 1;
+                    crossfadeDur = 0.14f; crossfadeRem = 0.14f;
+                    portalClearedPrev = false;
+                    StartVideo(1, VidBaseVolume());
+                }
+            } else {
+                pressAlpha = Clamp01(introStateTime / 0.45f);
+            }
+        } else if (introState == IntroState::ENTER_MAIN_MENU) {
+            introStateTime += dt;
+            EnsureWorldAssetsLoaded();
+            if (!portalClearedPrev && crossfadeRem <= 0.0f) { StopVideo(0); portalClearedPrev = true; }
+            // Step Main Menu preview scene quietly in background during the portal tunnel
+            simNow += dt * 0.5f;
+            boats.waveTime += dt * 0.5f;
+            cachedHasWorlds = !SaveSys::LoadIndex().empty();
+            if (vidInfo[1].completed || (vidInfo[1].hasFrame && vidInfo[1].posMs >= 11350) || introStateTime >= 12.2f) {
+                FinishIntroToMainMenu();
+                glClearColor(0.992f, 0.984f, 0.933f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                return;
+            }
+        }
+
+        // Render full-screen aspect-cover video layers + minimal intro UI overlays
+        glViewport(0, 0, winW, winH);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_ALPHA);
+
+        if (crossfadeRem > 0.0f && prevVidSlot >= 0) {
+            float u = (crossfadeDur > 0.001f) ? (1.0f - crossfadeRem / crossfadeDur) : 1.0f;
+            DrawVideoSlotQuad(prevVidSlot, 1.0f);
+            DrawVideoSlotQuad(activeVidSlot, u);
+        } else {
+            DrawVideoSlotQuad(activeVidSlot, 1.0f);
+        }
+
+        ui.RenderIntroOverlay(shaders, textures, showLoadingCorner, introStateTime, showPressPrompt, pressAlpha, curtain);
+        glEnable(GL_CULL_FACE);
+        glEnable(GL_DEPTH_TEST);
     }
 
     void Vibrate(int ms) {
