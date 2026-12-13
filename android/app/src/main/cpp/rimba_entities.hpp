@@ -53,6 +53,7 @@ struct WorldEntity {
     bool fleeing = false;
     bool angry = false;
     bool mounted = false;
+    bool burning = false;
     float speed = 0;
 
     // Independent UAL2 animation player for custom rigged Zombies
@@ -311,7 +312,7 @@ public:
         return false;
     }
 
-    int Step(float dt, PlayerState& ps, World& world, float dayLight, bool busy, int difficulty, RimbaAudio& audio) {
+    int Step(float dt, PlayerState& ps, World& world, float dayLight, float rainK, bool busy, int difficulty, RimbaAudio& audio) {
         spawnTimer -= dt;
         if (spawnTimer <= 0.0f) {
             spawnTimer = 2.4f;
@@ -351,8 +352,10 @@ public:
             float dxP = ps.x - e.x, dzP = ps.z - e.z;
 
             if (e.type == EntityType::Zombie) {
-                if (dayLight > 0.85f && rng.Next() < dt * 0.8f) {
-                    e.hp -= 1.2f * dt;
+                bool brightSun = (dayLight > 0.72f && rainK < 0.45f);
+                e.burning = brightSun && !world.IsInSunlightShade(e.x, e.z);
+                if (e.burning) {
+                    e.hp -= 5.8f * dt;
                     if (e.hp <= 0.0f) {
                         audio.Play("hit");
                         world.SpawnDrop("busuk", 1, {e.x, e.y + 0.5f, e.z}, {0, 2.0f, 0});
@@ -362,7 +365,15 @@ public:
                 }
                 float aggroR = 21.0f * sneakFactor;
                 if (e.angry) aggroR = 28.0f;
-                if (pd < aggroR && ps.hp > 0 && !ps.sl) {
+                bool playerTarget = (pd < aggroR && ps.hp > 0 && !ps.sl);
+                float shX = 0.0f, shZ = 0.0f;
+                bool seekShade = e.burning && !(playerTarget && pd < 5.5f) && world.FindNearestShade(e.x, e.z, 26.0f, shX, shZ);
+                if (seekShade) {
+                    e.angry = false;
+                    e.wanderYaw = std::atan2(shX - e.x, shZ - e.z);
+                    wantMove = true;
+                    targetSpd = 3.55f + difficulty * 0.25f;
+                } else if (playerTarget) {
                     e.angry = true;
                     e.wanderYaw = std::atan2(dxP, dzP);
                     if (pd > 1.35f) {
@@ -377,14 +388,20 @@ public:
                     }
                 } else {
                     e.angry = false;
-                    e.stateTimer -= dt;
-                    if (e.stateTimer <= 0.0f) {
-                        e.stateTimer = 2.0f + rng.Next() * 3.5f;
-                        e.wanderYaw += (rng.Next() - 0.5f) * 2.4f;
-                        e.moving = rng.Next() < 0.6f;
+                    if (brightSun && !e.burning) {
+                        // Stay sheltered under tree/tent shade instead of wandering back out into sunlight.
+                        wantMove = false;
+                        targetSpd = 0.0f;
+                    } else {
+                        e.stateTimer -= dt;
+                        if (e.stateTimer <= 0.0f) {
+                            e.stateTimer = 2.0f + rng.Next() * 3.5f;
+                            e.wanderYaw += (rng.Next() - 0.5f) * 2.4f;
+                            e.moving = rng.Next() < 0.6f;
+                        }
+                        wantMove = e.moving;
+                        targetSpd = wantMove ? 1.45f : 0.0f;
                     }
-                    wantMove = e.moving;
-                    targetSpd = wantMove ? 1.45f : 0.0f;
                 }
                 e.grazeAmt = 0.0f;
 
@@ -491,7 +508,14 @@ private:
         const EntityMeshSet& m = meshes[int(e.type)];
         float ph = e.walkPhase;
         float stride = Clamp01(e.speed / 2.6f);
-        Vec4 tint = (e.hitFlash > 0.01f && !shadowOnly) ? Vec4{1.45f, 0.55f, 0.55f, 1.0f} : Vec4{1.0f, 1.0f, 1.0f, 1.0f};
+        Vec4 tint = {1.0f, 1.0f, 1.0f, 1.0f};
+        if (!shadowOnly) {
+            if (e.hitFlash > 0.01f) tint = {1.45f, 0.55f, 0.55f, 1.0f};
+            else if (e.burning) {
+                float pulse = 0.85f + 0.25f * std::sin(now * 16.0f + e.x);
+                tint = {1.85f * pulse, 0.62f * pulse, 0.22f, 1.0f};
+            }
+        }
         float hop = (e.type == EntityType::Chicken && stride > 0.1f) ? std::abs(std::sin(ph * 2.0f)) * 0.06f : 0.0f;
 
         Mat4 root = Mat4::TRS({e.x, e.y + hop, e.z}, Quat::EulerDeg(0, e.ry * kRad2Deg, 0), {1, 1, 1});

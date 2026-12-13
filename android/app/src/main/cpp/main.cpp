@@ -183,6 +183,7 @@ public:
         if (!shaders.CompileAll()) return false;
         int gfxInit = Clamp(int(std::round(settings.gfx)), 0, 3);
         textures.BuildAll(gfxInit >= 3);
+        LoadUIIconsAsset();
         objMeshes.BuildAll();
         water.Init();
         boy.BuildMeshes();
@@ -409,6 +410,19 @@ private:
             std::vector<uint8_t> buf(static_cast<size_t>(sz));
             AAsset_read(a, buf.data(), buf.size());
             boy.LoadPlayerModels(buf.data(), buf.size());
+        }
+        AAsset_close(a);
+    }
+
+    void LoadUIIconsAsset() {
+        if (!app || !app->activity || !app->activity->assetManager) return;
+        AAsset* a = AAssetManager_open(app->activity->assetManager, "UIIcons.bin", AASSET_MODE_BUFFER);
+        if (!a) return;
+        off_t sz = AAsset_getLength(a);
+        if (sz > 0) {
+            std::vector<uint8_t> buf(static_cast<size_t>(sz));
+            AAsset_read(a, buf.data(), buf.size());
+            textures.LoadUIIcons(buf.data(), buf.size());
         }
         AAsset_close(a);
     }
@@ -715,7 +729,13 @@ private:
             if (world.ghostValid) {
                 world.ClearGrassNear(world.ghostPos.x, world.ghostPos.z, id == "tenda" ? 2.8f : 1.0f);
                 world.placed.push_back({id, world.ghostPos.x, world.ghostPos.y, world.ghostPos.z, world.ghostRotY, 1.0f, 0, 0, false, {}});
-                inv.Remove(id, 1); boy.TriggerAction(false, true); audio.Play("place"); ui.ShowFeed(it->name + " diletakkan");
+                if (id == "tenda") {
+                    hasBedSpawn = true;
+                    bedSpawn = {world.ghostPos.x, world.ghostPos.z};
+                    SaveCurrentWorld();
+                }
+                inv.Remove(id, 1); boy.TriggerAction(false, true); audio.Play("place");
+                ui.ShowFeed(id == "tenda" ? "Tenda & titik spawn disimpan!" : (it->name + " diletakkan"));
             } else {
                 PlacedObj* bt = world.NearBoat({ps.x, ps.y, ps.z});
                 if (bt) {
@@ -736,38 +756,7 @@ private:
         ps.pn++;
         boy.TriggerAction(it && it->kind == ItemKind::Tool, false);
 
-        if (first) {
-            int pIdx = -1; float pd = 1e9f;
-            for (int i = 0; i < int(world.placed.size()); ++i) {
-                const auto& p = world.placed[i];
-                if (p.id == "perahu") continue;
-                float dx = p.x - ps.x, dz = p.z - ps.z, d = std::sqrt(dx * dx + dz * dz);
-                float rngD = p.id == "tenda" ? 4.8f : 2.4f;
-                if (d < rngD && (d < 0.9f || (dx * fw.x + dz * fw.y) / d > 0.4f) && d < pd) { pd = d; pIdx = i; }
-            }
-            bool isAxe = it && it->tool == "axe";
-            if (pIdx >= 0 && (isAxe || (id.empty() && world.placed[pIdx].id != "tenda"))) {
-                std::string pid = world.placed[pIdx].id;
-                if (inv.FreeRoom(pid) < 1) { ui.ShowFeed("Tas penuh"); return; }
-                if (pid == "tenda" && hasBedSpawn && std::abs(bedSpawn.x - world.placed[pIdx].x) < 0.1f) hasBedSpawn = false;
-                world.placed.erase(world.placed.begin() + pIdx);
-                inv.Add(pid, 1); audio.Play("pick"); boy.TriggerAction(false, true);
-                const ItemDef* pdDef = GameData::Get().FindItem(pid);
-                ui.ShowFeed((pdDef ? pdDef->name : pid) + " diambil");
-                return;
-            }
-        }
-        // Sleep in tent
-        for (int i = 0; i < int(world.placed.size()); ++i) {
-            const auto& p = world.placed[i];
-            if (p.id == "tenda" && (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z) < 21.0f) {
-                if (weather.dayLight < 0.45f || !weather.dc) {
-                    sleeping = true; sleepTentIdx = i; sleepT = 0; sleepFrom = {ps.x, ps.y, ps.z}; ps.sl = 1.0f; ps.sit = false;
-                } else ui.ShowFeed("Belum mengantuk. Tidur hanya malam hari.");
-                return;
-            }
-        }
-        // Interact / Ride Horse barehanded OR attack nearby Wildlife / Zombie!
+        // Interact / Ride Horse barehanded OR attack nearby Wildlife / Zombie BEFORE picking up camp objects!
         if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, 3.3f)) {
             if (first && ent->type == EntityType::Horse && ps.mountIdx < 0 && (!it || it->kind != ItemKind::Tool)) {
                 ps.mountIdx = ent->id;
@@ -785,6 +774,43 @@ private:
             entities.DamageEntity(*ent, dmg, dx * invL, dz * invL, world, audio, etoast);
             if (!etoast.empty()) ui.ShowFeed(etoast);
             return;
+        }
+        bool isAxe = it && it->tool == "axe";
+        // Sleep in tent (whenever not swinging an axe to dismantle camp)
+        if (first && !isAxe) {
+            for (int i = 0; i < int(world.placed.size()); ++i) {
+                const auto& p = world.placed[i];
+                if (p.id == "tenda" && (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z) < 21.0f) {
+                    if (weather.dayLight < 0.55f || !weather.dc) {
+                        sleeping = true; sleepTentIdx = i; sleepT = 0; sleepFrom = {ps.x, ps.y, ps.z}; ps.sl = 1.0f; ps.sit = false;
+                        hasBedSpawn = true; bedSpawn = {p.x, p.z};
+                        SaveCurrentWorld();
+                    } else ui.ShowFeed("Belum mengantuk. Tidur hanya malam hari.");
+                    return;
+                }
+            }
+        }
+        if (first) {
+            int pIdx = -1; float pd = 1e9f;
+            for (int i = 0; i < int(world.placed.size()); ++i) {
+                const auto& p = world.placed[i];
+                if (p.id == "perahu") continue;
+                float dx = p.x - ps.x, dz = p.z - ps.z, d = std::sqrt(dx * dx + dz * dz);
+                float rngD = p.id == "tenda" ? 4.8f : 2.4f;
+                if (d < rngD && (d < 0.9f || (dx * fw.x + dz * fw.y) / d > 0.4f) && d < pd) { pd = d; pIdx = i; }
+            }
+            if (pIdx >= 0 && (isAxe || (id.empty() && world.placed[pIdx].id != "tenda"))) {
+                std::string pid = world.placed[pIdx].id;
+                if (inv.FreeRoom(pid) < 1) { ui.ShowFeed("Tas penuh"); return; }
+                if (pid == "tenda" && hasBedSpawn && std::hypot(bedSpawn.x - world.placed[pIdx].x, bedSpawn.y - world.placed[pIdx].z) < 1.5f) {
+                    hasBedSpawn = false;
+                }
+                world.placed.erase(world.placed.begin() + pIdx);
+                inv.Add(pid, 1); audio.Play("pick"); boy.TriggerAction(false, true);
+                const ItemDef* pdDef = GameData::Get().FindItem(pid);
+                ui.ShowFeed((pdDef ? pdDef->name : pid) + " diambil");
+                return;
+            }
         }
         // Hit Tree/Rock/Bush
         Chunk* ch = nullptr;
@@ -834,12 +860,29 @@ private:
         }
         ps.sit = false; ps.sitA = 0; ps.sneak = false; ps.sneakA = 0; ps.boatIdx = -1; boats.Reset();
         ps.hp = 100; ps.hu = 80; ps.th = 80; ps.st = 100; ps.tp = 36.6f; ps.wet = 0;
-        ps.vx = ps.vz = 0; ps.run = false; ps.exh = false; sleeping = false; ui.sleepFade = 0;
+        ps.vx = ps.vz = 0; ps.run = false; ps.exh = false; sleeping = false; ps.sl = 0; ui.sleepFade = 0;
         boy.ResetAnim();
-        ps.x = hasBedSpawn ? bedSpawn.x : spawn.x;
-        ps.z = hasBedSpawn ? bedSpawn.y : spawn.y;
+        float rx = hasBedSpawn ? bedSpawn.x : spawn.x;
+        float rz = hasBedSpawn ? bedSpawn.y : spawn.y;
+        bool atTent = false;
+        if (hasBedSpawn) {
+            for (const auto& p : world.placed) {
+                if (p.id == "tenda" && std::hypot(p.x - bedSpawn.x, p.z - bedSpawn.y) < 3.5f) {
+                    rx = p.x + std::sin(p.ry) * 2.2f;
+                    rz = p.z + std::cos(p.ry) * 2.2f;
+                    ps.ry = p.ry;
+                    yaw = p.ry;
+                    atTent = true;
+                    break;
+                }
+            }
+        }
+        ps.x = rx;
+        ps.z = rz;
         ps.y = std::max(world.H(ps.x, ps.z), -0.95f);
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
+        SaveCurrentWorld();
+        ui.ShowFeed(atTent ? "Bangun kembali di tenda" : "Bangun kembali di alam liar");
     }
 
     void StepSleep(float dt) {
@@ -1140,10 +1183,23 @@ private:
                             fishing.hasRodPose, fishing.twoHand, fishing.legPose,
                             fishing.poseArmR, fishing.poseForeR, fishing.poseArmL, fishing.poseForeL, fishing.poseKneeDeg);
 
-        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, busy, difficulty, audio);
+        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio);
         if (mobDmg > 0 && ps.hp > 0) {
             Hurt(mobDmg);
             ui.ShowFeed("Diserang Zombie! -" + std::to_string(mobDmg) + " HP");
+            if (ps.hp <= 0) { ui.screen = RimbaUI::Screen::Death; audio.Play("die"); SaveCurrentWorld(); }
+        }
+        for (const auto& e : entities.list) {
+            if (e.burning && world.embers.size() < 240 && rng.Next() < sdt * 16.0f) {
+                world.embers.push_back({{e.x + (rng.Next() - 0.5f) * 0.55f, e.y + 0.55f + rng.Next() * 1.05f, e.z + (rng.Next() - 0.5f) * 0.55f},
+                                        {(rng.Next() - 0.5f) * 0.6f, 1.3f + rng.Next() * 1.1f, (rng.Next() - 0.5f) * 0.6f},
+                                        0, 0.55f + rng.Next() * 0.35f, 0.14f, {1.0f, 0.52f, 0.12f, 0.95f}});
+                if (world.smoke.size() < 160 && rng.Next() < 0.55f) {
+                    world.smoke.push_back({{e.x + (rng.Next() - 0.5f) * 0.4f, e.y + 1.35f, e.z + (rng.Next() - 0.5f) * 0.4f},
+                                           {(rng.Next() - 0.5f) * 0.3f, 0.9f + rng.Next() * 0.6f, (rng.Next() - 0.5f) * 0.3f},
+                                           0, 0.9f, 0.24f, {0.26f, 0.24f, 0.22f, 0.65f}});
+                }
+            }
         }
 
         world.UpdateGhost(ps.boatIdx >= 0 ? "" : inv.HeldId(), {ps.x, ps.y, ps.z}, {std::sin(ps.ry), std::cos(ps.ry)}, ps.ry);

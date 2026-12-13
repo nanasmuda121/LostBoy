@@ -19,6 +19,7 @@ public:
     GLuint waterNormal = 0, circleSoft = 0, splashRing = 0, rainSplash = 0;
     GLuint rainTex = 0, snowTex = 0, overcast = 0, fireGlow = 0, zSprite = 0;
     std::unordered_map<std::string, GLuint> icons;
+    std::unordered_map<std::string, GLuint> uiIcons;
     bool ready = false;
     bool hiTreeTex = false;
 
@@ -88,7 +89,36 @@ public:
         del(rainTex); del(snowTex); del(overcast); del(fireGlow); del(zSprite);
         for (auto& kv : icons) if (kv.second) glDeleteTextures(1, &kv.second);
         icons.clear();
+        for (auto& kv : uiIcons) if (kv.second) glDeleteTextures(1, &kv.second);
+        uiIcons.clear();
         ready = false;
+    }
+
+    // Load anti-aliased web SVG UI icon atlas ("UICO" binary pack) without altering 16x16 pixel item icons.
+    bool LoadUIIcons(const uint8_t* data, size_t size) {
+        if (!data || size < 8 || std::memcmp(data, "UICO", 4) != 0) return false;
+        size_t pos = 4;
+        uint32_t count = 0;
+        std::memcpy(&count, data + pos, 4); pos += 4;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (pos + 6 > size) break;
+            uint16_t klen = 0, w = 0, h = 0;
+            std::memcpy(&klen, data + pos, 2); pos += 2;
+            std::memcpy(&w, data + pos, 2); pos += 2;
+            std::memcpy(&h, data + pos, 2); pos += 2;
+            size_t pxBytes = size_t(w) * size_t(h) * 4u;
+            if (pos + klen + pxBytes > size) break;
+            std::string key(reinterpret_cast<const char*>(data + pos), klen);
+            pos += klen;
+            GLuint tid = UploadRGBA(data + pos, w, h, false, false, false);
+            pos += pxBytes;
+            if (tid) {
+                auto old = uiIcons.find(key);
+                if (old != uiIcons.end() && old->second) glDeleteTextures(1, &old->second);
+                uiIcons[key] = tid;
+            }
+        }
+        return !uiIcons.empty();
     }
 
     GLuint GetIcon(const std::string& id) const {
@@ -96,6 +126,12 @@ public:
         if (it != icons.end()) return it->second;
         auto h = icons.find("hand");
         return h != icons.end() ? h->second : white;
+    }
+
+    GLuint GetUIIcon(const std::string& id) const {
+        auto it = uiIcons.find(id);
+        if (it != uiIcons.end() && it->second) return it->second;
+        return GetIcon(id);
     }
 
 private:

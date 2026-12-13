@@ -114,6 +114,8 @@ public:
 
     // Live Touch State exported to Game Loop
     float joyX = 0, joyY = 0;
+    bool joyActive = false;
+    Vec2 joyAnchor{0, 0};
     bool actHeld = false, jmpHeld = false, leftHeld = false, rightHeld = false, reelHeld = false, aimHeld = false;
     bool camDragging = false;
     float yawDelta = 0, pitchDelta = 0, zoomMulFactor = 1.0f;
@@ -223,6 +225,7 @@ public:
     void ClearAllTouches() {
         ptrs.clear();
         joyX = joyY = 0;
+        joyActive = false;
         actHeld = jmpHeld = leftHeld = rightHeld = reelHeld = aimHeld = camDragging = false;
         actBtnOff = jmpBtnOff = {0, 0};
     }
@@ -298,7 +301,7 @@ public:
         if (it == ptrs.end()) return;
         PtrRole r = it->second.role;
         ptrs.erase(it);
-        if (r == R_JOY) { joyX = joyY = 0; }
+        if (r == R_JOY) { joyActive = false; joyX = joyY = 0; }
         else if (r == R_ACT) { actHeld = false; aimHeld = false; actBtnOff = {0,0}; if (ev.onActionUp) ev.onActionUp(); }
         else if (r == R_JMP) { jmpHeld = false; aimHeld = false; jmpBtnOff = {0,0}; }
         else if (r == R_WHEEL) { boats.wheelDown = false; }
@@ -360,7 +363,7 @@ public:
         else if (screen == Screen::Help) RenderHelp(sh, tx);
         else if (screen == Screen::Pause) RenderPause(sh, tx, curWorldName);
         else if (screen == Screen::Bag) RenderBagModal(sh, tx, inv);
-        else if (screen == Screen::Death) RenderDeath(sh, tx);
+        else if (screen == Screen::Death) RenderDeath(sh, tx, ps.gender);
 
         if (cfmOpen) RenderConfirm(sh, tx);
 
@@ -457,6 +460,19 @@ private:
         float y = virtH - safeB - 18.0f - rad;
         return {x, y};
     }
+    void JoyTouchRect(const SettingsData& S, float& x0, float& y0, float& x1, float& y1) const {
+        float hx, hy, hw, hh;
+        HotbarRect(hx, hy, hw, hh);
+        y0 = virtH * 0.42f;
+        y1 = virtH - safeB;
+        if (S.left) {
+            x0 = hx + hw + 6.0f;
+            x1 = virtW - safeR;
+        } else {
+            x0 = safeL;
+            x1 = hx - 6.0f;
+        }
+    }
     Vec2 ActCenter(const SettingsData& S) const {
         float x = S.left ? (safeL + 66.0f) : (virtW - safeR - 66.0f);
         return {x, virtH - safeB - 60.0f};
@@ -495,13 +511,13 @@ private:
         struct BarDef { const char* ic; float val; Vec4 col; };
         BarDef bars[4] = {
             {"heart", ps.hp / 100.0f, HexColor(0xe8434f)},
-            {"matang", ps.hu / 100.0f, CAmber()},
+            {"hunger", ps.hu / 100.0f, CAmber()},
             {"drop", ps.th / 100.0f, HexColor(0x4aa3f0)},
             {"bolt", ps.st / 100.0f, ps.exh ? HexColor(0xd06a4a) : HexColor(0x7ad06a)}
         };
         for (int i = 0; i < 4; ++i) {
             float ry = by + 6.0f + i * 20.0f;
-            DrawRect(sh, tx.GetIcon(bars[i].ic), bx + 6.0f, ry, 16.0f, 16.0f, {1,1,1,1});
+            DrawRect(sh, tx.GetUIIcon(bars[i].ic), bx + 6.0f, ry, 16.0f, 16.0f, {1,1,1,1});
             DrawBox(sh, tx, bx + 26.0f, ry + 2.0f, 114.0f, 12.0f, CDark(), CSlot());
             float fw = 114.0f * Clamp01(bars[i].val);
             if (fw > 1.0f) DrawRect(sh, tx.rounded, bx + 26.0f, ry + 2.0f, fw, 12.0f, bars[i].col);
@@ -546,11 +562,11 @@ private:
         float ux = virtW - safeR - 10.0f - 46.0f, uy = safeT + 8.0f;
         auto drawUtil = [&](float x, const char* ic, const Vec4& bg, std::function<void()> cb) {
             DrawBox(sh, tx, x, uy, 46.0f, 46.0f, bg, CGold());
-            DrawRect(sh, tx.GetIcon(ic), x + 8.0f, uy + 8.0f, 30.0f, 30.0f, {1,1,1,1});
+            DrawRect(sh, tx.GetUIIcon(ic), x + 8.0f, uy + 8.0f, 30.0f, 30.0f, {1,1,1,1});
             hitboxes.push_back({x, uy, 46.0f, 46.0f, std::move(cb)});
         };
         drawUtil(ux, "gear", CWood(), [&]() { screen = Screen::Pause; });
-        drawUtil(ux - 52.0f, "kapak", CAmber(), [&]() { craftTab = true; moveMode = false; scrollY = 0; screen = Screen::Bag; });
+        drawUtil(ux - 52.0f, "craft", CAmber(), [&]() { craftTab = true; moveMode = false; scrollY = 0; screen = Screen::Bag; });
         drawUtil(ux - 104.0f, "bag", CPanel(), [&]() { craftTab = false; moveMode = false; scrollY = 0; screen = Screen::Bag; });
 
         // Bottom Hotbar (#hb)
@@ -589,10 +605,10 @@ private:
             DrawBtn(sh, tx, tx0 - 106.0f, ty0 + 76.0f, 94.0f, 34.0f, "Klakson", CAmber(), CDark(), 12.5f, ev.onHorn);
             DrawBtn(sh, tx, tx0 - 106.0f, ty0 + 118.0f, 94.0f, 34.0f, "Turun", CRed(), CCream(), 12.5f, ev.onDismount);
         } else {
-            // Joystick (#joy)
-            Vec2 jc = JoyCenter(S);
+            // Floating dynamic Analog (#joy) - centers wherever the player taps inside its area
+            Vec2 jc = joyActive ? joyAnchor : JoyCenter(S);
             float jRad = 58.0f * Clamp(S.joy, 0.7f, 1.5f);
-            DrawBox(sh, tx, jc.x - jRad, jc.y - jRad, jRad * 2, jRad * 2, {1, 1, 1, 0.16f}, CGold(), true);
+            DrawBox(sh, tx, jc.x - jRad, jc.y - jRad, jRad * 2, jRad * 2, {1, 1, 1, joyActive ? 0.26f : 0.14f}, CGold(), true);
             float kRad = jRad * 0.44f;
             DrawRect(sh, tx.circle, jc.x + joyX * jRad * 0.5f - kRad, jc.y + joyY * jRad * 0.5f - kRad, kRad * 2, kRad * 2, {CGold().x, CGold().y, CGold().z, 0.90f});
 
@@ -600,19 +616,24 @@ private:
             Vec2 ac = ActCenter(S) + actBtnOff;
             DrawBox(sh, tx, ac.x - 44, ac.y - 44, 88, 88, CRed(), CGold(), true);
             std::string hid = inv.HeldId();
-            DrawRect(sh, tx.GetIcon(hid.empty() ? "hand" : hid), ac.x - 26, ac.y - 26, 52, 52, {1,1,1,1});
+            GLuint actTex = hid.empty() ? tx.GetUIIcon("hand")
+                          : (hid == "kapak") ? tx.GetUIIcon("axe_btn")
+                          : (hid == "beliung") ? tx.GetUIIcon("pick_btn")
+                          : (hid == "pedang" || hid == "pedangB") ? tx.GetUIIcon("sword_btn")
+                          : tx.GetIcon(hid);
+            DrawRect(sh, actTex, ac.x - 26, ac.y - 26, 52, 52, {1,1,1,1});
 
             Vec2 jpc = JmpCenter(S) + jmpBtnOff;
             DrawBox(sh, tx, jpc.x - 32, jpc.y - 32, 64, 64, HexColor(0x3d97d6), CGold(), true);
-            DrawRect(sh, tx.GetIcon("up"), jpc.x - 18, jpc.y - 18, 36, 36, {1,1,1,1});
+            DrawRect(sh, tx.GetUIIcon("up"), jpc.x - 18, jpc.y - 18, 36, 36, {1,1,1,1});
 
             float rx, ry; RunPos(S, rx, ry);
             DrawBox(sh, tx, rx, ry, 52, 52, ps.run ? CGreen() : CAmber(), CGold(), true);
-            DrawRect(sh, tx.GetIcon("run"), rx + 10, ry + 10, 32, 32, {1,1,1,1});
+            DrawRect(sh, tx.GetUIIcon("run"), rx + 10, ry + 10, 32, 32, {1,1,1,1});
 
             float sx, sy; SitPos(S, sx, sy);
             DrawBox(sh, tx, sx, sy, 52, 52, ps.sit ? CAmber() : (ps.mountIdx >= 0 ? CRed() : CGreen()), CGold(), true);
-            DrawRect(sh, tx.GetIcon(ps.sit || ps.mountIdx >= 0 ? "stand" : "sit"), sx + 10, sy + 10, 32, 32, {1,1,1,1});
+            DrawRect(sh, tx.GetUIIcon(ps.sit || ps.mountIdx >= 0 ? "stand" : "sit"), sx + 10, sy + 10, 32, 32, {1,1,1,1});
 
             if (ps.mountIdx < 0) {
                 float snx, sny; SneakPos(S, snx, sny);
@@ -620,7 +641,7 @@ private:
                 Vec4 sCol = ps.sw ? (activeS ? HexColor(0x1fa3d6) : HexColor(0x285670))
                                   : (activeS ? HexColor(0x289098) : CPanel());
                 DrawBox(sh, tx, snx, sny, 48, 48, sCol, CGold(), true);
-                DrawRect(sh, tx.GetIcon(ps.sw ? "drop" : "sneak"), snx + 9, sny + 9, 30, 30, {1,1,1,1});
+                DrawRect(sh, tx.GetUIIcon(ps.sw ? "dive" : "sneak"), snx + 9, sny + 9, 30, 30, {1,1,1,1});
             }
         }
 
@@ -1041,11 +1062,11 @@ private:
         EndScroll();
     }
 
-    void RenderDeath(const ShaderBank& sh, const TextureBank& tx) {
+    void RenderDeath(const ShaderBank& sh, const TextureBank& tx, int gender = 0) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.22f,0,0,0.72f});
         float w = 360, h = 210, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         DrawBox(sh, tx, x, y, w, h, CWood(), CRed());
-        DrawText(sh, tx, "BOY KEHABISAN NYAWA!", virtW * 0.5f, y + 32, 19, CRed(), 1);
+        DrawText(sh, tx, gender == 1 ? "GIRL KEHABISAN NYAWA!" : "BOY KEHABISAN NYAWA!", virtW * 0.5f, y + 32, 19, CRed(), 1);
         DrawText(sh, tx, "Kamu pingsan di alam liar.", virtW * 0.5f, y + 76, 14, CCream(), 1);
         DrawBtn(sh, tx, x + 70, y + 136, 220, 44, "Bangun Kembali", CGreen(), CDark(), 16, [&]() {
             screen = Screen::Playing; if (ev.onRespawn) ev.onRespawn();
@@ -1130,13 +1151,6 @@ private:
             }
             return false;
         }
-        Vec2 jc = JoyCenter(S);
-        float jRad = 64.0f * Clamp(S.joy, 0.7f, 1.5f);
-        if (std::hypot(x - jc.x, y - jc.y) < jRad) {
-            ptrs[pid] = {R_JOY, x, y, x, y};
-            UpdateJoystick(x, y, S);
-            return true;
-        }
         Vec2 ac = ActCenter(S);
         if (std::hypot(x - ac.x, y - ac.y) < 48.0f) {
             actHeld = true; ptrs[pid] = {R_ACT, x, y, x, y};
@@ -1168,11 +1182,22 @@ private:
             if (ev.onToggleSneak) ev.onToggleSneak();
             return true;
         }
+        float jx0, jy0, jx1, jy1;
+        JoyTouchRect(S, jx0, jy0, jx1, jy1);
+        if (x >= jx0 && x <= jx1 && y >= jy0 && y <= jy1) {
+            float rad = 58.0f * Clamp(S.joy, 0.7f, 1.5f);
+            float pad = rad * 0.35f;
+            joyAnchor = {Clamp(x, jx0 + pad, jx1 - pad), Clamp(y, jy0 + pad, jy1 - pad)};
+            joyActive = true;
+            ptrs[pid] = {R_JOY, x, y, x, y};
+            UpdateJoystick(x, y, S);
+            return true;
+        }
         return false;
     }
 
     void UpdateJoystick(float x, float y, const SettingsData& S) {
-        Vec2 jc = JoyCenter(S);
+        Vec2 jc = joyActive ? joyAnchor : JoyCenter(S);
         float r = 58.0f * Clamp(S.joy, 0.7f, 1.5f);
         Vec2 d{(x - jc.x) / r, (y - jc.y) / r};
         if (d.Len() > 1.0f) d = d * (1.0f / d.Len());

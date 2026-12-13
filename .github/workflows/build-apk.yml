@@ -57,9 +57,11 @@ jobs:
             LostBoy Android Release APK (`com.lostboy.nanas`)
             - Quaternius UAL 1 + UAL 2 animations (`34` clips: Sneak/Crouch, 3-hit Punch combos, TreeChopping, Sword combos, Zombie Idle/Walk/Scratch, Consume)
             - Custom rigged & GPU-skinned 3D models (`Zombie`, `Cow`, `Horse`, `Chicken`, plus playable `Boy` & `Girl`) — zero joint seams or see-through culling holes
-            - Full Gender Customization (`Boy` / `Girl`) in New World & Settings persisted with saves
-            - Fixed Camera Y upward orbit lock onto Boy + 3D raycast collision against terrain, trees, rocks, and tents
-            - Full 3D Diving mechanic: Dive button underwater, Jump-hold ascend, Oxygen HUD bar, underwater lighting & fog, double-sided surface waves, rising air bubbles
+            - Fixed Tent Respawn (`bedSpawn` saved immediately upon placing/sleeping + doorway respawn + Zombie combat priority over tent pickup + Boy/Girl death title)
+            - Fixed Horse Riding Pose (astride saddle height `1.26m` + outward-hugging knee/thigh angles + natural rein grip)
+            - Zombie Sunlight Burn & Tree/Tent Shade Shelter (`5.8 dmg/s` with fire embers/smoke & glowing heat tint in daylight unless sheltering under trees/tents)
+            - Crisp Web Lucide SVG HUD & button icons (`UIIcons.bin`) + Floating Dynamic Analog Joystick (spawns cleanly wherever tapped in its movement area)
+            - Full Gender Customization (`Boy` / `Girl`), fixed upward Camera Y spring-arm collision, and Full 3D Diving mechanic
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

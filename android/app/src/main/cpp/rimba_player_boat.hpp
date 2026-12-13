@@ -377,24 +377,26 @@ public:
             curPose.rot[B_FORE_R] = Quat::EulerDeg(-57.0f, 0, 0);
         }
 
-        // Horse riding astride pose (hands holding reins, legs hugging custom 1.62m horse back)
+        // Horse riding astride pose (hands holding reins, legs hugging custom horse saddle cleanly)
         if (s.mountIdx >= 0) {
-            float gallBob = std::sin(now * (4.0f + sp * 6.0f)) * (0.02f + 0.04f * sp);
-            curPose.hipsPos = {0, 0.96f + gallBob, 0.04f};
-            curPose.rot[B_SPINE]  = Quat::EulerDeg(10.0f + sp * 10.0f, 0, 0);
-            curPose.rot[B_HEAD]   = Quat::EulerDeg(-6.0f, 0, 0);
-            curPose.rot[B_LEG_L]  = Quat::EulerDeg(-52.0f, -12.0f, 22.0f);
-            curPose.rot[B_LEG_R]  = Quat::EulerDeg(-52.0f,  12.0f, -22.0f);
-            curPose.rot[B_KNEE_L] = Quat::EulerDeg(64.0f, 0, 0);
-            curPose.rot[B_KNEE_R] = Quat::EulerDeg(64.0f, 0, 0);
-            curPose.rot[B_FOOT_L] = Quat::EulerDeg(-10.0f, 0, 0);
-            curPose.rot[B_FOOT_R] = Quat::EulerDeg(-10.0f, 0, 0);
+            float gallBob = std::sin(now * (4.0f + sp * 6.0f)) * (0.015f + 0.032f * sp);
+            float armPump = std::sin(now * (4.0f + sp * 6.0f)) * 4.5f * sp;
+            curPose.hipsPos = {0, 1.26f + gallBob, -0.02f};
+            curPose.rot[B_HIPS]   = Quat::EulerDeg(6.0f, 0, 0);
+            curPose.rot[B_SPINE]  = Quat::EulerDeg(8.0f + sp * 12.0f, 0, 0);
+            curPose.rot[B_HEAD]   = Quat::EulerDeg(-8.0f - sp * 4.0f, 0, 0);
+            curPose.rot[B_LEG_L]  = Quat::EulerDeg(-50.0f, -10.0f, -32.0f);
+            curPose.rot[B_LEG_R]  = Quat::EulerDeg(-50.0f,  10.0f,  32.0f);
+            curPose.rot[B_KNEE_L] = Quat::EulerDeg(62.0f, 0, 0);
+            curPose.rot[B_KNEE_R] = Quat::EulerDeg(62.0f, 0, 0);
+            curPose.rot[B_FOOT_L] = Quat::EulerDeg(-12.0f, 0, 0);
+            curPose.rot[B_FOOT_R] = Quat::EulerDeg(-12.0f, 0, 0);
             if (swingT <= 0.0f) {
-                curPose.rot[B_ARM_L]  = Quat::EulerDeg(-38.0f + gallBob * 90.0f, 10.0f, 10.0f);
-                curPose.rot[B_FORE_L] = Quat::EulerDeg(-54.0f, 0, 0);
+                curPose.rot[B_ARM_L]  = Quat::EulerDeg(-48.0f + armPump, -6.0f, -8.0f);
+                curPose.rot[B_FORE_L] = Quat::EulerDeg(-42.0f, 0, 0);
                 if (!hasHeld) {
-                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-38.0f + gallBob * 90.0f, -10.0f, -10.0f);
-                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-54.0f, 0, 0);
+                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-48.0f + armPump, 6.0f, 8.0f);
+                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-42.0f, 0, 0);
                 }
             }
         }

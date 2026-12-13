@@ -114,6 +114,68 @@ public:
         return false;
     }
 
+    static float TreeShadeRadius(const WorldObject& o) {
+        if (o.type == ObjType::Tree || o.type == ObjType::Birch || o.type == ObjType::AutumnTree) return 3.85f * o.scale;
+        if (o.type == ObjType::Pine) return 3.25f * o.scale;
+        return 0.0f;
+    }
+
+    bool IsInSunlightShade(float x, float z) const {
+        if (TentCover(x, z)) return true;
+        int pcx = static_cast<int>(std::floor(x / ChunkSize));
+        int pcz = static_cast<int>(std::floor(z / ChunkSize));
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                auto it = chunks.find(ChunkKey(pcx + dx, pcz + dz));
+                if (it == chunks.end()) continue;
+                for (const auto& o : it->second.objs) {
+                    float sr = TreeShadeRadius(o);
+                    if (sr <= 0.0f) continue;
+                    float ox = o.x - x, oz = o.z - z;
+                    if (ox * ox + oz * oz <= sr * sr) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool FindNearestShade(float x, float z, float maxDist, float& outX, float& outZ) const {
+        float bestD2 = maxDist * maxDist;
+        bool found = false;
+        int pcx = static_cast<int>(std::floor(x / ChunkSize));
+        int pcz = static_cast<int>(std::floor(z / ChunkSize));
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                auto it = chunks.find(ChunkKey(pcx + dx, pcz + dz));
+                if (it == chunks.end()) continue;
+                for (const auto& o : it->second.objs) {
+                    float sr = TreeShadeRadius(o);
+                    if (sr <= 0.0f) continue;
+                    float ox = o.x - x, oz = o.z - z;
+                    float d2 = ox * ox + oz * oz;
+                    if (d2 < bestD2) {
+                        bestD2 = d2;
+                        outX = o.x;
+                        outZ = o.z;
+                        found = true;
+                    }
+                }
+            }
+        }
+        for (const auto& p : placed) {
+            if (p.id != "tenda") continue;
+            float px = p.x - x, pz = p.z - z;
+            float d2 = px * px + pz * pz;
+            if (d2 < bestD2) {
+                bestD2 = d2;
+                outX = p.x;
+                outZ = p.z;
+                found = true;
+            }
+        }
+        return found;
+    }
+
     bool TentClose(float x, float z) const {
         for (const auto& p : placed) if (p.id == "tenda" && (p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 3.24f) return true;
         return false;
