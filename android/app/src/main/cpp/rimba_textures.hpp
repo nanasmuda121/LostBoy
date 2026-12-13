@@ -17,7 +17,7 @@ public:
     GLuint barkTree = 0, barkBirch = 0, barkAutumn = 0, barkPine = 0;
     GLuint leaf = 0, needle = 0, bushLeaf = 0;
     GLuint waterNormal = 0, circleSoft = 0, splashRing = 0, rainSplash = 0;
-    GLuint rainTex = 0, snowTex = 0, overcast = 0, fireGlow = 0, zSprite = 0;
+    GLuint rainTex = 0, snowTex = 0, overcast = 0, fireGlow = 0, zSprite = 0, craftTableTop = 0;
     std::unordered_map<std::string, GLuint> icons;
     std::unordered_map<std::string, GLuint> uiIcons;
     bool ready = false;
@@ -59,6 +59,7 @@ public:
         overcast = BakeOvercastTex(128);
         fireGlow = BakeFireGlow(64);
         zSprite = BakeZSprite(32);
+        craftTableTop = BakeCraftTableTop();
 
         BuildIcons();
         ready = true;
@@ -86,7 +87,7 @@ public:
         del(barkTree); del(barkBirch); del(barkAutumn); del(barkPine);
         del(leaf); del(needle); del(bushLeaf);
         del(waterNormal); del(circleSoft); del(splashRing); del(rainSplash);
-        del(rainTex); del(snowTex); del(overcast); del(fireGlow); del(zSprite);
+        del(rainTex); del(snowTex); del(overcast); del(fireGlow); del(zSprite); del(craftTableTop);
         for (auto& kv : icons) if (kv.second) glDeleteTextures(1, &kv.second);
         icons.clear();
         for (auto& kv : uiIcons) if (kv.second) glDeleteTextures(1, &kv.second);
@@ -381,6 +382,24 @@ private:
             p[y * s + x] = RGBA(c, c, c);
         }
         return UploadRGBA(p.data(), s, s, true, true);
+    }
+
+    static GLuint BakeCraftTableTop() {
+        uint32_t px[16 * 16];
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 16; ++x) {
+                bool rim = (x == 0 || x == 15 || y == 0 || y == 15);
+                bool seam = (x == 1 || x == 14 || y == 1 || y == 14);
+                bool grid = (!rim && ((x - 2) % 4 == 0 || (y - 2) % 4 == 0));
+                uint32_t col = 0xba8248;
+                if (rim) col = 0x6b4322;
+                else if (seam) col = 0x8b582e;
+                else if (grid) col = 0x523117;
+                else col = ((x + y) & 1) ? 0xc28a4f : 0xb37c42;
+                px[y * 16 + x] = HexRGBA(col, 255);
+            }
+        }
+        return UploadRGBA(px, 16, 16, false, false, true);
     }
 
     // Sharp caustic light filaments matching waterFn (script.js:44-46)
@@ -789,6 +808,38 @@ private:
             for (int j = 0; j < 5; ++j) r.Rect(0xf2efe9,9,3+j,1+j,1);
             r.Rect(0xa9713a,2,10,12,2); r.Rect(0xc98b4b,2,10,12,1); r.Rect(0x6e4420,3,12,10,1); r.Rect(0xa9713a,1,9,2,1); r.Rect(0xa9713a,13,9,2,1);
         });
+        MakeIcon("meja_kerja", [](PixelCanvas& r) {
+            r.Rect(0x6e4420, 2, 2, 12, 12);
+            r.Rect(0xc88d4e, 3, 3, 10, 4);
+            r.Rect(0x4b2c14, 4, 4, 2, 1); r.Rect(0x4b2c14, 7, 4, 2, 1); r.Rect(0x4b2c14, 10, 4, 2, 1);
+            r.Rect(0x9a6432, 3, 7, 10, 6);
+            r.Rect(0x6e4420, 7, 7, 2, 6);
+            r.Rect(0xc8cbd6, 4, 9, 2, 3); r.Rect(0xc8cbd6, 10, 8, 2, 2);
+        });
+        MakeIcon("helm_besi", [](PixelCanvas& r) {
+            r.Rect(0xc8ccd6, 4, 3, 8, 9); r.Rect(0xeef2fa, 5, 4, 6, 3);
+            r.Rect(0xd4a43a, 7, 2, 2, 7); r.Rect(0x1f222a, 5, 7, 6, 2);
+            r.Rect(0x8c92a0, 4, 9, 2, 4); r.Rect(0x8c92a0, 10, 9, 2, 4);
+        });
+        MakeIcon("baju_besi", [](PixelCanvas& r) {
+            r.Rect(0xc8ccd6, 3, 3, 10, 10); r.Rect(0x7c8290, 6, 3, 4, 2);
+            r.Rect(0xeef2fa, 4, 4, 8, 3); r.Rect(0xd4a43a, 5, 9, 6, 2);
+            r.Rect(0x9a9fad, 2, 4, 2, 5); r.Rect(0x9a9fad, 12, 4, 2, 5);
+        });
+        MakeIcon("celana_besi", [](PixelCanvas& r) {
+            r.Rect(0xd4a43a, 3, 2, 10, 2);
+            r.Rect(0xc8ccd6, 3, 4, 4, 10); r.Rect(0xc8ccd6, 9, 4, 4, 10);
+            r.Rect(0x9298a8, 7, 4, 2, 3); r.Rect(0xeef2fa, 4, 8, 2, 2); r.Rect(0xeef2fa, 10, 8, 2, 2);
+        });
+        MakeIcon("sepatu_besi", [](PixelCanvas& r) {
+            r.Rect(0xb8becb, 2, 7, 4, 6); r.Rect(0xb8becb, 10, 7, 4, 6);
+            r.Rect(0xe4e8f2, 2, 11, 5, 2); r.Rect(0xe4e8f2, 9, 11, 5, 2);
+            r.Rect(0xd4a43a, 3, 7, 2, 2); r.Rect(0xd4a43a, 11, 7, 2, 2);
+        });
+        MakeArt("slot_helm", {"..xxxx..",".xxxxxx.","xxxxxxxx","xx....xx","xx....xx"}, 0x7a7670);
+        MakeArt("slot_baju", {"xx....xx","xxxxxxxx","xxxxxxxx",".xxxxxx.",".xxxxxx.",".xxxxxx."}, 0x7a7670);
+        MakeArt("slot_celana", {"xxxxxxxx","xxxxxxxx","xxx..xxx","xxx..xxx","xx....xx","xx....xx"}, 0x7a7670);
+        MakeArt("slot_sepatu", {"xx....xx","xx....xx","xx....xx","xxx..xxx","xxx..xxx"}, 0x7a7670);
 
         MakeArt("heart", {".xx..xx.","xxxxxxxx","xxxxxxxx","xxxxxxxx",".xxxxxx.","..xxxx..","...xx..."}, 0xe8434f);
         MakeArt("drop", {"...x...","..xxx..","..xxx..",".xxxxx.","xxxxxxx","xxxxxxx",".xxxxx.","..xxx.."}, 0x4aa3f0);

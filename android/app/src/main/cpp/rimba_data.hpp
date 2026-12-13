@@ -3,10 +3,11 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <functional>
 
 namespace rimba {
 
-enum class ItemKind { Material, Food, Tool, Put, Cup, Rod };
+enum class ItemKind { Material, Food, Tool, Put, Cup, Rod, Armor };
 
 struct ItemDef {
     std::string id;
@@ -21,6 +22,8 @@ struct ItemDef {
 struct Recipe {
     std::string id;
     int count = 1;
+    int gw = 1, gh = 1;
+    std::vector<std::string> pattern; // row-major gw*gh ("" = empty)
     std::vector<std::pair<std::string, int>> cost;
 };
 
@@ -103,7 +106,10 @@ public:
     }
 
     static int MaxStack(const std::string& id) {
-        return (id == "gelas" || id == "gelasA") ? 1 : 99;
+        if (id == "gelas" || id == "gelasA") return 1;
+        const ItemDef* d = Get().FindItem(id);
+        if (d && (d->kind == ItemKind::Tool || d->kind == ItemKind::Rod || d->kind == ItemKind::Armor)) return 1;
+        return 99;
     }
 
     float ItemWeight(const std::string& id) const {
@@ -113,13 +119,16 @@ public:
         if (iit != items.end()) {
             if (iit->second.kind == ItemKind::Tool) return 1.8f;
             if (iit->second.kind == ItemKind::Rod) return 1.2f;
+            if (iit->second.kind == ItemKind::Armor) return 2.5f;
         }
         return 0.35f;
     }
 
     static bool IsHeavy(const std::string& id) {
         return id == "batu" || id == "besi" || id == "kapak" || id == "beliung" ||
-               id == "pedang" || id == "pedangB" || id == "tenda" || id == "api" || id == "perahu";
+               id == "pedang" || id == "pedangB" || id == "tenda" || id == "api" ||
+               id == "perahu" || id == "meja_kerja" || id == "helm_besi" ||
+               id == "baju_besi" || id == "celana_besi" || id == "sepatu_besi";
     }
 
     bool PickSpawn(Biome b, float r, ObjType& out) const {
@@ -157,19 +166,30 @@ private:
         Add("api", "Api Unggun", ItemKind::Put);
         Add("tenda", "Tenda", ItemKind::Put);
         Add("perahu", "Kapal Nelayan", ItemKind::Put);
+        Add("meja_kerja", "Meja Kerja", ItemKind::Put);
+        Add("helm_besi", "Helm Kesatria", ItemKind::Armor, 0, 0, "helm", 3);
+        Add("baju_besi", "Zirah Kesatria", ItemKind::Armor, 0, 0, "baju", 6);
+        Add("celana_besi", "Pelindung Kaki", ItemKind::Armor, 0, 0, "celana", 5);
+        Add("sepatu_besi", "Sepatu Baja", ItemKind::Armor, 0, 0, "sepatu", 3);
         Add("gelas", "Gelas", ItemKind::Cup);
         Add("gelasA", "Gelas Air", ItemKind::Food, 0, 40);
 
-        AddRecipe("kapak", 1, {{"kayu", 3}, {"batu", 2}, {"serat", 2}});
-        AddRecipe("beliung", 1, {{"kayu", 3}, {"batu", 3}, {"serat", 2}});
-        AddRecipe("pedang", 1, {{"kayu", 2}, {"batu", 3}, {"serat", 2}});
-        AddRecipe("pedangB", 1, {{"kayu", 2}, {"besi", 4}, {"serat", 2}});
-        AddRecipe("obor", 2, {{"kayu", 1}, {"serat", 1}});
-        AddRecipe("api", 1, {{"kayu", 5}, {"batu", 3}});
-        AddRecipe("tenda", 1, {{"kayu", 6}, {"serat", 8}});
-        AddRecipe("daging", 1, {{"dagingM", 1}, {"kayu", 1}});
-        AddRecipe("gelas", 1, {{"kayu", 2}, {"serat", 1}});
-        AddRecipe("perahu", 1, {{"kayu", 20}, {"serat", 10}});
+        // Minecraft-style shaped recipes (gw<=2 && gh<=2 craftable in 2x2 Bag; 3x3 needs Meja Kerja)
+        AddGrid("meja_kerja", 1, {{"kayu","kayu"}, {"kayu","kayu"}});
+        AddGrid("obor",       2, {{"serat"}, {"kayu"}});
+        AddGrid("gelas",      1, {{"kayu","kayu"}, {"serat",""}});
+        AddGrid("daging",     1, {{"dagingM"}, {"kayu"}});
+        AddGrid("kapak",      1, {{"batu","batu"}, {"batu","kayu"}, {"","kayu"}});
+        AddGrid("beliung",    1, {{"batu","batu","batu"}, {"","kayu",""}, {"","kayu",""}});
+        AddGrid("pedang",     1, {{"batu"}, {"batu"}, {"kayu"}});
+        AddGrid("pedangB",    1, {{"besi"}, {"besi"}, {"kayu"}});
+        AddGrid("helm_besi",  1, {{"besi","besi","besi"}, {"besi","","besi"}});
+        AddGrid("baju_besi",  1, {{"besi","","besi"}, {"besi","besi","besi"}, {"besi","besi","besi"}});
+        AddGrid("celana_besi",1, {{"besi","besi","besi"}, {"besi","","besi"}, {"besi","","besi"}});
+        AddGrid("sepatu_besi",1, {{"besi","","besi"}, {"besi","","besi"}});
+        AddGrid("api",        1, {{"","kayu",""}, {"kayu","serat","kayu"}, {"batu","batu","batu"}});
+        AddGrid("tenda",      1, {{"","kayu",""}, {"serat","serat","serat"}, {"kayu","","kayu"}});
+        AddGrid("perahu",     1, {{"kayu","serat","kayu"}, {"kayu","kayu","kayu"}});
 
         objects[int(ObjType::Tree)] = {ObjType::Tree, 6, "axe", 0.6f, 99.0f, true, {"kayu"}, 3, 4, 3, 0};
         objects[int(ObjType::Birch)] = {ObjType::Birch, 5, "axe", 0.4f, 99.0f, true, {"kayu"}, 3, 4, 3, 0};
@@ -209,34 +229,81 @@ private:
         }
         Add("gosong", "Ikan Gosong", ItemKind::Food, 3, 0);
 
-        AddRecipe("pancing1", 1, {{"kayu", 3}, {"serat", 4}});
-        AddRecipe("pancing2", 1, {{"kayu", 3}, {"besi", 3}, {"serat", 6}});
-        AddRecipe("pancing3", 1, {{"kayu", 2}, {"besi", 8}, {"serat", 10}});
+        AddGrid("pancing1", 1, {{"","","kayu"}, {"","kayu","serat"}, {"kayu","","serat"}});
+        AddGrid("pancing2", 1, {{"","","besi"}, {"","besi","serat"}, {"besi","","serat"}});
+        AddGrid("pancing3", 1, {{"","","besi"}, {"","besi","kulit"}, {"besi","","wol"}});
 
         weights["kayu"] = 1.0f; weights["batu"] = 1.6f; weights["besi"] = 2.4f;
-        weights["tenda"] = 6.0f; weights["perahu"] = 14.0f; weights["api"] = 3.0f;
+        weights["tenda"] = 6.0f; weights["perahu"] = 14.0f; weights["api"] = 3.0f; weights["meja_kerja"] = 3.0f;
         weights["serat"] = 0.2f; weights["beri"] = 0.15f; weights["kaktus"] = 0.4f; weights["obor"] = 0.6f;
     }
 
     void Add(const std::string& id, const std::string& name, ItemKind k, int h = 0, int th = 0, const std::string& t = "", int p = 0) {
         items[id] = {id, name, k, h, th, t, p};
     }
-    void AddRecipe(const std::string& id, int cnt, std::vector<std::pair<std::string, int>> cost) {
-        recipes.push_back({id, cnt, std::move(cost)});
+    void AddGrid(const std::string& id, int cnt, const std::vector<std::vector<std::string>>& rows) {
+        int r0 = 9, r1 = -1, c0 = 9, c1 = -1;
+        for (int r = 0; r < int(rows.size()); ++r) {
+            for (int c = 0; c < int(rows[r].size()); ++c) {
+                if (!rows[r][c].empty()) { r0 = std::min(r0, r); r1 = std::max(r1, r); c0 = std::min(c0, c); c1 = std::max(c1, c); }
+            }
+        }
+        Recipe rec; rec.id = id; rec.count = cnt;
+        if (r1 >= r0 && c1 >= c0) {
+            rec.gw = c1 - c0 + 1;
+            rec.gh = r1 - r0 + 1;
+            rec.pattern.resize(size_t(rec.gw * rec.gh));
+            std::unordered_map<std::string, int> counts;
+            for (int r = r0; r <= r1; ++r) {
+                for (int c = c0; c <= c1; ++c) {
+                    std::string tok = (c < int(rows[r].size())) ? rows[r][c] : "";
+                    rec.pattern[(r - r0) * rec.gw + (c - c0)] = tok;
+                    if (!tok.empty()) counts[tok]++;
+                }
+            }
+            for (const auto& kv : counts) rec.cost.push_back(kv);
+        }
+        recipes.push_back(std::move(rec));
     }
 };
 
 class Inventory {
 public:
-    static constexpr int Size = 24;
-    static constexpr int Hotbar = 8;
+    static constexpr int Size = 36;    // 9 Hotbar + 27 Backpack (Minecraft layout)
+    static constexpr int Hotbar = 9;
     Slot slots[Size];
+    Slot armor[4];     // 0=helm, 1=baju, 2=celana, 3=sepatu
+    Slot craftGrid[9]; // 3x3 (2x2 uses indices 0,1 and 3,4)
+    Slot cursor;
     int held = -1;
     bool dirty = true;
     std::string lastToast;
 
+    static int ArmorSlotFor(const std::string& id) {
+        const ItemDef* d = GameData::Get().FindItem(id);
+        if (!d || d->kind != ItemKind::Armor) return -1;
+        if (d->tool == "helm") return 0;
+        if (d->tool == "baju") return 1;
+        if (d->tool == "celana") return 2;
+        if (d->tool == "sepatu") return 3;
+        return -1;
+    }
+
+    int TotalDefense() const {
+        int def = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (armor[i].empty()) continue;
+            const ItemDef* d = GameData::Get().FindItem(armor[i].id);
+            if (d && d->kind == ItemKind::Armor) def += d->power;
+        }
+        return def;
+    }
+
     void Clear() {
         for (int i = 0; i < Size; ++i) slots[i] = Slot{};
+        for (int i = 0; i < 4; ++i) armor[i] = Slot{};
+        for (int i = 0; i < 9; ++i) craftGrid[i] = Slot{};
+        cursor = Slot{};
         held = -1; dirty = true;
     }
 
@@ -350,6 +417,194 @@ public:
         for (const auto& kv : r.cost) Remove(kv.first, kv.second * n);
         Add(r.id, per * n, feedOut);
         return true;
+    }
+
+    const Recipe* MatchCraft(bool is3x3) const {
+        int c0 = 9, c1 = -1, r0 = 9, r1 = -1;
+        int dim = is3x3 ? 3 : 2;
+        for (int r = 0; r < dim; ++r) {
+            for (int c = 0; c < dim; ++c) {
+                if (!craftGrid[r * 3 + c].empty()) {
+                    r0 = std::min(r0, r); r1 = std::max(r1, r);
+                    c0 = std::min(c0, c); c1 = std::max(c1, c);
+                }
+            }
+        }
+        if (r1 < r0 || c1 < c0) return nullptr;
+        int gw = c1 - c0 + 1, gh = r1 - r0 + 1;
+        for (const auto& rec : GameData::Get().recipes) {
+            if (!is3x3 && (rec.gw > 2 || rec.gh > 2)) continue;
+            if (rec.gw != gw || rec.gh != gh) continue;
+            bool matchNormal = true, matchMirror = true;
+            for (int r = 0; r < gh; ++r) {
+                for (int c = 0; c < gw; ++c) {
+                    const std::string& gId = craftGrid[(r0 + r) * 3 + (c0 + c)].id;
+                    if (gId != rec.pattern[r * gw + c]) matchNormal = false;
+                    if (gId != rec.pattern[r * gw + (gw - 1 - c)]) matchMirror = false;
+                }
+            }
+            if (matchNormal || matchMirror) return &rec;
+        }
+        return nullptr;
+    }
+
+    bool AutoFillCraft(const Recipe& r, bool is3x3, std::string* feedOut = nullptr) {
+        ReturnCraftGrid();
+        if (!is3x3 && (r.gw > 2 || r.gh > 2)) {
+            if (feedOut) *feedOut = "Butuh Meja Kerja (3x3)!";
+            return false;
+        }
+        if (!CanCraft(r)) {
+            if (feedOut) *feedOut = "Bahan belum cukup!";
+            return false;
+        }
+        for (int row = 0; row < r.gh; ++row) {
+            for (int col = 0; col < r.gw; ++col) {
+                const std::string& need = r.pattern[row * r.gw + col];
+                if (need.empty()) continue;
+                Remove(need, 1);
+                craftGrid[row * 3 + col] = {need, 1};
+            }
+        }
+        dirty = true;
+        return true;
+    }
+
+    bool TakeCraftOutput(bool is3x3, bool takeAll, std::string* feedOut = nullptr) {
+        const Recipe* rec = MatchCraft(is3x3);
+        if (!rec) return false;
+        int maxBatches = 999999;
+        int dim = is3x3 ? 3 : 2;
+        for (int r = 0; r < dim; ++r) for (int c = 0; c < dim; ++c) {
+            const Slot& s = craftGrid[r * 3 + c];
+            if (!s.empty()) maxBatches = std::min(maxBatches, s.n);
+        }
+        if (maxBatches <= 0 || maxBatches > 99) maxBatches = 1;
+        int per = std::max(1, rec->count);
+        int batches = takeAll ? maxBatches : 1;
+        int outMax = GameData::MaxStack(rec->id);
+        int freeSlots = (takeAll ? FreeRoom(rec->id) / per : (cursor.empty() ? 1 : (cursor.id == rec->id ? std::max(0, (outMax - cursor.n) / per) : FreeRoom(rec->id) / per)));
+        batches = std::min(batches, freeSlots);
+        if (batches < 1) { if (feedOut) *feedOut = "Tas/tangan penuh!"; return false; }
+
+        for (int r = 0; r < dim; ++r) for (int c = 0; c < dim; ++c) {
+            Slot& s = craftGrid[r * 3 + c];
+            if (!s.empty()) {
+                s.n -= batches;
+                if (s.n <= 0) s = Slot{};
+            }
+        }
+        int totalOut = batches * per;
+        if (!takeAll && (cursor.empty() || (cursor.id == rec->id && cursor.n + totalOut <= outMax))) {
+            cursor.id = rec->id;
+            cursor.n += totalOut;
+        } else {
+            Add(rec->id, totalOut, feedOut);
+        }
+        dirty = true;
+        if (feedOut && feedOut->empty()) {
+            const ItemDef* d = GameData::Get().FindItem(rec->id);
+            *feedOut = "Dibuat " + std::to_string(totalOut) + " " + (d ? d->name : rec->id);
+        }
+        return true;
+    }
+
+    void ReturnCraftGrid(const std::function<void(const std::string&, int)>& dropFn = nullptr) {
+        auto putBack = [&](Slot& s) {
+            if (s.empty()) return;
+            int left = Add(s.id, s.n);
+            if (left > 0 && dropFn) dropFn(s.id, left);
+            s = Slot{};
+        };
+        for (int i = 0; i < 9; ++i) putBack(craftGrid[i]);
+        putBack(cursor);
+    }
+
+    void ClickSlot(Slot& target, int splitMode, const std::string& onlyArmorKind = "") {
+        auto allowed = [&](const std::string& id) {
+            if (onlyArmorKind.empty()) return true;
+            const ItemDef* d = GameData::Get().FindItem(id);
+            return d && d->kind == ItemKind::Armor && d->tool == onlyArmorKind;
+        };
+        if (splitMode == 1) { // Split ÷2 pickup / place 1
+            if (cursor.empty() && !target.empty()) {
+                int take = (target.n + 1) / 2;
+                cursor = {target.id, take};
+                target.n -= take;
+                if (target.n <= 0) target = Slot{};
+            } else if (!cursor.empty() && allowed(cursor.id)) {
+                int mx = GameData::MaxStack(cursor.id);
+                if (target.empty()) {
+                    target = {cursor.id, 1};
+                    cursor.n -= 1;
+                } else if (target.id == cursor.id && target.n < mx) {
+                    target.n += 1;
+                    cursor.n -= 1;
+                }
+                if (cursor.n <= 0) cursor = Slot{};
+            }
+            dirty = true;
+            return;
+        }
+        if (splitMode == 2) { // 1-per-tap mode
+            if (cursor.empty() && !target.empty()) {
+                cursor = {target.id, 1};
+                target.n -= 1;
+                if (target.n <= 0) target = Slot{};
+            } else if (!cursor.empty() && allowed(cursor.id)) {
+                int mx = GameData::MaxStack(cursor.id);
+                if (target.empty()) {
+                    target = {cursor.id, 1};
+                    cursor.n -= 1;
+                } else if (target.id == cursor.id && target.n < mx) {
+                    target.n += 1;
+                    cursor.n -= 1;
+                }
+                if (cursor.n <= 0) cursor = Slot{};
+            }
+            dirty = true;
+            return;
+        }
+        // Normal Minecraft Left-Click
+        if (cursor.empty()) {
+            if (!target.empty()) { cursor = target; target = Slot{}; }
+        } else if (allowed(cursor.id)) {
+            int mx = GameData::MaxStack(cursor.id);
+            if (target.empty()) {
+                target = cursor;
+                cursor = Slot{};
+            } else if (target.id == cursor.id && target.n < mx) {
+                int put = std::min(cursor.n, mx - target.n);
+                target.n += put;
+                cursor.n -= put;
+                if (cursor.n <= 0) cursor = Slot{};
+            } else {
+                std::swap(target, cursor);
+            }
+        }
+        dirty = true;
+    }
+
+    void QuickEquipOrMove(int slotIdx) {
+        if (slotIdx < 0 || slotIdx >= Size || slots[slotIdx].empty()) return;
+        int as = ArmorSlotFor(slots[slotIdx].id);
+        if (as >= 0) {
+            std::swap(armor[as], slots[slotIdx]);
+            if (held == slotIdx) held = -1;
+            dirty = true;
+            return;
+        }
+        int lo = (slotIdx < Hotbar) ? Hotbar : 0;
+        int hi = (slotIdx < Hotbar) ? Size : Hotbar;
+        for (int q = lo; q < hi; ++q) {
+            if (!slots[q].empty() && slots[q].id == slots[slotIdx].id && slots[q].n < GameData::MaxStack(slots[q].id)) {
+                MoveSlot(slotIdx, q);
+                if (slots[slotIdx].empty()) return;
+            }
+        }
+        for (int q = lo; q < hi; ++q) {
+            if (slots[q].empty()) { MoveSlot(slotIdx, q); return; }
+        }
     }
 };
 

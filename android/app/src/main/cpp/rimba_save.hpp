@@ -37,6 +37,7 @@ struct WorldSave {
     float st = 100, tp = 36.6f, wet = 0;
     float wx[5]{};
     Slot inv[Inventory::Size];
+    Slot armor[4];
     std::vector<std::string> removed;
     std::vector<PlacedSave> placed;
     std::vector<DropSave> drops;
@@ -207,6 +208,11 @@ inline bool SaveWorld(const std::string& id, const WorldSave& d) {
             out += "inv=" + std::to_string(i) + "," + d.inv[i].id + "," + std::to_string(d.inv[i].n) + "\n";
         }
     }
+    for (int i = 0; i < 4; ++i) {
+        if (!d.armor[i].empty()) {
+            out += "arm=" + std::to_string(i) + "," + d.armor[i].id + "," + std::to_string(d.armor[i].n) + "\n";
+        }
+    }
     for (const auto& r : d.removed) out += "rm=" + r + "\n";
     for (const auto& pl : d.placed) {
         std::snprintf(buf, sizeof(buf), "pl=%s,%.3f,%.3f,%.4f,%.3f\n", pl.id.c_str(), pl.x, pl.z, pl.ry, pl.fuel);
@@ -253,6 +259,13 @@ inline bool LoadWorld(const std::string& id, WorldSave& d) {
                 int idx = static_cast<int>(std::strtol(v.substr(0, c1).c_str(), nullptr, 10));
                 int cnt = static_cast<int>(std::strtol(v.substr(c2 + 1).c_str(), nullptr, 10));
                 if (idx >= 0 && idx < Inventory::Size) d.inv[idx] = {v.substr(c1 + 1, c2 - c1 - 1), cnt};
+            }
+        } else if (k == "arm") {
+            size_t c1 = v.find(','), c2 = c1 == std::string::npos ? std::string::npos : v.find(',', c1 + 1);
+            if (c2 != std::string::npos) {
+                int idx = static_cast<int>(std::strtol(v.substr(0, c1).c_str(), nullptr, 10));
+                int cnt = static_cast<int>(std::strtol(v.substr(c2 + 1).c_str(), nullptr, 10));
+                if (idx >= 0 && idx < 4) d.armor[idx] = {v.substr(c1 + 1, c2 - c1 - 1), cnt};
             }
         } else if (k == "pl") {
             size_t c1 = v.find(',');

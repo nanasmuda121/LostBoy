@@ -56,12 +56,11 @@ jobs:
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
             - Quaternius UAL 1 + UAL 2 animations (`34` clips: Sneak/Crouch, 3-hit Punch combos, TreeChopping, Sword combos, Zombie Idle/Walk/Scratch, Consume)
-            - Custom rigged & GPU-skinned 3D models (`Zombie`, `Cow`, `Horse`, `Chicken`, plus playable `Boy` & `Girl`) — zero joint seams or see-through culling holes
-            - Fixed Tent Respawn (`bedSpawn` saved immediately upon placing/sleeping + doorway respawn + Zombie combat priority over tent pickup + Boy/Girl death title)
-            - Fixed Horse Riding Pose (astride saddle height `1.26m` + outward-hugging knee/thigh angles + natural rein grip)
-            - Zombie Sunlight Burn & Tree/Tent Shade Shelter (`5.8 dmg/s` with fire embers/smoke & glowing heat tint in daylight unless sheltering under trees/tents)
-            - Crisp Web Lucide SVG HUD & button icons (`UIIcons.bin`) + Floating Dynamic Analog Joystick (spawns cleanly wherever tapped in its movement area)
-            - Full Gender Customization (`Boy` / `Girl`), fixed upward Camera Y spring-arm collision, and Full 3D Diving mechanic
+            - Custom rigged & GPU-skinned 3D models (`Zombie`, `Cow`, `Horse`, `Chicken`, plus playable `Boy` & `Girl`) and custom user 3D models (`knight_armor`, `autumn_sword`, `stillson_axe`, `pickaxe`, `fishing_rod`, `tenda_camping_25m`)
+            - Full Boat Hull, Deck, Hatch, Cabin Wall, Mast & Multi-Point Water/Obstacle/Boat Collision
+            - Minecraft-style 36-Slot Inventory (`9` Hotbar + `27` Bag + `4` Armor Slots + Stack Cursor & `÷2`/`x1` Split Modes) & Shaped `2x2` + `3x3` Crafting Table (`Meja Kerja` + Interactive Recipe Book)
+            - Fixed Tent Respawn (`bedSpawn` instant save & doorway respawn), fixed Horse Riding pose, Zombie sunlight burn & tree/tent shade shelter
+            - Web Lucide SVG HUD buttons (`UIIcons.bin`) + Floating Dynamic Analog Joystick + Full 3D Diving Mechanic
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -222,7 +222,8 @@ public:
             else if (id == "besi") hex = 0xb5602a; else if (id == "serat") hex = 0x8fb43a;
             else if (id == "beri") hex = 0x34508f; else if (id == "kaktus") hex = 0x4aaa5a;
             else if (id == "tenda") hex = 0xd65a4a; else if (id == "api") hex = 0x6b4423;
-            else if (id == "perahu") hex = 0x9a6a3a;
+            else if (id == "perahu") hex = 0x9a6a3a; else if (id == "meja_kerja") hex = 0xa6743d;
+            else if (id == "helm_besi" || id == "baju_besi" || id == "celana_besi" || id == "sepatu_besi") hex = 0xc8ccd6;
             else if (id == "dagingM") hex = 0xc94242; else if (id == "daging") hex = 0x8b4620;
             else if (id == "wol") hex = 0xf2efe9; else if (id == "kulit") hex = 0x8a522c;
             else if (id == "busuk") hex = 0x4b6a38;
@@ -562,15 +563,22 @@ public:
             outVib = 15;
         }
 
-        s.ry -= steer * 1.05f * Clamp01(std::abs(speed) / 3.5f) * (speed < 0.0f ? -1.0f : 1.0f) * dt;
+        float nextRy = s.ry - steer * 1.05f * Clamp01(std::abs(speed) / 3.5f) * (speed < 0.0f ? -1.0f : 1.0f) * dt;
+        std::string hitWhy;
+        if (world.IsBoatClear(s.boatIdx, b.x, b.z, nextRy, b.y, hitWhy)) {
+            s.ry = nextRy;
+        }
         float sy = std::sin(s.ry), cy = std::cos(s.ry);
         float nx = s.x + sy * speed * dt, nz = s.z + cy * speed * dt;
-        float pr = speed >= 0.0f ? 4.6f : -3.5f;
-        if (world.H(nx + sy * pr, nz + cy * pr) < -0.5f && world.H(nx, nz) < -0.5f) {
+        if (world.IsBoatClear(s.boatIdx, nx, nz, s.ry, b.y, hitWhy)) {
             s.x = nx; s.z = nz;
+        } else if (world.IsBoatClear(s.boatIdx, nx, s.z, s.ry, b.y, hitWhy)) {
+            s.x = nx; speed *= 0.65f;
+        } else if (world.IsBoatClear(s.boatIdx, s.x, nz, s.ry, b.y, hitWhy)) {
+            s.z = nz; speed *= 0.65f;
         } else {
-            if (std::abs(speed) > 2.5f) { toast = "Kandas! Ada daratan"; audio.Play("hit"); outVib = 50; }
-            speed *= -0.25f;
+            if (std::abs(speed) > 2.2f) { toast = hitWhy.empty() ? "Kandas! Ada halangan" : hitWhy; audio.Play("hit"); outVib = 50; }
+            speed *= -0.22f;
         }
 
         s.mv = std::abs(speed) / MV;

@@ -41,6 +41,8 @@ struct UIEvents {
     std::function<void()> onDismount;
     std::function<void()> onGrillFlip;
     std::function<void()> onGrillLift;
+    std::function<void()> onCloseBag;
+    std::function<bool()> onNearCraftTable;
 };
 
 struct FontAtlas {
@@ -135,10 +137,12 @@ public:
     int nwDiff = 1, nwGender = 0;
     bool nwDC = true, nwWC = true;
 
-    // Bag / Craft state
-    bool craftTab = false;
+    // Bag / Minecraft Craft state
+    bool craft3x3 = false;
+    bool recipeBook = false;
     int selSlot = -1;
-    bool moveMode = false;
+    int mcSplitMode = 0; // 0 = Semua, 1 = /2, 2 = x1
+    Vec2 lastPtrPos{390, 220};
 
     FontAtlas font;
     UIEvents ev;
@@ -362,7 +366,7 @@ public:
         else if (screen == Screen::Settings) RenderSettings(sh, tx, S);
         else if (screen == Screen::Help) RenderHelp(sh, tx);
         else if (screen == Screen::Pause) RenderPause(sh, tx, curWorldName);
-        else if (screen == Screen::Bag) RenderBagModal(sh, tx, inv);
+        else if (screen == Screen::Bag) RenderBagModal(sh, tx, inv, ps);
         else if (screen == Screen::Death) RenderDeath(sh, tx, ps.gender);
 
         if (cfmOpen) RenderConfirm(sh, tx);
@@ -494,7 +498,7 @@ private:
         ny = virtH - safeB - 94.0f - 48.0f;
     }
     void HotbarRect(float& hx, float& hy, float& hw, float& hh) const {
-        hw = 384.0f; hh = 52.0f; hx = (virtW - hw) * 0.5f; hy = virtH - safeB - hh - 8.0f;
+        hw = 414.0f; hh = 50.0f; hx = (virtW - hw) * 0.5f; hy = virtH - safeB - hh - 8.0f;
     }
     Vec2 WheelCenter() const { return {safeL + 84.0f, virtH - safeB - 78.0f}; }
     void ThrRect(float& x, float& y, float& w, float& h) const {
@@ -521,6 +525,12 @@ private:
             DrawBox(sh, tx, bx + 26.0f, ry + 2.0f, 114.0f, 12.0f, CDark(), CSlot());
             float fw = 114.0f * Clamp01(bars[i].val);
             if (fw > 1.0f) DrawRect(sh, tx.rounded, bx + 26.0f, ry + 2.0f, fw, 12.0f, bars[i].col);
+        }
+        int armorDef = inv.TotalDefense();
+        if (armorDef > 0) {
+            DrawBox(sh, tx, bx + 154.0f, by + 2.0f, 66.0f, 26.0f, cardBg, HexColor(0x9fb8dc));
+            DrawRect(sh, tx.GetUIIcon("shield"), bx + 159.0f, by + 6.0f, 18.0f, 18.0f, {1,1,1,1});
+            DrawText(sh, tx, "+" + std::to_string(armorDef), bx + 181.0f, by + 8.0f, 12.0f, HexColor(0xdce8fa));
         }
         if (ps.diving || ps.o2 < 99.5f) {
             float o2y = by + 92.0f;
@@ -566,19 +576,24 @@ private:
             hitboxes.push_back({x, uy, 46.0f, 46.0f, std::move(cb)});
         };
         drawUtil(ux, "gear", CWood(), [&]() { screen = Screen::Pause; });
-        drawUtil(ux - 52.0f, "craft", CAmber(), [&]() { craftTab = true; moveMode = false; scrollY = 0; screen = Screen::Bag; });
-        drawUtil(ux - 104.0f, "bag", CPanel(), [&]() { craftTab = false; moveMode = false; scrollY = 0; screen = Screen::Bag; });
+        drawUtil(ux - 52.0f, "craft", CAmber(), [&]() {
+            craft3x3 = ev.onNearCraftTable ? ev.onNearCraftTable() : false;
+            recipeBook = true; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+        });
+        drawUtil(ux - 104.0f, "bag", CPanel(), [&]() {
+            craft3x3 = false; recipeBook = false; selSlot = -1; scrollY = 0; screen = Screen::Bag;
+        });
 
-        // Bottom Hotbar (#hb)
+        // Bottom Hotbar (#hb) — 9 Minecraft slots
         float hx, hy, hw, hh; HotbarRect(hx, hy, hw, hh);
         DrawBox(sh, tx, hx, hy, hw, hh, cardBg, CGold());
         for (int i = 0; i < Inventory::Hotbar; ++i) {
-            float sx = hx + 7.0f + i * 47.0f, sy = hy + 4.0f;
-            DrawBox(sh, tx, sx, sy, 43.0f, 43.0f, (i == inv.held) ? CGreen() : CSlot(), CWood());
+            float sx = hx + 7.0f + i * 45.0f, sy = hy + 4.0f;
+            DrawBox(sh, tx, sx, sy, 41.0f, 41.0f, (i == inv.held) ? CGreen() : CSlot(), CWood());
             const Slot& sl = inv.slots[i];
             if (!sl.empty()) {
-                DrawRect(sh, tx.GetIcon(sl.id), sx + 6.0f, sy + 6.0f, 31.0f, 31.0f, {1,1,1,1});
-                if (sl.n > 1) DrawText(sh, tx, std::to_string(sl.n), sx + 41.0f, sy + 27.0f, 11.5f, CCream(), 2);
+                DrawRect(sh, tx.GetIcon(sl.id), sx + 5.0f, sy + 5.0f, 31.0f, 31.0f, {1,1,1,1});
+                if (sl.n > 1) DrawText(sh, tx, std::to_string(sl.n), sx + 39.0f, sy + 26.0f, 11.0f, CCream(), 2);
             }
             if (i == inv.held) DrawRect(sh, tx.circle, sx + 3.0f, sy + 3.0f, 7.0f, 7.0f, CGreen());
         }
@@ -959,107 +974,244 @@ private:
         });
     }
 
-    void RenderBagModal(const ShaderBank& sh, const TextureBank& tx, const Inventory& inv) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
-        float w = 550, h = std::min(416.0f, virtH - 18.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
-        DrawBtn(sh, tx, x + 12, y + 10, 114, 34, "TAS", !craftTab ? CGreen() : CPanel(), !craftTab ? CDark() : CCream(), 14.5f, [&]() { craftTab = false; scrollY = 0; });
-        DrawBtn(sh, tx, x + 134, y + 10, 114, 34, "BUAT", craftTab ? CGreen() : CPanel(), craftTab ? CDark() : CCream(), 14.5f, [&]() { craftTab = true; scrollY = 0; });
-        DrawBtn(sh, tx, x + w - 44, y + 10, 34, 34, "X", CRed(), CCream(), 15, [&]() { screen = Screen::Playing; });
-
+    void RenderBagModal(const ShaderBank& sh, const TextureBank& tx, const Inventory& inv, const PlayerState& ps) {
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.62f});
+        float w = 456.0f, h = std::min(416.0f, virtH - 12.0f);
+        float bw = 224.0f;
+        float bx0 = (virtW - (w + bw + 10.0f)) * 0.5f;
+        float x = recipeBook ? std::max(safeL + 8.0f + bw + 10.0f, bx0 + bw + 10.0f) : (virtW - w) * 0.5f;
+        float y = (virtH - h) * 0.5f;
         Inventory* pI = editInvPtr;
-        float bodyY = y + 52, bodyH = h - 62;
-        BeginScroll(x + 12, bodyY, w - 24, bodyH);
-        float ry = bodyY + 4 - scrollY;
+        auto closeBag = [&]() {
+            screen = Screen::Playing;
+            if (ev.onCloseBag) ev.onCloseBag();
+        };
 
-        if (!craftTab) {
-            DrawText(sh, tx, "HOTBAR", x + 20, ry, 12.5f, CGold()); ry += 19;
-            for (int i = 0; i < Inventory::Size; ++i) {
-                if (i == 8) { ry += 55; DrawText(sh, tx, "TAS", x + 20, ry, 12.5f, CGold()); ry += 19; }
-                int col = (i < 8) ? i : ((i - 8) % 8);
-                int row = (i < 8) ? 0 : ((i - 8) / 8);
-                float sx = x + 20 + col * 64.0f, sy = ry + row * 54.0f;
-                Vec4 bg = (moveMode && i == selSlot) ? CAmber() : (i == selSlot) ? CGold() : (i == inv.held) ? CGreen() : CSlot();
-                DrawBox(sh, tx, sx, sy, 50, 50, bg, CWood());
-                const Slot& sl = inv.slots[i];
-                if (!sl.empty()) {
-                    DrawRect(sh, tx.GetIcon(sl.id), sx + 7, sy + 7, 36, 36, {1,1,1,1});
-                    DrawText(sh, tx, std::to_string(sl.n), sx + 47, sy + 32, 12, CCream(), 2);
-                }
-                hitboxes.push_back({sx, sy, 50, 50, [&, pI, i]() {
-                    if (moveMode && selSlot >= 0 && !pI->slots[selSlot].empty() && i != selSlot) {
-                        pI->MoveSlot(selSlot, i); moveMode = false; selSlot = i;
-                    } else { moveMode = false; selSlot = i; }
-                }});
-            }
-            ry += 112.0f;
-            DrawBox(sh, tx, x + 16, ry, w - 32, 82, CSlot(), CPanel());
-            if (selSlot >= 0 && selSlot < Inventory::Size && !inv.slots[selSlot].empty()) {
-                const Slot& sl = inv.slots[selSlot];
-                const ItemDef* it = GameData::Get().FindItem(sl.id);
-                std::string nm = it ? it->name : sl.id;
-                DrawText(sh, tx, nm + " x" + std::to_string(sl.n), x + 28, ry + 7, 14, CGold());
-                float bx = x + 26.0f, by2 = ry + 38.0f;
-                if (it && it->kind == ItemKind::Food) {
-                    std::string eid = sl.id;
-                    DrawBtn(sh, tx, bx, by2, 72, 32, eid == "gelasA" ? "Minum" : "Makan", CGreen(), CDark(), 12.5f, [&, eid, nm]() {
-                        screen = Screen::Playing;
-                        if (eid == "gelasA") { if (ev.onEat) ev.onEat(eid); }
-                        else AskConfirm("Makan " + nm + "?", [&, eid]() { if (ev.onEat) ev.onEat(eid); });
-                    });
-                    bx += 78;
-                }
-                DrawBtn(sh, tx, bx, by2, 74, 32, selSlot == inv.held ? "Lepas" : "Pegang", CAmber(), CDark(), 12.5f, [&, pI]() {
-                    pI->held = (selSlot == pI->held) ? -1 : selSlot; screen = Screen::Playing;
-                });
-                bx += 80;
-                DrawBtn(sh, tx, bx, by2, 90, 32, selSlot >= 8 ? "Ke Hotbar" : "Ke Tas", CPanel(), CCream(), 12.5f, [&, pI]() {
-                    int lo = selSlot >= 8 ? 0 : 8, hi = selSlot >= 8 ? 8 : 24, k = -1;
-                    for (int q = lo; q < hi; ++q) if (pI->slots[q].empty()) { k = q; break; }
-                    if (k < 0) { ShowFeed(selSlot >= 8 ? "Hotbar penuh" : "Tas penuh"); return; }
-                    pI->MoveSlot(selSlot, k); moveMode = false; selSlot = k;
-                });
-                bx += 96;
-                DrawBtn(sh, tx, bx, by2, 74, 32, moveMode ? "Ketuk.." : "Pindah", moveMode ? CGreen() : CPanel(), CCream(), 12.5f, [&]() { moveMode = !moveMode; });
-                bx += 80;
-                std::string did = sl.id;
-                DrawBtn(sh, tx, bx, by2, 72, 32, "Buang 1", CRed(), CCream(), 12.5f, [&, did]() { if (ev.onDropOne) ev.onDropOne(did); });
-            } else {
-                DrawText(sh, tx, moveMode ? "Ketuk slot tujuan untuk menukar." : "Pilih barang lalu Pegang / Pindah / Buang.", x + 28, ry + 30, 13.5f, CCream());
-            }
-            char wb[64]; std::snprintf(wb, sizeof(wb), "Beban: %.0f / %.0f", inv.BagWeight(), GameData::BagCapacity);
-            DrawText(sh, tx, wb, x + 20, ry + 88, 12.5f, CGold());
-            maxScroll = std::max(0.0f, (ry + scrollY + 112.0f - bodyY) - bodyH);
-        } else {
+        // Optional Left Drawer: Minecraft Recipe Book
+        if (recipeBook) {
+            float rx0 = x - bw - 10.0f;
+            DrawBox(sh, tx, rx0, y, bw, h, CWood(), CGold());
+            DrawText(sh, tx, "BUKU RESEP", rx0 + 12.0f, y + 12.0f, 14.0f, CGold());
+            DrawText(sh, tx, craft3x3 ? "Mode 3x3" : "Ketuk isi grid", rx0 + bw - 10.0f, y + 13.0f, 11.0f, CGreen(), 2);
+            float bodyY = y + 38.0f, bodyH = h - 46.0f;
+            BeginScroll(rx0 + 6.0f, bodyY, bw - 12.0f, bodyH);
+            float ry = bodyY + 2.0f - scrollY;
             const auto& recs = GameData::Get().recipes;
             for (const auto& rec : recs) {
-                if (ry + 58 > bodyY && ry < bodyY + bodyH) {
-                    bool can = inv.CanCraft(rec);
+                bool fits2 = (rec.gw <= 2 && rec.gh <= 2);
+                bool can = inv.CanCraft(rec);
+                bool usable = can && (craft3x3 || fits2);
+                if (ry + 50.0f > bodyY && ry < bodyY + bodyH) {
                     const ItemDef* res = GameData::Get().FindItem(rec.id);
-                    DrawBox(sh, tx, x + 16, ry, w - 32, 54, CSlot(), CPanel());
-                    DrawRect(sh, tx.GetIcon(rec.id), x + 24, ry + 8, 38, 38, {1,1,1,1});
+                    Vec4 rowBg = usable ? HexColor(0x274224) : (can ? HexColor(0x3f2c15) : CSlot());
+                    DrawBox(sh, tx, rx0 + 10.0f, ry, bw - 20.0f, 46.0f, rowBg, usable ? CGreen() : CPanel());
+                    DrawRect(sh, tx.GetIcon(rec.id), rx0 + 14.0f, ry + 7.0f, 30.0f, 30.0f, {1,1,1,1});
                     std::string title = (res ? res->name : rec.id) + (rec.count > 1 ? " x" + std::to_string(rec.count) : "");
-                    DrawText(sh, tx, title, x + 72, ry + 6, 13.5f, CGold());
-                    std::string need;
-                    for (const auto& kv : rec.cost) {
-                        const ItemDef* kd = GameData::Get().FindItem(kv.first);
-                        if (!need.empty()) need += ", ";
-                        need += (kd ? kd->name : kv.first) + " " + std::to_string(inv.Count(kv.first)) + "/" + std::to_string(kv.second);
+                    DrawText(sh, tx, title, rx0 + 49.0f, ry + 5.0f, 11.8f, CGold());
+                    // Tiny mini ingredient list + 2x2/3x3 tag
+                    std::string need = fits2 ? "[2x2] " : "[3x3] ";
+                    for (size_t k = 0; k < rec.cost.size(); ++k) {
+                        const ItemDef* kd = GameData::Get().FindItem(rec.cost[k].first);
+                        if (k > 0) need += ", ";
+                        need += (kd ? kd->name.substr(0, 6) : rec.cost[k].first) + std::to_string(rec.cost[k].second);
                     }
-                    DrawText(sh, tx, need, x + 72, ry + 28, 11.5f, can ? CGreen() : HexColor(0xff8278));
+                    DrawText(sh, tx, need, rx0 + 49.0f, ry + 23.0f, 10.0f, usable ? CGreen() : (fits2 || craft3x3 ? HexColor(0xff9284) : CAmber()));
                     Recipe copy = rec;
-                    DrawBtn(sh, tx, x + w - 150, ry + 10, 58, 34, "Buat", can ? CGreen() : CWood(), CDark(), 13, [&, pI, copy]() {
-                        std::string f; if (pI->Craft(copy, false, &f)) { if (audioPtr) audioPtr->Play("craft"); ShowFeed(f); } else if (!f.empty()) ShowFeed(f);
-                    });
-                    DrawBtn(sh, tx, x + w - 86, ry + 10, 58, 34, "Max", can ? CAmber() : CWood(), CDark(), 13, [&, pI, copy]() {
-                        std::string f; if (pI->Craft(copy, true, &f)) { if (audioPtr) audioPtr->Play("craft"); ShowFeed(f); } else if (!f.empty()) ShowFeed(f);
-                    });
+                    hitboxes.push_back({rx0 + 10.0f, ry, bw - 20.0f, 46.0f, [&, pI, copy]() {
+                        std::string m;
+                        if (pI->AutoFillCraft(copy, craft3x3, &m)) {
+                            if (audioPtr) audioPtr->Play("pick");
+                            ShowFeed("Pola dimuat ke grid");
+                        } else if (!m.empty()) ShowFeed(m);
+                    }});
                 }
-                ry += 60.0f;
+                ry += 50.0f;
             }
-            maxScroll = std::max(0.0f, float(recs.size()) * 60.0f - bodyH + 10.0f);
+            maxScroll = std::max(0.0f, float(recs.size()) * 50.0f - bodyH + 8.0f);
+            EndScroll();
+        } else {
+            maxScroll = 0.0f;
         }
-        EndScroll();
+
+        // Main Minecraft Survival Inventory / Workbench Panel
+        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
+        DrawText(sh, tx, craft3x3 ? "MEJA KERJA (3x3)" : "TAS KARAKTER", x + 12.0f, y + 11.0f, 14.5f, CGold());
+        // Toggle Recipe Book icon button
+        DrawBox(sh, tx, x + 178.0f, y + 7.0f, 34.0f, 26.0f, recipeBook ? CGreen() : CPanel(), CGold());
+        DrawRect(sh, tx.GetUIIcon("book"), x + 185.0f, y + 10.0f, 20.0f, 20.0f, {1,1,1,1});
+        hitboxes.push_back({x + 178.0f, y + 7.0f, 34.0f, 26.0f, [&]() { recipeBook = !recipeBook; scrollY = 0; }});
+        // Split / place-one mode toggles (Minecraft mobile touch UX)
+        const char* spLbls[3] = {"Semua", "÷2", "x1"};
+        for (int m = 0; m < 3; ++m) {
+            float sx = x + 220.0f + m * 58.0f;
+            DrawBtn(sh, tx, sx, y + 7.0f, 54.0f, 26.0f, spLbls[m], mcSplitMode == m ? CAmber() : CPanel(), mcSplitMode == m ? CDark() : CCream(), 11.5f, [&, m]() {
+                mcSplitMode = m;
+            });
+        }
+        DrawBtn(sh, tx, x + w - 38.0f, y + 7.0f, 28.0f, 26.0f, "X", CRed(), CCream(), 13.5f, closeBag);
+
+        // Helper for drawing a stackable Minecraft slot
+        auto drawMcSlot = [&](float sx, float sy, float sz, const Slot& sl, const Vec4& bg, const Vec4& bd, const char* emptyIcon, std::function<void()> onTap) {
+            DrawBox(sh, tx, sx, sy, sz, sz, bg, bd);
+            if (!sl.empty()) {
+                DrawRect(sh, tx.GetIcon(sl.id), sx + 4.0f, sy + 4.0f, sz - 8.0f, sz - 8.0f, {1,1,1,1});
+                if (sl.n > 1) DrawText(sh, tx, std::to_string(sl.n), sx + sz - 3.0f, sy + sz - 15.0f, 11.0f, CCream(), 2);
+            } else if (emptyIcon) {
+                DrawRect(sh, tx.GetIcon(emptyIcon), sx + 6.0f, sy + 6.0f, sz - 12.0f, sz - 12.0f, {1,1,1,0.45f});
+            }
+            hitboxes.push_back({sx, sy, sz, sz, std::move(onTap)});
+        };
+
+        float topY = y + 40.0f;
+        if (!craft3x3) {
+            // Left: 4 Minecraft Armor Slots (Helmet, Chestplate, Leggings, Boots)
+            const char* armKinds[4] = {"helm", "baju", "celana", "sepatu"};
+            const char* armGhost[4] = {"slot_helm", "slot_baju", "slot_celana", "slot_sepatu"};
+            for (int a = 0; a < 4; ++a) {
+                std::string k = armKinds[a];
+                drawMcSlot(x + 12.0f, topY + a * 35.0f, 32.0f, inv.armor[a], CSlot(), inv.armor[a].empty() ? CPanel() : CGold(), armGhost[a], [&, pI, a, k]() {
+                    pI->ClickSlot(pI->armor[a], mcSplitMode, k);
+                });
+            }
+            // Center-Left: Player Paper Doll Stats Box
+            DrawBox(sh, tx, x + 50.0f, topY, 108.0f, 137.0f, HexColor(0x20150d), CPanel());
+            DrawText(sh, tx, ps.gender == 1 ? "GIRL" : "BOY", x + 104.0f, topY + 6.0f, 13.5f, CGold(), 1);
+            DrawRect(sh, tx.GetUIIcon("heart"), x + 58.0f, topY + 30.0f, 15.0f, 15.0f, {1,1,1,1});
+            DrawText(sh, tx, std::to_string(int(std::ceil(ps.hp))) + "/100", x + 78.0f, topY + 31.0f, 11.5f, CCream());
+            DrawRect(sh, tx.GetUIIcon("shield"), x + 58.0f, topY + 52.0f, 15.0f, 15.0f, {1,1,1,1});
+            DrawText(sh, tx, "Def +" + std::to_string(inv.TotalDefense()), x + 78.0f, topY + 53.0f, 11.5f, HexColor(0xbad4ff));
+            DrawRect(sh, tx.GetUIIcon("bag"), x + 58.0f, topY + 74.0f, 15.0f, 15.0f, {1,1,1,1});
+            char wb[32]; std::snprintf(wb, sizeof(wb), "%.0f/%.0fkg", inv.BagWeight(), GameData::BagCapacity);
+            DrawText(sh, tx, wb, x + 78.0f, topY + 75.0f, 11.0f, CCream());
+            DrawText(sh, tx, "Ketuk Buku Resep", x + 104.0f, topY + 101.0f, 10.0f, CAmber(), 1);
+            DrawText(sh, tx, "u/ buat Meja 3x3!", x + 104.0f, topY + 115.0f, 10.0f, CGreen(), 1);
+
+            // Personal 2x2 Minecraft Crafting Grid + Output Slot
+            DrawText(sh, tx, "Buat 2x2", x + 168.0f, topY + 2.0f, 11.5f, CGold());
+            for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c) {
+                int gi = r * 3 + c;
+                drawMcSlot(x + 168.0f + c * 39.0f, topY + 20.0f + r * 39.0f, 36.0f, inv.craftGrid[gi], CSlot(), CPanel(), nullptr, [&, pI, gi]() {
+                    pI->ClickSlot(pI->craftGrid[gi], mcSplitMode);
+                });
+            }
+            DrawText(sh, tx, "▶", x + 250.0f, topY + 49.0f, 16.0f, CGold());
+            const Recipe* m2 = inv.MatchCraft(false);
+            Slot out2 = m2 ? Slot{m2->id, m2->count} : Slot{};
+            drawMcSlot(x + 266.0f, topY + 38.0f, 38.0f, out2, m2 ? HexColor(0x284d22) : CSlot(), m2 ? CGold() : CPanel(), nullptr, [&, pI]() {
+                std::string f; if (pI->TakeCraftOutput(false, false, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                else if (!f.empty()) ShowFeed(f);
+            });
+            if (m2) {
+                DrawBtn(sh, tx, x + 262.0f, topY + 82.0f, 46.0f, 22.0f, "All", CAmber(), CDark(), 11.0f, [&, pI]() {
+                    std::string f; if (pI->TakeCraftOutput(false, true, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                    else if (!f.empty()) ShowFeed(f);
+                });
+            }
+        } else {
+            // 3x3 Meja Kerja Workbench Grid + Big Output Slot
+            for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
+                int gi = r * 3 + c;
+                drawMcSlot(x + 18.0f + c * 40.0f, topY + 4.0f + r * 40.0f, 37.0f, inv.craftGrid[gi], CSlot(), CPanel(), nullptr, [&, pI, gi]() {
+                    pI->ClickSlot(pI->craftGrid[gi], mcSplitMode);
+                });
+            }
+            DrawText(sh, tx, "▶", x + 144.0f, topY + 52.0f, 18.0f, CGold());
+            const Recipe* m3 = inv.MatchCraft(true);
+            Slot out3 = m3 ? Slot{m3->id, m3->count} : Slot{};
+            drawMcSlot(x + 166.0f, topY + 40.0f, 44.0f, out3, m3 ? HexColor(0x284d22) : CSlot(), m3 ? CGold() : CPanel(), nullptr, [&, pI]() {
+                std::string f; if (pI->TakeCraftOutput(true, false, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                else if (!f.empty()) ShowFeed(f);
+            });
+            if (m3) {
+                DrawBtn(sh, tx, x + 162.0f, topY + 90.0f, 52.0f, 24.0f, "Semua", CAmber(), CDark(), 11.0f, [&, pI]() {
+                    std::string f; if (pI->TakeCraftOutput(true, true, &f)) { if (audioPtr) audioPtr->Play("craft"); if (!f.empty()) ShowFeed(f); }
+                    else if (!f.empty()) ShowFeed(f);
+                });
+            }
+        }
+
+        // Right-Top Info & Quick Actions Box (Shared for 2x2 & 3x3)
+        float ix0 = craft3x3 ? (x + 226.0f) : (x + 314.0f);
+        float iw0 = (x + w - 10.0f) - ix0;
+        DrawBox(sh, tx, ix0, topY, iw0, 137.0f, CSlot(), CPanel());
+        const Slot* inspect = !inv.cursor.empty() ? &inv.cursor : (selSlot >= 0 && selSlot < Inventory::Size && !inv.slots[selSlot].empty()) ? &inv.slots[selSlot] : nullptr;
+        if (inspect) {
+            const ItemDef* it = GameData::Get().FindItem(inspect->id);
+            std::string nm = it ? it->name : inspect->id;
+            DrawText(sh, tx, nm, ix0 + 8.0f, topY + 6.0f, 12.0f, CGold());
+            std::string desc = (!inv.cursor.empty() ? "[Di Tangan] " : "") + std::string("x") + std::to_string(inspect->n);
+            if (it && it->kind == ItemKind::Armor) desc += " · Def +" + std::to_string(it->power);
+            else if (it && it->kind == ItemKind::Tool) desc += " · Atk " + std::to_string(it->power);
+            DrawText(sh, tx, desc, ix0 + 8.0f, topY + 25.0f, 10.5f, CCream());
+
+            float bwBtn = (iw0 - 20.0f) * 0.5f;
+            if (selSlot >= 0 && selSlot < Inventory::Size && !inv.slots[selSlot].empty()) {
+                DrawBtn(sh, tx, ix0 + 7.0f, topY + 46.0f, bwBtn, 26.0f, "Cepat", CAmber(), CDark(), 11.0f, [&, pI]() {
+                    pI->QuickEquipOrMove(selSlot); selSlot = -1;
+                });
+                DrawBtn(sh, tx, ix0 + 13.0f + bwBtn, topY + 46.0f, bwBtn, 26.0f, selSlot == inv.held ? "Lepas" : "Pegang", CGreen(), CDark(), 11.0f, [&, pI, closeBag]() {
+                    pI->held = (selSlot == pI->held) ? -1 : selSlot; closeBag();
+                });
+            }
+            if (it && it->kind == ItemKind::Food) {
+                std::string eid = inspect->id;
+                DrawBtn(sh, tx, ix0 + 7.0f, topY + 76.0f, bwBtn, 26.0f, eid == "gelasA" ? "Minum" : "Makan", CGreen(), CDark(), 11.0f, [&, eid, nm, pI, closeBag]() {
+                    pI->ReturnCraftGrid(); closeBag();
+                    if (eid == "gelasA") { if (ev.onEat) ev.onEat(eid); }
+                    else AskConfirm("Makan " + nm + "?", [&, eid]() { if (ev.onEat) ev.onEat(eid); });
+                });
+            }
+            std::string did = inspect->id;
+            DrawBtn(sh, tx, ix0 + (it && it->kind == ItemKind::Food ? (13.0f + bwBtn) : 7.0f), topY + 76.0f, bwBtn, 26.0f, "Buang 1", CRed(), CCream(), 11.0f, [&, did, pI]() {
+                if (!pI->cursor.empty()) {
+                    pI->cursor.n -= 1;
+                    if (pI->cursor.n <= 0) pI->cursor = Slot{};
+                    pI->dirty = true;
+                }
+                if (ev.onDropOne) ev.onDropOne(did);
+            });
+            DrawText(sh, tx, "Ketuk Resep/Grid", ix0 + 8.0f, topY + 111.0f, 10.0f, HexColor(0xc5b89e));
+        } else {
+            DrawText(sh, tx, "Ketuk barang u/ angkat", ix0 + 8.0f, topY + 24.0f, 10.8f, CCream());
+            DrawText(sh, tx, "Taruh di grid 2x2/3x3", ix0 + 8.0f, topY + 42.0f, 10.8f, CCream());
+            DrawText(sh, tx, "Atau pakai ÷2 / x1", ix0 + 8.0f, topY + 60.0f, 10.8f, CAmber());
+            if (!inv.armor[0].empty() || !inv.armor[1].empty() || !inv.armor[2].empty() || !inv.armor[3].empty()) {
+                DrawText(sh, tx, "Armor aktif: +" + std::to_string(inv.TotalDefense()), ix0 + 8.0f, topY + 86.0f, 11.0f, HexColor(0x9fc8ff));
+            }
+        }
+
+        // Main Backpack 3x9 (slots 9..35)
+        float bagY = topY + 144.0f;
+        DrawText(sh, tx, "TAS (27 SLOT)", x + 14.0f, bagY, 11.0f, CGold());
+        for (int i = 9; i < 36; ++i) {
+            int row = (i - 9) / 9, col = (i - 9) % 9;
+            float sx = x + 14.0f + col * 48.0f, sy = bagY + 16.0f + row * 45.0f;
+            Vec4 bd = (i == selSlot) ? CGold() : CPanel();
+            drawMcSlot(sx, sy, 42.0f, inv.slots[i], CSlot(), bd, nullptr, [&, pI, i]() {
+                selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
+            });
+        }
+
+        // Bottom Hotbar (slots 0..8)
+        float hbY = bagY + 154.0f;
+        DrawText(sh, tx, "HOTBAR", x + 14.0f, hbY, 11.0f, CGold());
+        for (int i = 0; i < 9; ++i) {
+            float sx = x + 14.0f + i * 48.0f, sy = hbY + 15.0f;
+            Vec4 bg = (i == inv.held) ? HexColor(0x2f5a27) : CSlot();
+            Vec4 bd = (i == selSlot) ? CGold() : (i == inv.held) ? CGreen() : CPanel();
+            drawMcSlot(sx, sy, 42.0f, inv.slots[i], bg, bd, nullptr, [&, pI, i]() {
+                selSlot = i; pI->ClickSlot(pI->slots[i], mcSplitMode);
+            });
+        }
+
+        // Floating Minecraft Item Stack on Touch Cursor
+        if (!inv.cursor.empty()) {
+            float fx = Clamp(lastPtrPos.x - 19.0f, x, x + w - 40.0f);
+            float fy = Clamp(lastPtrPos.y - 44.0f, y, y + h - 40.0f);
+            DrawBox(sh, tx, fx, fy, 38.0f, 38.0f, {0.15f, 0.09f, 0.04f, 0.92f}, CGold());
+            DrawRect(sh, tx.GetIcon(inv.cursor.id), fx + 4.0f, fy + 4.0f, 30.0f, 30.0f, {1,1,1,1});
+            if (inv.cursor.n > 1) DrawText(sh, tx, std::to_string(inv.cursor.n), fx + 35.0f, fy + 24.0f, 11.5f, CGold(), 2);
+        }
     }
 
     void RenderDeath(const ShaderBank& sh, const TextureBank& tx, int gender = 0) {
@@ -1088,6 +1240,7 @@ private:
 
     // ---- Hit Tests ---------------------------------------------------
     void HandleModalDown(int pid, float x, float y, const SettingsData& S) {
+        lastPtrPos = {x, y};
         for (int i = int(hitboxes.size()) - 1; i >= 0; --i) {
             const auto& h = hitboxes[i];
             if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
@@ -1129,7 +1282,7 @@ private:
         }
         float hx, hy, hw, hh; HotbarRect(hx, hy, hw, hh);
         if (x >= hx && x <= hx + hw && y >= hy && y <= hy + hh) {
-            int idx = int((x - hx - 7.0f) / 47.0f);
+            int idx = int((x - hx - 7.0f) / 45.0f);
             if (idx >= 0 && idx < Inventory::Hotbar && editInvPtr) {
                 if (audioPtr) audioPtr->Play("ui");
                 if (!editInvPtr->slots[idx].empty()) editInvPtr->held = (editInvPtr->held == idx) ? -1 : idx;

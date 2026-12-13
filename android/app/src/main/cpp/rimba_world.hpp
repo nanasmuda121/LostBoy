@@ -87,13 +87,32 @@ public:
         ghostValid = false;
     }
 
+    static float BoatHalfBeam(float locZ) {
+        constexpr float stern = -3.4f, bow = 4.6f, LL = bow - stern, MB = 1.3f;
+        float u = Clamp01((locZ - stern) / LL);
+        return u < 0.55f ? MB * (0.82f + 0.18f * std::min(1.0f, u / 0.12f))
+                         : MB * std::pow(std::max(0.0f, 1.0f - std::pow((u - 0.55f) / 0.45f, 2.0f)), 0.55f);
+    }
+
+    static float BoatGunwaleH(float locZ) {
+        constexpr float stern = -3.4f, bow = 4.6f, LL = bow - stern;
+        float u = Clamp01((locZ - stern) / LL);
+        return 1.12f + (u > 0.55f ? 0.55f * std::pow((u - 0.55f) / 0.45f, 2.0f) : 0.0f);
+    }
+
     float BoatDeck(float x, float z) const {
         for (const auto& p : placed) {
             if (p.id != "perahu") continue;
             float sy = std::sin(p.ry), cy = std::cos(p.ry);
             float dx = x - p.x, dz = z - p.z;
             float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
-            if (std::abs(locX) < 1.35f && locZ > -3.0f && locZ < 3.4f) return p.y + 0.87f;
+            if (locZ >= -3.25f && locZ <= 4.30f) {
+                float bm = BoatHalfBeam(locZ) * 0.92f;
+                if (std::abs(locX) <= bm) {
+                    if (std::abs(locX) < 0.50f && locZ > 0.34f && locZ < 1.26f) return p.y + 1.04f;
+                    return p.y + 0.87f;
+                }
+            }
         }
         return -1e9f;
     }
@@ -101,7 +120,19 @@ public:
     float Ground(float x, float z, float curY) const {
         float h = H(x, z);
         float dk = BoatDeck(x, z);
-        return (dk > -1e8f && curY >= dk - 0.9f) ? std::max(h, dk) : h;
+        if (dk > -1e8f && curY >= dk - 0.95f) return std::max(h, dk);
+        // Cabin roof walkable surface if jumping/falling onto cabin roof
+        for (const auto& p : placed) {
+            if (p.id != "perahu") continue;
+            float sy = std::sin(p.ry), cy = std::cos(p.ry);
+            float dx = x - p.x, dz = z - p.z;
+            float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+            float roofY = p.y + 2.71f;
+            if (std::abs(locX) < 1.18f && locZ > -2.55f && locZ < 0.08f && curY >= roofY - 0.45f) {
+                h = std::max(h, roofY);
+            }
+        }
+        return h;
     }
 
     bool TentCover(float x, float z) const {
@@ -233,7 +264,90 @@ public:
             }
         }
         for (const auto& p : placed) {
-            if (p.id == "api" && (nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.7f * 0.7f) return false;
+            if (p.id == "api") {
+                if ((nx - p.x)*(nx - p.x) + (nz - p.z)*(nz - p.z) < 0.7f * 0.7f) return false;
+            } else if (p.id == "meja_kerja") {
+                float sy = std::sin(p.ry), cy = std::cos(p.ry);
+                float dx = nx - p.x, dz = nz - p.z;
+                float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+                if (std::abs(locX) < 0.76f && std::abs(locZ) < 0.76f && y < p.y + 0.96f) return false;
+            } else if (p.id == "tenda") {
+                float sy = std::sin(p.ry), cy = std::cos(p.ry);
+                float dx = nx - p.x, dz = nz - p.z;
+                float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+                if (y < p.y + 1.85f && locZ > -2.1f && locZ < 1.25f) {
+                    if (std::abs(locX) > 1.38f && std::abs(locX) < 2.02f) return false; // tent side canvas walls
+                    if (locZ < -1.55f && std::abs(locX) < 2.02f) return false; // rear wall
+                }
+            } else if (p.id == "perahu") {
+                float sy = std::sin(p.ry), cy = std::cos(p.ry);
+                float dx = nx - p.x, dz = nz - p.z;
+                float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+                if (locZ >= -3.65f && locZ <= 4.85f) {
+                    float bm = BoatHalfBeam(locZ);
+                    float gunY = p.y + BoatGunwaleH(locZ);
+                    if (std::abs(locX) <= bm + 0.34f && y < p.y + 2.45f) {
+                        bool onDeckHeight = (y >= p.y + 0.62f);
+                        bool insideCockpit = (std::abs(locX) < bm * 0.78f && locZ > -3.02f && locZ < 4.02f);
+                        // Outer hull & gunwale railing block both external swimmers and edge clipping (unless jumping above gunwale!)
+                        if (!onDeckHeight || (!insideCockpit && y < gunY - 0.05f)) return false;
+                        // Solid deck features: cabin side walls, front console/windshield, bow mast, forward hatch
+                        if (locZ >= -2.42f && locZ <= -0.18f && std::abs(locX) >= 0.62f && std::abs(locX) <= 1.02f) return false;
+                        if (locZ >= -0.78f && locZ <= -0.14f && std::abs(locX) <= 0.96f) return false;
+                        if (std::abs(locX) < 0.56f && locZ > 0.28f && locZ < 1.32f && y < p.y + 0.96f) return false;
+                        if (std::hypot(locX, locZ - 1.60f) < 0.30f) return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    bool IsBoatClear(int selfIdx, float bx, float bz, float bry, float boatY, std::string& outReason) const {
+        float sy = std::sin(bry), cy = std::cos(bry);
+        static const float pts[13][2] = {
+            { 0.0f,  4.65f}, {-0.65f,  3.3f}, { 0.65f,  3.3f},
+            {-1.18f,  1.8f}, { 1.18f,  1.8f}, {-1.38f,  0.2f},
+            { 1.38f,  0.2f}, {-1.34f, -1.6f}, { 1.34f, -1.6f},
+            {-1.18f, -3.45f}, { 1.18f, -3.45f}, { 0.0f, -3.50f}, { 0.0f, 0.0f}
+        };
+        for (const auto& lp : pts) {
+            float wx = bx + sy * lp[1] + cy * lp[0];
+            float wz = bz + cy * lp[1] - sy * lp[0];
+            if (H(wx, wz) >= -0.45f) { outReason = "Kandas! Ada daratan"; return false; }
+
+            int pcx = int(std::floor(wx / ChunkSize)), pcz = int(std::floor(wz / ChunkSize));
+            for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+                auto it = chunks.find(ChunkKey(pcx + dx, pcz + dz));
+                if (it == chunks.end()) continue;
+                for (const auto& o : it->second.objs) {
+                    if (o.radius <= 0.01f) continue;
+                    float r = o.radius + 0.38f;
+                    if ((wx - o.x)*(wx - o.x) + (wz - o.z)*(wz - o.z) < r * r && boatY < o.y + 3.5f) {
+                        outReason = "Menabrak batu atau pohon!";
+                        return false;
+                    }
+                }
+            }
+            for (int j = 0; j < int(placed.size()); ++j) {
+                if (j == selfIdx) continue;
+                const auto& p = placed[j];
+                if (p.id == "perahu") {
+                    float osy = std::sin(p.ry), ocy = std::cos(p.ry);
+                    float pdx = wx - p.x, pdz = wz - p.z;
+                    float lx = pdx * ocy - pdz * osy, lz = pdx * osy + pdz * ocy;
+                    if (lz >= -3.55f && lz <= 4.75f && std::abs(lx) <= BoatHalfBeam(lz) + 0.25f) {
+                        outReason = "Menabrak kapal lain!";
+                        return false;
+                    }
+                } else {
+                    float rr = (p.id == "tenda" ? 2.4f : 0.9f);
+                    if ((wx - p.x)*(wx - p.x) + (wz - p.z)*(wz - p.z) < rr * rr) {
+                        outReason = "Menabrak bangunan!";
+                        return false;
+                    }
+                }
+            }
         }
         return true;
     }

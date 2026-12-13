@@ -16,6 +16,7 @@
 #include "rimba_audio.hpp"
 #include "rimba_weather_water.hpp"
 #include "rimba_world.hpp"
+#include "rimba_models.hpp"
 #include "rimba_player_boat.hpp"
 #include "rimba_fishing.hpp"
 #include "rimba_entities.hpp"
@@ -67,6 +68,7 @@ public:
     ShaderBank shaders;
     TextureBank textures;
     ObjectMeshBank objMeshes;
+    UserModelBank userModels;
     RimbaAudio audio;
     World world;
     WaterSystem water;
@@ -191,6 +193,7 @@ public:
         entities.InitGL();
         LoadCustomModelsAsset();
         LoadPlayerModelsAsset();
+        LoadUserModelsAsset();
         ui.InitGL();
         BuildShadowFBO(gfxInit >= 3 ? 1280 : 1024);
         BakeNativeFontAtlas();
@@ -213,6 +216,7 @@ public:
         entities.DestroyGL();
         fishing.DestroyMeshes();
         boy.DestroyMeshes();
+        userModels.Destroy();
         weather.Destroy();
         water.Destroy();
         objMeshes.DestroyAll();
@@ -427,6 +431,19 @@ private:
         AAsset_close(a);
     }
 
+    void LoadUserModelsAsset() {
+        if (!app || !app->activity || !app->activity->assetManager) return;
+        AAsset* a = AAssetManager_open(app->activity->assetManager, "UserModels.bin", AASSET_MODE_BUFFER);
+        if (!a) return;
+        off_t sz = AAsset_getLength(a);
+        if (sz > 0) {
+            std::vector<uint8_t> buf(static_cast<size_t>(sz));
+            AAsset_read(a, buf.data(), buf.size());
+            userModels.LoadFromMemory(buf.data(), buf.size());
+        }
+        AAsset_close(a);
+    }
+
     void BuildShadowFBO(int res = 1024) {
         shadowRes = res;
         if (shadowFbo) { glDeleteFramebuffers(1, &shadowFbo); shadowFbo = 0; }
@@ -542,6 +559,18 @@ private:
         ui.ev.onDismount = [&]() { std::string t; boats.Dismount(world, ps, audio, t); ui.ShowFeed(t); };
         ui.ev.onGrillFlip = [&]() { fishing.Flip(audio); };
         ui.ev.onGrillLift = [&]() { std::string t; fishing.Lift(inv, ps, audio, t); ui.ShowFeed(t); };
+        ui.ev.onCloseBag = [&]() {
+            Vec2 fw{std::sin(ps.ry), std::cos(ps.ry)};
+            inv.ReturnCraftGrid([&](const std::string& did, int cnt) {
+                world.SpawnDrop(did, cnt, {ps.x + fw.x * 0.8f, ps.y + 1.2f, ps.z + fw.y * 0.8f}, {fw.x * 2.5f, 2.5f, fw.y * 2.5f}, 1.5f);
+            });
+        };
+        ui.ev.onNearCraftTable = [&]() {
+            for (const auto& p : world.placed) {
+                if (p.id == "meja_kerja" && (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z) < 16.0f) return true;
+            }
+            return false;
+        };
     }
 
     void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int gender = 0) {
@@ -582,6 +611,7 @@ private:
         gameT = d.T; day = std::max(1, d.day); difficulty = d.diff;
         playerName = d.playerName.empty() ? (ps.gender == 1 ? "Girl" : "Boy") : d.playerName;
         for (int i = 0; i < Inventory::Size; ++i) inv.slots[i] = d.inv[i];
+        for (int i = 0; i < 4; ++i) inv.armor[i] = d.armor[i];
         inv.held = d.hd;
         for (const auto& r : d.removed) world.removed.insert(r);
         for (const auto& pl : d.placed) world.placed.push_back({pl.id, pl.x, world.PlY(pl.id, pl.x, pl.z), pl.z, pl.ry, pl.fuel, 0, 0, false, {}});
@@ -614,7 +644,9 @@ public:
         d.gender = ps.gender;
         d.playerName = playerName; d.spX = spawn.x; d.spZ = spawn.y;
         d.hasBed = hasBedSpawn; d.bdX = bedSpawn.x; d.bdZ = bedSpawn.y;
+        inv.ReturnCraftGrid();
         for (int i = 0; i < Inventory::Size; ++i) d.inv[i] = inv.slots[i];
+        for (int i = 0; i < 4; ++i) d.armor[i] = inv.armor[i];
         for (const auto& r : world.removed) d.removed.push_back(r);
         for (const auto& pl : world.placed) d.placed.push_back({pl.id, pl.x, pl.z, pl.ry, pl.fuel});
         for (size_t i = 0; i < world.drops.size() && i < 60; ++i) d.drops.push_back({world.drops[i].id, world.drops[i].n, world.drops[i].pos.x, world.drops[i].pos.z});
@@ -648,7 +680,13 @@ private:
     }
 
     void Hurt(int d) {
-        ps.hp -= d; boy.TriggerHit(); audio.Play("hurt"); Vibrate(60); ui.FlashDamage();
+        int def = inv.TotalDefense();
+        int dmg = d;
+        if (def > 0 && d > 0) {
+            float red = std::min(0.72f, def * 0.04f);
+            dmg = std::max(1, int(std::round(float(d) * (1.0f - red))));
+        }
+        ps.hp -= dmg; boy.TriggerHit(); audio.Play("hurt"); Vibrate(60); ui.FlashDamage();
     }
 
     void Eat(const std::string& id) {
@@ -725,6 +763,18 @@ private:
             }
             return;
         }
+        if (it && it->kind == ItemKind::Armor && first) {
+            int as = Inventory::ArmorSlotFor(id);
+            if (as >= 0 && inv.held >= 0 && inv.held < Inventory::Size) {
+                std::swap(inv.armor[as], inv.slots[inv.held]);
+                if (inv.slots[inv.held].empty()) inv.held = -1;
+                inv.dirty = true;
+                audio.Play("place");
+                boy.TriggerAction(false, true);
+                ui.ShowFeed("Dipakai: " + it->name + " (Def +" + std::to_string(it->power) + ")");
+                return;
+            }
+        }
         if (it && it->kind == ItemKind::Put && first) {
             if (world.ghostValid) {
                 world.ClearGrassNear(world.ghostPos.x, world.ghostPos.z, id == "tenda" ? 2.8f : 1.0f);
@@ -776,6 +826,17 @@ private:
             return;
         }
         bool isAxe = it && it->tool == "axe";
+        // Open 3x3 Meja Kerja workbench on tap (unless wielding axe to dismantle)
+        if (first && !isAxe) {
+            for (const auto& p : world.placed) {
+                if (p.id == "meja_kerja" && (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z) < 12.25f) {
+                    ui.craft3x3 = true; ui.recipeBook = true; ui.selSlot = -1; ui.scrollY = 0;
+                    ui.screen = RimbaUI::Screen::Bag;
+                    audio.Play("ui");
+                    return;
+                }
+            }
+        }
         // Sleep in tent (whenever not swinging an axe to dismantle camp)
         if (first && !isAxe) {
             for (int i = 0; i < int(world.placed.size()); ++i) {
@@ -1242,9 +1303,9 @@ private:
                 if (p.id == "tenda") {
                     if (std::abs(p.x - ps.x) <= reach && std::abs(p.z - ps.z) <= reach)
                         camCols.push_back({p.x, p.z, p.y - 0.3f, p.y + 1.95f, 1.65f * 1.65f});
-                } else if (p.id == "perahu" && (&p - world.placed.data()) != ps.boatIdx) {
-                    if (std::abs(p.x - ps.x) <= reach + 2.0f && std::abs(p.z - ps.z) <= reach + 2.0f)
-                        camCols.push_back({p.x, p.z, p.y - 0.6f, p.y + 2.3f, 2.1f * 2.1f});
+                } else if (p.id == "meja_kerja") {
+                    if (std::abs(p.x - ps.x) <= reach && std::abs(p.z - ps.z) <= reach)
+                        camCols.push_back({p.x, p.z, p.y - 0.2f, p.y + 1.05f, 0.72f * 0.72f});
                 }
             }
 
@@ -1262,6 +1323,18 @@ private:
                         if (pt.y >= c.y0 && pt.y <= c.y1) {
                             float dx = pt.x - c.x, dz = pt.z - c.z;
                             if (dx * dx + dz * dz < c.r2) { hit = true; break; }
+                        }
+                    }
+                }
+                if (!hit) {
+                    for (const auto& p : world.placed) {
+                        if (p.id != "perahu" || (&p - world.placed.data()) == ps.boatIdx) continue;
+                        float sy = std::sin(p.ry), cy = std::cos(p.ry);
+                        float dx = pt.x - p.x, dz = pt.z - p.z;
+                        float lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
+                        if (lz >= -3.55f && lz <= 4.70f && std::abs(lx) <= World::BoatHalfBeam(lz) + 0.15f) {
+                            float topY = (lz >= -2.55f && lz <= 0.05f && std::abs(lx) <= 1.25f) ? p.y + 2.75f : p.y + World::BoatGunwaleH(lz) + 0.15f;
+                            if (pt.y >= p.y - 0.3f && pt.y <= topY) { hit = true; break; }
                         }
                     }
                 }
@@ -1331,11 +1404,16 @@ private:
                 if (std::abs(p.x - qx) > 40.0f || std::abs(p.z - qz) > 40.0f) continue;
                 Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
                 if (p.id == "perahu") shDraw(objMeshes.boatHull, M);
-                else if (p.id == "tenda") { glDisable(GL_CULL_FACE); shDraw(objMeshes.tentMesh, M); glEnable(GL_CULL_FACE); }
+                else if (p.id == "tenda") {
+                    glDisable(GL_CULL_FACE);
+                    const auto* tm = userModels.GetStatic("tenda");
+                    shDraw(tm ? tm->mesh : objMeshes.tentMesh, M);
+                    glEnable(GL_CULL_FACE);
+                } else if (p.id == "meja_kerja") shDraw(objMeshes.craftTable, M);
                 else if (p.id == "api") shDraw(objMeshes.fireLogs, M);
                 else if (p.id == "obor") shDraw(objMeshes.torchBody, M);
             }
-            // Full Boy/Girl Skeleton + Held Item + Entities cast real shadows!
+            // Full Boy/Girl Skeleton + Held Item + Armor + Entities cast real shadows!
             int gShIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
             bool hasSkinnedPlayerSh = boy.playerModels[gShIdx].valid;
             if (!hasSkinnedPlayerSh) {
@@ -1355,7 +1433,16 @@ private:
                 shDraw(boy.shinM,     boy.boneWorld[B_KNEE_R]);
                 shDraw(boy.footM,     boy.boneWorld[B_FOOT_R]);
             }
-            if (boy.heldMesh.vao) shDraw(boy.heldMesh, boy.handRWorld);
+            {
+                std::string skKey = (boy.heldId == "pedangB") ? "pedang" : boy.heldId;
+                const auto* umHeld = userModels.GetStatic(skKey);
+                if (umHeld) shDraw(umHeld->mesh, boy.handRWorld);
+                else if (fishing.rodVisible || boy.heldId.rfind("pancing", 0) == 0) {
+                    if (const auto* rodM = userModels.GetStatic("pancing")) {
+                        shDraw(rodM->mesh, boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65, 0, 0), {1,1,1}));
+                    }
+                } else if (boy.heldMesh.vao) shDraw(boy.heldMesh, boy.handRWorld);
+            }
 
             auto shSkinnedDraw = [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint, const Vec4&, bool ds) {
                 if (ds) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
@@ -1372,6 +1459,13 @@ private:
                 ensureSkSh();
                 const auto& pm = boy.playerModels[gShIdx];
                 shSkinnedDraw(pm.mesh, boy.rootWorld, boy.skinMats, 0, {1,1,1,1}, pm.doubleSided);
+            }
+            for (int a = 0; a < 4; ++a) {
+                if (inv.armor[a].empty()) continue;
+                if (const auto* am = userModels.GetArmor(gShIdx, inv.armor[a].id)) {
+                    ensureSkSh();
+                    shSkinnedDraw(am->mesh, boy.rootWorld, boy.skinMats, 0, {1,1,1,1}, true);
+                }
             }
             entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow,
                 [&](const GPUMesh& m, const Mat4& M, GLuint, const Vec4&) {
@@ -1644,8 +1738,11 @@ private:
                 drawObjFast(objMeshes.boatWheel, WM, 0);
             } else if (p.id == "tenda") {
                 glDisable(GL_CULL_FACE);
-                drawObjFast(objMeshes.tentMesh, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}), 0);
+                const auto* tm = userModels.GetStatic("tenda");
+                drawObjFast(tm ? tm->mesh : objMeshes.tentMesh, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}), 0);
                 glEnable(GL_CULL_FACE);
+            } else if (p.id == "meja_kerja") {
+                drawObjFast(objMeshes.craftTable, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}), textures.craftTableTop);
             } else if (p.id == "obor") {
                 drawObjFast(objMeshes.torchBody, Mat4::TRS({p.x, p.y, p.z}, Quat::Identity(), {1,1,1}), textures.barkTree);
             } else if (p.id == "api") {
@@ -1653,13 +1750,12 @@ private:
             }
         }
 
-        // Player Character (Custom Skinned Boy/Girl or procedural fallback; hide in first-person zoom)
+        // Player Character (Custom Skinned Boy/Girl + Equipped 3D Knight Armor; hide in first-person zoom)
         if ((camPos - Vec3{ps.x, ps.y + 1.2f, ps.z}).Len() > 1.1f || !started) {
             int gIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
             if (boy.playerModels[gIdx].valid) {
                 const auto& pm = boy.playerModels[gIdx];
                 drawSkinnedFast(pm.mesh, boy.rootWorld, boy.skinMats, pm.tex, {1,1,1,1}, pm.doubleSided, pm.alphaCut ? 0.45f : 0.0f);
-                ensureObjProg();
             } else {
                 drawObjFast(boy.hipsM,    boy.boneWorld[B_HIPS]);
                 drawObjFast(boy.torsoM,   boy.boneWorld[B_SPINE]);
@@ -1677,15 +1773,37 @@ private:
                 drawObjFast(boy.shinM,    boy.boneWorld[B_KNEE_R]);
                 drawObjFast(boy.footM,    boy.boneWorld[B_FOOT_R]);
             }
-            if (boy.heldMesh.vao) drawObjFast(boy.heldMesh, boy.handRWorld);
+            for (int a = 0; a < 4; ++a) {
+                if (inv.armor[a].empty()) continue;
+                if (const auto* am = userModels.GetArmor(gIdx, inv.armor[a].id)) {
+                    drawSkinnedFast(am->mesh, boy.rootWorld, boy.skinMats, am->tex, {1,1,1,1}, true, 0.0f);
+                }
+            }
+            ensureObjProg();
+
+            std::string hKey = (boy.heldId == "pedangB") ? "pedang" : boy.heldId;
+            if (const auto* umHeld = userModels.GetStatic(hKey)) {
+                Vec4 hTint = (boy.heldId == "pedang") ? Vec4{0.78f, 0.82f, 0.90f, 1.0f} : Vec4{1, 1, 1, 1};
+                drawObjFast(umHeld->mesh, boy.handRWorld, umHeld->tex, hTint);
+            } else if (boy.heldMesh.vao) {
+                drawObjFast(boy.heldMesh, boy.handRWorld);
+            } else if (!fishing.rodVisible && boy.heldId.rfind("pancing", 0) == 0) {
+                if (const auto* rodM = userModels.GetStatic("pancing")) {
+                    drawObjFast(rodM->mesh, boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65, 0, 0), {1,1,1}), rodM->tex);
+                }
+            }
         }
 
         // Fishing Rod / Bobber / Fish / Grill visual render
         if (fishing.rodVisible) {
-            Mat4 RM = boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(fishing.rodBasePitch, 0, 0), {1,1,1});
-            Vec3 tip = RM.TransformPoint({0, 1.9f, 0});
+            Mat4 RM = boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65, 0, 0), {1,1,1});
+            Vec3 tip = RM.TransformPoint({0, 1.98f, 0});
             fishing.UpdateLineAndCamera(tip, camPos, camTarget, ps, world, 0);
-            drawObjFast(fishing.rodSegMesh, boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65,0,0), {0.03f, 2.0f, 0.03f}));
+            if (const auto* rodM = userModels.GetStatic("pancing")) {
+                drawObjFast(rodM->mesh, RM, rodM->tex);
+            } else {
+                drawObjFast(fishing.rodSegMesh, boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65, 0, 0), {0.03f, 2.0f, 0.03f}));
+            }
         }
         if (fishing.bobVisible) {
             drawObjFast(fishing.bobberMesh, Mat4::TRS(fishing.bobPos, Quat::Identity(), {1,1,1}));
@@ -1830,9 +1948,12 @@ private:
         if (!world.ghostId.empty()) {
             Vec4 gc = world.ghostValid ? Vec4{0.3f, 1.0f, 0.4f, 0.45f} : Vec4{1.0f, 0.3f, 0.3f, 0.45f};
             Mat4 GM = Mat4::TRS(world.ghostPos, Quat::EulerDeg(0, world.ghostRotY * kRad2Deg, 0), {1,1,1});
-            drawObjFast(world.ghostId == "tenda" ? objMeshes.tentMesh
-                        : world.ghostId == "perahu" ? objMeshes.boatHull
-                        : world.ghostId == "api" ? objMeshes.fireLogs : objMeshes.torchBody, GM, 0, gc);
+            const auto* tmG = (world.ghostId == "tenda") ? userModels.GetStatic("tenda") : nullptr;
+            const GPUMesh& gm = (world.ghostId == "tenda") ? (tmG ? tmG->mesh : objMeshes.tentMesh)
+                              : (world.ghostId == "perahu") ? objMeshes.boatHull
+                              : (world.ghostId == "meja_kerja") ? objMeshes.craftTable
+                              : (world.ghostId == "api") ? objMeshes.fireLogs : objMeshes.torchBody;
+            drawObjFast(gm, GM, 0, gc);
         }
 
         Vec3 camRight = Cross({0, 1, 0}, (camTarget - camPos).Normalized()).Normalized();

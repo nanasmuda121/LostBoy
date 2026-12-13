@@ -355,7 +355,7 @@ struct ObjectMeshBank {
     GPUMesh trunkTree, trunkBirch, trunkAutumn, trunkPine;
     GPUMesh crownTree, crownBirch, crownAutumn, crownPine;
     GPUMesh cactus[3], rock, ore, bushWood, bushLeaves, bushBerries, grassMesh;
-    GPUMesh boatHull, boatGlass, boatWheel, torchBody, fireLogs, fireGlowDisc, tentMesh;
+    GPUMesh boatHull, boatGlass, boatWheel, torchBody, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
 
     void BuildAll() {
@@ -807,6 +807,23 @@ struct ObjectMeshBank {
             mb.Upload(fireGlowDisc);
         }
 
+        // Minecraft-style Workbench / Meja Kerja (1.0 x 1.0 x 1.0m)
+        {
+            MeshBuilder mb;
+            Vec4 wood = HexColor(0xa6743d), dk = HexColor(0x5b3a1c), topC = {1, 1, 1, 1};
+            mb.AddBox(Mat4::TRS({0, 0.45f, 0}, Quat::Identity(), {0.92f, 0.90f, 0.92f}), wood, 1.0f);
+            mb.AddBox(Mat4::TRS({0, 0.95f, 0}, Quat::Identity(), {1.00f, 0.10f, 1.00f}), topC, 1.0f);
+            for (int sz = -1; sz <= 1; sz += 2) for (int sx = -1; sx <= 1; sx += 2) {
+                mb.AddBox(Mat4::TRS({sx * 0.43f, 0.45f, sz * 0.43f}, Quat::Identity(), {0.14f, 0.90f, 0.14f}), dk);
+            }
+            // Side miniature crafting tools (hammer + saw + shelf trim)
+            mb.AddBox(Mat4::TRS({0, 0.56f, 0.47f}, Quat::Identity(), {0.55f, 0.06f, 0.04f}), dk);
+            mb.AddBox(Mat4::TRS({-0.18f, 0.46f, 0.47f}, Quat::Identity(), {0.06f, 0.34f, 0.04f}), wood);
+            mb.AddBox(Mat4::TRS({-0.18f, 0.62f, 0.47f}, Quat::Identity(), {0.20f, 0.08f, 0.05f}), HexColor(0x9a9ea8));
+            mb.AddBox(Mat4::TRS({ 0.20f, 0.45f, 0.47f}, Quat::Identity(), {0.14f, 0.32f, 0.03f}), HexColor(0xb8bcc6));
+            mb.Upload(craftTable);
+        }
+
         // Olive & Beige Canvas Tent + Poles + Bed + Pillow matching buildTent() (script.js:924-947)
         {
             MeshBuilder mb;
@@ -900,7 +917,7 @@ struct ObjectMeshBank {
         rock.Destroy(); ore.Destroy();
         bushWood.Destroy(); bushLeaves.Destroy(); bushBerries.Destroy(); grassMesh.Destroy();
         boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy();
-        torchBody.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy();
+        torchBody.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();
     }
