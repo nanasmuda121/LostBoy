@@ -43,6 +43,7 @@ struct UIEvents {
     std::function<void()> onGrillLift;
     std::function<void()> onFishTap;
     std::function<void()> onToggleFps;
+    std::function<void()> onInteract;
     std::function<void()> onCloseBag;
     std::function<bool()> onNearCraftTable;
 };
@@ -139,11 +140,12 @@ public:
     int nwDiff = 1, nwGender = 0, nwMode = 0; // nwMode: 0=Survival, 1=Kreatif
     bool nwDC = true, nwWC = true;
 
-    // Bag / Minecraft Craft / Creative Catalog state
+    // Bag / Minecraft Craft / Creative Catalog / Contextual Interact state
     bool craft3x3 = false;
     bool uiCraftView = false;
     bool uiCreativeView = false;
     std::string selCreativeId = "pedangB";
+    std::string interactLabel;
     int recipeFilter = 0; // 0 = Semua, 1 = Siap, 2 = Alat/Zirah
     std::string previewRecipeId = "meja_kerja";
     int selSlot = -1;
@@ -528,6 +530,10 @@ private:
         nx = S.left ? (safeL + 190.0f) : (virtW - safeR - 190.0f - 48.0f);
         ny = virtH - safeB - 94.0f - 48.0f;
     }
+    Vec2 InteractCenter(const SettingsData& S) const {
+        float x = S.left ? (safeL + 224.0f) : (virtW - safeR - 224.0f);
+        return {x, virtH - safeB - 186.0f};
+    }
     void HotbarRect(float& hx, float& hy, float& hw, float& hh) const {
         hw = 414.0f; hh = 50.0f; hx = (virtW - hw) * 0.5f; hy = virtH - safeB - hh - 8.0f;
     }
@@ -736,6 +742,14 @@ private:
                                   : (activeS ? HexColor(0x186b5e) : glassBg);
                 DrawBox(sh, tx, snx, sny, 48, 48, sCol, activeS ? CTeal() : CPanel(), true);
                 DrawRect(sh, tx.GetUIIcon(ps.sw ? "dive" : "sneak"), snx + 9, sny + 9, 30, 30, {1,1,1,1});
+            }
+            // Dedicated Round Floating Hand Interact Button (Board Boat, Sleep Tent, Open 3x3 Workbench, Ride Horse!)
+            if (!interactLabel.empty()) {
+                Vec2 ic = InteractCenter(S);
+                DrawBox(sh, tx, ic.x - 30.0f, ic.y - 30.0f, 60.0f, 60.0f, HexColor(0x124e46), CTeal(), true);
+                DrawRect(sh, tx.GetUIIcon("hand"), ic.x - 19.0f, ic.y - 21.0f, 38.0f, 38.0f, {1,1,1,1});
+                DrawBox(sh, tx, ic.x - 44.0f, ic.y + 30.0f, 88.0f, 18.0f, glassBg, CTeal());
+                DrawText(sh, tx, interactLabel, ic.x, ic.y + 32.5f, 9.8f, CCream(), 1);
             }
         }
 
@@ -1895,6 +1909,14 @@ private:
             if (audioPtr) audioPtr->Play("ui");
             if (ev.onToggleSneak) ev.onToggleSneak();
             return true;
+        }
+        if (!interactLabel.empty()) {
+            Vec2 ic = InteractCenter(S);
+            if (std::hypot(x - ic.x, y - ic.y) < 35.0f) {
+                if (audioPtr) audioPtr->Play("ui");
+                if (ev.onInteract) ev.onInteract();
+                return true;
+            }
         }
         float jx0, jy0, jx1, jy1;
         JoyTouchRect(S, jx0, jy0, jx1, jy1);

@@ -318,6 +318,7 @@ public:
         audio.TickMusic(dt, started, weather.dayLight < 0.4f, weather.K, weather.wind, int(std::round(settings.gfx)), weather.isSnow);
 
         if (!started) {
+            ui.interactLabel.clear();
             simNow += dt;
             boats.waveTime += dt;
             float a = simNow * 0.08f;
@@ -584,6 +585,7 @@ private:
         };
         ui.ev.onActionUp = [&]() {};
         ui.ev.onJump = [&]() { Jump(); };
+        ui.ev.onInteract = [&]() { DoInteract(); };
         ui.ev.onToggleRun = [&]() {
             if (ui.IsBusy() || ps.boatIdx >= 0 || sleeping) return;
             if (ps.exh) { ui.ShowFeed("Masih kehabisan napas"); return; }
@@ -795,9 +797,72 @@ private:
         if (!ps.air) {
             if (!ps.creative && ps.st < 6.0f && !ps.sw) { ui.ShowFeed("Tenaga habis"); return; }
             if (!ps.creative) ps.st = std::max(0.0f, ps.st - 6.0f);
-            ps.air = true; ps.vy = ps.sw ? 5.5f : (ps.mountIdx >= 0 ? 9.6f : 8.0f);
+            bool nearBt = ps.sw && world.NearBoat({ps.x, ps.y, ps.z}) != nullptr;
+            ps.air = true; ps.vy = ps.sw ? (nearBt ? 9.0f : 7.4f) : (ps.mountIdx >= 0 ? 9.6f : 8.0f);
             boy.TriggerJump();
             audio.Play(ps.sw ? "splash" : "pick");
+        }
+    }
+
+    enum class InteractKind { None, Boat, Workbench, Tent, Horse };
+    struct InteractCandidate {
+        InteractKind kind = InteractKind::None;
+        int idx = -1;
+        const char* label = "";
+    };
+
+    InteractCandidate FindNearestInteract() const {
+        if (!started || ui.IsBusy() || sleeping || ps.hp <= 0 || ps.boatIdx >= 0 || ps.mountIdx >= 0) return {};
+        InteractCandidate best;
+        float bestD2 = 1e9f;
+        for (int i = 0; i < int(world.placed.size()); ++i) {
+            const auto& p = world.placed[i];
+            float d2 = (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z);
+            if (p.id == "perahu" && d2 < 27.04f && d2 < bestD2) {
+                bestD2 = d2; best = {InteractKind::Boat, i, "NAIK KAPAL"};
+            } else if (p.id == "meja_kerja" && d2 < 12.25f && d2 < bestD2) {
+                bestD2 = d2; best = {InteractKind::Workbench, i, "MEJA 3x3"};
+            } else if (p.id == "tenda" && d2 < 21.0f && d2 < bestD2) {
+                bestD2 = d2; best = {InteractKind::Tent, i, "TIDUR"};
+            }
+        }
+        for (const auto& e : entities.list) {
+            if (e.type != EntityType::Horse || e.mounted) continue;
+            float d2 = (e.x - ps.x)*(e.x - ps.x) + (e.z - ps.z)*(e.z - ps.z);
+            if (d2 < 14.44f && d2 < bestD2) {
+                bestD2 = d2; best = {InteractKind::Horse, e.id, "NAIK KUDA"};
+            }
+        }
+        return best;
+    }
+
+    void DoInteract() {
+        InteractCandidate c = FindNearestInteract();
+        if (c.kind == InteractKind::None) return;
+        if (c.kind == InteractKind::Boat && c.idx >= 0 && c.idx < int(world.placed.size())) {
+            std::string t; boats.Board(world.placed[c.idx], c.idx, ps, audio, t); ui.ShowFeed(t);
+        } else if (c.kind == InteractKind::Workbench) {
+            ui.craft3x3 = true; ui.uiCraftView = true; ui.selSlot = -1; ui.scrollY = 0;
+            ui.screen = RimbaUI::Screen::Bag;
+            audio.Play("ui");
+        } else if (c.kind == InteractKind::Tent && c.idx >= 0 && c.idx < int(world.placed.size())) {
+            const auto& p = world.placed[c.idx];
+            if (weather.dayLight < 0.55f || !weather.dc) {
+                sleeping = true; sleepTentIdx = c.idx; sleepT = 0; sleepFrom = {ps.x, ps.y, ps.z}; ps.sl = 1.0f; ps.sit = false;
+                hasBedSpawn = true; bedSpawn = {p.x, p.z};
+                SaveCurrentWorld();
+            } else {
+                ui.ShowFeed("Belum mengantuk. Tidur hanya malam hari.");
+            }
+        } else if (c.kind == InteractKind::Horse) {
+            if (WorldEntity* ent = entities.FindById(c.idx)) {
+                ps.mountIdx = ent->id;
+                ent->mounted = true;
+                ps.sneak = false; ps.run = false; ps.sit = false;
+                ps.x = ent->x; ps.z = ent->z; ps.y = ent->y; ps.ry = ent->ry;
+                audio.Play("place");
+                ui.ShowFeed("Naik Kuda! Tekan Lari untuk berpacu");
+            }
         }
     }
 
@@ -924,14 +989,8 @@ private:
                 boy.TriggerAction(false, true); audio.Play("place");
                 ui.ShowFeed(id == "tenda" ? "Tenda & titik spawn disimpan!" : (it->name + " diletakkan"));
             } else {
-                PlacedObj* bt = world.NearBoat({ps.x, ps.y, ps.z});
-                if (bt) {
-                    int bidx = int(bt - world.placed.data());
-                    std::string t; boats.Board(*bt, bidx, ps, audio, t); ui.ShowFeed(t);
-                } else {
-                    std::string reason = world.PlacementFailReason(world.ghostPos.x, world.ghostPos.z, id, world.ghostRotY);
-                    ui.ShowFeed(reason.empty() ? "Tidak bisa diletakkan di sini" : reason);
-                }
+                std::string reason = world.PlacementFailReason(world.ghostPos.x, world.ghostPos.z, id, world.ghostRotY);
+                ui.ShowFeed(reason.empty() ? "Tidak bisa diletakkan di sini" : reason);
             }
             return;
         }
@@ -943,17 +1002,8 @@ private:
         ps.pn++;
         boy.TriggerAction(it && it->kind == ItemKind::Tool, false);
 
-        // Interact / Ride Horse barehanded OR attack nearby Wildlife / Zombie BEFORE picking up camp objects!
+        // Attack nearby Wildlife / Zombie (interactions moved to dedicated round Hand button)
         if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, 3.3f)) {
-            if (first && ent->type == EntityType::Horse && ps.mountIdx < 0 && (!it || it->kind != ItemKind::Tool)) {
-                ps.mountIdx = ent->id;
-                ent->mounted = true;
-                ps.sneak = false; ps.run = false; ps.sit = false;
-                ps.x = ent->x; ps.z = ent->z; ps.y = ent->y; ps.ry = ent->ry;
-                audio.Play("place");
-                ui.ShowFeed("Naik Kuda! Tekan Lari untuk berpacu");
-                return;
-            }
             float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
             float dx = ent->x - ps.x, dz = ent->z - ps.z;
             float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
@@ -963,31 +1013,6 @@ private:
             return;
         }
         bool isAxe = it && it->tool == "axe";
-        // Open 3x3 Meja Kerja workbench on tap (unless wielding axe to dismantle)
-        if (first && !isAxe) {
-            for (const auto& p : world.placed) {
-                if (p.id == "meja_kerja" && (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z) < 12.25f) {
-                    ui.craft3x3 = true; ui.uiCraftView = true; ui.selSlot = -1; ui.scrollY = 0;
-                    ui.screen = RimbaUI::Screen::Bag;
-                    audio.Play("ui");
-                    return;
-                }
-            }
-        }
-        // Sleep in tent (whenever not swinging an axe to dismantle camp)
-        if (first && !isAxe) {
-            for (int i = 0; i < int(world.placed.size()); ++i) {
-                const auto& p = world.placed[i];
-                if (p.id == "tenda" && (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z) < 21.0f) {
-                    if (weather.dayLight < 0.55f || !weather.dc) {
-                        sleeping = true; sleepTentIdx = i; sleepT = 0; sleepFrom = {ps.x, ps.y, ps.z}; ps.sl = 1.0f; ps.sit = false;
-                        hasBedSpawn = true; bedSpawn = {p.x, p.z};
-                        SaveCurrentWorld();
-                    } else ui.ShowFeed("Belum mengantuk. Tidur hanya malam hari.");
-                    return;
-                }
-            }
-        }
         if (first) {
             int pIdx = -1; float pd = 1e9f;
             for (int i = 0; i < int(world.placed.size()); ++i) {
@@ -997,7 +1022,7 @@ private:
                 float rngD = p.id == "tenda" ? 4.8f : 2.4f;
                 if (d < rngD && (d < 0.9f || (dx * fw.x + dz * fw.y) / d > 0.4f) && d < pd) { pd = d; pIdx = i; }
             }
-            if (pIdx >= 0 && (isAxe || (id.empty() && world.placed[pIdx].id != "tenda"))) {
+            if (pIdx >= 0 && (isAxe || (id.empty() && world.placed[pIdx].id != "tenda" && world.placed[pIdx].id != "meja_kerja"))) {
                 std::string pid = world.placed[pIdx].id;
                 if (inv.FreeRoom(pid) < 1) { ui.ShowFeed("Tas penuh"); return; }
                 if (pid == "tenda" && hasBedSpawn && std::hypot(bedSpawn.x - world.placed[pIdx].x, bedSpawn.y - world.placed[pIdx].z) < 1.5f) {
@@ -1039,13 +1064,7 @@ private:
             }
             return;
         }
-        // Board boat or drink water
-        if (first) {
-            if (PlacedObj* bt = world.NearBoat({ps.x, ps.y, ps.z})) {
-                int bidx = int(bt - world.placed.data());
-                std::string t; boats.Board(*bt, bidx, ps, audio, t); ui.ShowFeed(t); return;
-            }
-        }
+        // Drink water
         if (ps.sw || world.H(ps.x + fw.x * 1.7f, ps.z + fw.y * 1.7f) < -0.3f) {
             ps.th = std::min(100.0f, ps.th + 15.0f); ui.ShowFeed("+Air minum"); audio.Play("drink");
         }
@@ -1165,7 +1184,7 @@ private:
                 } else ps.wk = 0;
 
                 float grip = ti.biome == Biome::Snow ? 4.5f : 14.0f;
-                if (ps.air) grip = 3.0f;
+                if (ps.air) grip = (ps.vy > 0.0f && world.NearBoat({ps.x, ps.y, ps.z}) != nullptr) ? 11.0f : 3.0f;
                 ps.vx += (tvx - ps.vx) * std::min(1.0f, sdt * grip);
                 ps.vz += (tvz - ps.vz) * std::min(1.0f, sdt * grip);
                 float spd = std::hypot(ps.vx, ps.vz);
@@ -1219,10 +1238,15 @@ private:
                 if (!bt.empty()) ui.ShowFeed(bt); if (bv) Vibrate(bv);
             } else {
                 float gh = world.H(ps.x, ps.z), dep = -0.35f - gh;
-                bool onDeck = world.BoatDeck(ps.x, ps.z) > -1e8f;
-                ps.wd = Clamp01((dep - 0.12f) / 0.7f);
+                float dkY = world.BoatDeck(ps.x, ps.z);
+                bool onDeck = (dkY > -1e8f && ps.y >= dkY - 0.55f);
+                ps.wd = onDeck ? 0.0f : Clamp01((dep - 0.12f) / 0.7f);
                 if (!ps.sw && dep > 1.4f && !onDeck) { ps.sw = true; ps.sa = 0; ps.diving = false; audio.Play("splash"); Vibrate(25); }
-                else if (ps.sw && (dep < 1.05f || onDeck)) { ps.sw = false; ps.diving = false; ps.air = false; ps.vy = 0; audio.Play("splash"); }
+                else if (ps.sw && (dep < 1.05f || onDeck)) {
+                    ps.sw = false; ps.diving = false;
+                    if (ps.vy <= 0.0f) { ps.air = false; ps.vy = 0; }
+                    audio.Play("splash");
+                }
 
                 float waveY = WaterSystem::WaveHeightWorld(ps.x, ps.z, boats.waveTime, seed);
                 if (ps.sw) {
@@ -1376,7 +1400,8 @@ private:
         // 1:1 Swimming & Wading Ripples + Splash Spray + Held Water Glass Drips
         {
             float gh = world.H(ps.x, ps.z);
-            bool onDeck = world.BoatDeck(ps.x, ps.z) > -1e8f;
+            float dkY2 = world.BoatDeck(ps.x, ps.z);
+            bool onDeck = (dkY2 > -1e8f && ps.y >= dkY2 - 0.55f);
             water.UpdatePlayerRipples(sdt, ps.x, ps.z, ps.vy, gh, started, ps.air, ps.sw && !ps.diving,
                                       ps.boatIdx >= 0, onDeck, ps.mv, boats.waveTime);
             if (waterDripTimer > 0.0f) {
@@ -1442,6 +1467,7 @@ private:
             }
         }
 
+        ui.interactLabel = FindNearestInteract().label;
         world.UpdateGhost(ps.boatIdx >= 0 ? "" : inv.HeldId(), {ps.x, ps.y, ps.z}, {std::sin(ps.ry), std::cos(ps.ry)}, ps.ry);
 
         // Camera Update (always locked on character target + spring-arm terrain/object collision + 1P eye camera)

@@ -106,8 +106,8 @@ public:
             float sy = std::sin(p.ry), cy = std::cos(p.ry);
             float dx = x - p.x, dz = z - p.z;
             float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
-            if (locZ >= -3.25f && locZ <= 4.30f) {
-                float bm = BoatHalfBeam(locZ) * 0.92f;
+            if (locZ >= -3.35f && locZ <= 4.35f) {
+                float bm = BoatHalfBeam(locZ) * 0.96f;
                 if (std::abs(locX) <= bm) {
                     if (std::abs(locX) < 0.50f && locZ > 0.34f && locZ < 1.26f) return p.y + 1.04f;
                     return p.y + 0.87f;
@@ -117,15 +117,23 @@ public:
         return -1e9f;
     }
 
+    static bool IsSurfaceObj(const WorldObject& o) {
+        return o.type == ObjType::Rock || o.type == ObjType::Ore || o.type == ObjType::Bush;
+    }
+
+    static float SurfaceObjRadius(const WorldObject& o) {
+        return o.radius * (o.type == ObjType::Bush ? 0.98f : 0.96f) * o.scale + 0.24f;
+    }
+
     static float ObjectTopSurface(const WorldObject& o, float x, float z) {
-        if (o.type != ObjType::Rock && o.type != ObjType::Ore && o.type != ObjType::Bush) return -1e9f;
+        if (!IsSurfaceObj(o)) return -1e9f;
         float dx = x - o.x, dz = z - o.z;
-        float r = o.radius * (o.type == ObjType::Bush ? 1.0f : 0.96f) * o.scale + 0.26f;
+        float r = SurfaceObjRadius(o);
         float d2 = dx * dx + dz * dz;
         if (d2 > r * r) return -1e9f;
         float t = std::sqrt(d2) / std::max(0.05f, r);
-        float peak = (o.type == ObjType::Ore ? 1.12f : (o.type == ObjType::Rock ? 1.06f : 0.98f)) * o.scale;
-        return o.y + peak * (1.0f - 0.36f * t * t);
+        float peak = (o.type == ObjType::Ore ? 1.02f : (o.type == ObjType::Rock ? 0.94f : 0.92f)) * o.scale;
+        return o.y + peak * (1.0f - 0.34f * t * t);
     }
 
     static float TentRoofY(const PlacedObj& p, float locX, float locZ) {
@@ -292,9 +300,9 @@ public:
             if (it == chunks.end()) continue;
             for (const auto& o : it->second.objs) {
                 if (o.radius <= 0.01f) continue;
-                float surf = ObjectTopSurface(o, nx, nz);
-                if (surf > -1e8f) {
-                    if (y < surf - 0.36f) return false;
+                if (IsSurfaceObj(o)) {
+                    float surf = ObjectTopSurface(o, nx, nz);
+                    if (surf > -1e8f && y < surf - 0.42f) return false;
                 } else {
                     float r = o.radius + 0.32f;
                     if ((nx - o.x)*(nx - o.x) + (nz - o.z)*(nz - o.z) < r * r) {
@@ -330,14 +338,11 @@ public:
                 float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
                 if (locZ >= -3.55f && locZ <= 4.75f) {
                     float bm = BoatHalfBeam(locZ);
-                    float gunY = p.y + BoatGunwaleH(locZ);
-                    if (y < p.y + 0.72f) {
-                        // Submerged/lower outer hull blocks swimmers outside without snagging deck jumpers falling clear
+                    if (y < p.y + 0.58f) {
+                        // Submerged lower hull blocks underwater swimmers/waders while allowing jumpers above waterline onto deck
                         if (std::abs(locX) <= bm + 0.24f) return false;
                     } else if (y < p.y + 2.45f) {
-                        bool onGunwaleBand = (locZ > -3.10f && std::abs(locX) >= bm * 0.85f && std::abs(locX) <= bm + 0.06f);
-                        if (onGunwaleBand && y < gunY - 0.04f) return false;
-                        // Solid deck fixtures: cabin side walls, front windshield console, bow mast, forward hatch
+                        // Solid deck fixtures: cabin side walls, front windshield console, fore fish box, bow mast
                         if (locZ >= -2.40f && locZ <= -0.20f && std::abs(locX) >= 0.66f && std::abs(locX) <= 0.96f) return false;
                         if (locZ >= -0.72f && locZ <= -0.22f && std::abs(locX) <= 0.86f) return false;
                         if (std::abs(locX) < 0.52f && locZ > 0.34f && locZ < 1.26f && y < p.y + 0.96f) return false;
@@ -358,12 +363,16 @@ public:
                 if (it == chunks.end()) continue;
                 for (const auto& o : it->second.objs) {
                     if (o.radius <= 0.01f) continue;
-                    float surf = ObjectTopSurface(o, x, z);
-                    if (surf > -1e8f && y >= surf - 0.36f) continue;
-                    const ObjDef& def = GameData::Get().objects.at(int(o.type));
-                    if (surf <= -1e8f && y >= o.y + def.height * o.scale) continue;
-                    float r = (surf > -1e8f) ? (o.radius * (o.type == ObjType::Bush ? 1.0f : 0.96f) * o.scale + 0.28f)
-                                             : (o.radius + 0.34f);
+                    float r = 0.0f;
+                    if (IsSurfaceObj(o)) {
+                        float surf = ObjectTopSurface(o, x, z);
+                        if (surf <= -1e8f || y >= surf - 0.42f) continue;
+                        r = SurfaceObjRadius(o);
+                    } else {
+                        const ObjDef& def = GameData::Get().objects.at(int(o.type));
+                        if (y >= o.y + def.height * o.scale) continue;
+                        r = o.radius + 0.34f;
+                    }
                     float ox = x - o.x, oz = z - o.z;
                     float d2 = ox * ox + oz * oz;
                     if (d2 < r * r) {
@@ -411,7 +420,7 @@ public:
                     float sy = std::sin(p.ry), cy = std::cos(p.ry);
                     float dx = x - p.x, dz = z - p.z;
                     float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
-                    if (locZ >= -3.55f && locZ <= 4.75f && y < p.y + 0.72f) {
+                    if (locZ >= -3.55f && locZ <= 4.75f && y < p.y + 0.58f) {
                         float bm = BoatHalfBeam(locZ);
                         if (std::abs(locX) <= bm + 0.24f) {
                             locX = (locX >= 0.0f) ? (bm + 0.28f) : -(bm + 0.28f);
