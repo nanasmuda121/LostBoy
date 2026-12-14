@@ -739,19 +739,33 @@ public:
         float pinX = b.x - syB * 3.55f;
         float pinZ = b.z - cyB * 3.55f;
 
-        // Articulated tow-hinge yaw dynamics: follows pin travel vector with hydrodynamic inertia & jackknife stop
-        float prevCenterX = c.x - std::sin(c.ry) * 2.65f;
-        float prevCenterZ = c.z - std::cos(c.ry) * 2.65f;
+        // True speed-coupled trailer hinge physics:
+        // - Stationary boat (speed ~ 0): cargo retains its bent angle calmly in the water (zero fake snap-back!)
+        // - Moving forward: straightening rate scales smoothly with actual forward speed / velocity!
+        constexpr float L_tow = 2.85f;
+        float prevCenterX = c.x - std::sin(c.ry) * L_tow;
+        float prevCenterZ = c.z - std::cos(c.ry) * L_tow;
         float pullX = pinX - prevCenterX, pullZ = pinZ - prevCenterZ;
-        float pullLen = std::hypot(pullX, pullZ);
-        float trailYaw = (pullLen > 0.02f) ? std::atan2(pullX, pullZ) : c.ry;
-        float pinSpeed = std::hypot(pinX - c.x, pinZ - c.z) / std::max(0.005f, dt);
+        float trailYaw = std::atan2(pullX, pullZ);
+        float dPinX = pinX - c.x, dPinZ = pinZ - c.z;
+        float pinDist = std::hypot(dPinX, dPinZ);
+        float pinSpeed = pinDist / std::max(0.004f, dt);
 
+        float spdFactor = Clamp01(pinSpeed / 0.85f);
+        float alongDot = dPinX * std::sin(c.ry) + dPinZ * std::cos(c.ry);
         float relHinge = WrapAngle(c.ry - b.ry);
         float trailErr = WrapAngle(trailYaw - c.ry);
-        float towTorque = trailErr * (2.1f + std::min(6.2f, pinSpeed * 0.55f));
-        float alignTorque = -relHinge * 0.58f;
-        c.angVelY += (towTorque + alignTorque - c.angVelY * 3.0f) * dt;
+
+        float kTrack = (pinSpeed / L_tow) * (alongDot >= -0.0005f ? 1.85f : 2.15f);
+        float targetAngVel = trailErr * kTrack;
+        if (alongDot > 0.0002f) {
+            float forwardSpd = alongDot / std::max(0.004f, dt);
+            targetAngVel += (-relHinge) * Clamp(forwardSpd / 4.8f, 0.0f, 2.4f);
+        }
+        float blendRate = 2.6f + pinSpeed * 1.1f;
+        float desiredVel = targetAngVel * spdFactor;
+        c.angVelY += (desiredVel - c.angVelY) * std::min(1.0f, dt * blendRate);
+        if (pinSpeed < 0.08f) c.angVelY *= std::exp(-dt * 4.2f);
         c.ry = WrapAngle(c.ry + c.angVelY * dt);
 
         relHinge = WrapAngle(c.ry - b.ry);
