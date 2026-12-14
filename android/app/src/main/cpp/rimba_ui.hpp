@@ -1098,8 +1098,8 @@ private:
             if (!list.empty() && ev.onContinueWorld) ev.onContinueWorld(list[0].id);
         });
         DrawBtn(sh, tx, rx + 16.0f, by + stepY * 1, railW - 32.0f, bh, "+ Buat Dunia Baru", CGold(), CDark(), 14.0f, [&]() {
-            nwGender = S.gender;
-            if (nwPlayer == "Man" || nwPlayer == "Woman" || nwPlayer == "Boy" || nwPlayer == "Girl") nwPlayer = (nwGender == 1) ? "Woman" : "Man";
+            nwGender = 0;
+            if (nwPlayer == "Woman" || nwPlayer == "Girl" || nwPlayer == "Boy") nwPlayer = "Man";
             screen = Screen::NewWorld;
         });
         DrawBtn(sh, tx, rx + 16.0f, by + stepY * 2, railW - 32.0f, bh, "Daftar Dunia", {0.11f,0.14f,0.21f,0.88f}, CCream(), 14.0f, [&]() { scrollY = 0; worldListDirty = true; screen = Screen::WorldList; });
@@ -1110,7 +1110,7 @@ private:
         // Top-right floating Survivor Profile Chip on open vista
         float cx = virtW - safeR - 188.0f, cy = safeT + 14.0f;
         DrawRect(sh, tx.genshinPill, cx, cy, 174.0f, 34.0f, {1, 1, 1, 1});
-        DrawText(sh, tx, S.gender == 1 ? "KARAKTER: WOMAN" : "KARAKTER: MAN", cx + 87.0f, cy + 9.5f, 11.5f, CGGold(), 1);
+        DrawText(sh, tx, "KARAKTER: MAN", cx + 87.0f, cy + 9.5f, 11.5f, CGGold(), 1);
     }
 
     void RenderHeader(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, const std::string& title, std::function<void()> onClose) {
@@ -1121,7 +1121,7 @@ private:
 
     void RenderNewWorld(const ShaderBank& sh, const TextureBank& tx) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
-        float w = 480, h = std::min(436.0f, virtH - 6.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        float w = 480, h = std::min(404.0f, virtH - 12.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
         RenderHeader(sh, tx, x, y, w, "DUNIA BARU LOSTBOY", [&]() { screen = Screen::MainMenu; });
 
@@ -1131,40 +1131,30 @@ private:
         DrawText(sh, tx, "Nama Karakter:", x + 20, y + 93, 13.5f, CCream());
         DrawBtn(sh, tx, x + 195, y + 87, 265, 29, nwPlayer, CSlot(), CGold(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
 
-        DrawText(sh, tx, "Gender Karakter:", x + 20, y + 128, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 122, 128, 29, "Pria (Man)", nwGender == 0 ? CGreen() : CPanel(), nwGender == 0 ? CDark() : CCream(), 11.8f, [&]() {
-            nwGender = 0;
-            if (nwPlayer == "Woman" || nwPlayer == "Girl" || nwPlayer == "Boy") nwPlayer = "Man";
-        });
-        DrawBtn(sh, tx, x + 332, y + 122, 128, 29, "Wanita (Woman)", nwGender == 1 ? CGreen() : CPanel(), nwGender == 1 ? CDark() : CCream(), 11.8f, [&]() {
-            nwGender = 1;
-            if (nwPlayer == "Man" || nwPlayer == "Boy" || nwPlayer == "Girl") nwPlayer = "Woman";
-        });
-
-        DrawText(sh, tx, "Mode Permainan:", x + 20, y + 163, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 157, 128, 29, "Survival", nwMode == 0 ? CGreen() : CPanel(), nwMode == 0 ? CDark() : CCream(), 12.5f, [&]() { nwMode = 0; });
-        DrawBtn(sh, tx, x + 332, y + 157, 128, 29, "Kreatif (Kebal)", nwMode == 1 ? CGold() : CPanel(), nwMode == 1 ? CDark() : CCream(), 12.0f, [&]() { nwMode = 1; });
+        DrawText(sh, tx, "Mode Permainan:", x + 20, y + 128, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 195, y + 122, 128, 29, "Survival", nwMode == 0 ? CGreen() : CPanel(), nwMode == 0 ? CDark() : CCream(), 12.5f, [&]() { nwMode = 0; });
+        DrawBtn(sh, tx, x + 332, y + 122, 128, 29, "Kreatif (Kebal)", nwMode == 1 ? CGold() : CPanel(), nwMode == 1 ? CDark() : CCream(), 12.0f, [&]() { nwMode = 1; });
         DrawText(sh, tx, nwMode == 1 ? "Kebal serangan/lapar & bebas ambil semua item!" : "Bertahan hidup, kumpulkan bahan, lawan bahaya malam.",
-                 x + 195, y + 191, 10.5f, nwMode == 1 ? CGold() : HexColor(0xc5b89e));
+                 x + 195, y + 156, 10.5f, nwMode == 1 ? CGold() : HexColor(0xc5b89e));
 
-        DrawText(sh, tx, "Kesulitan:", x + 20, y + 216, 13.5f, CCream());
+        DrawText(sh, tx, "Kesulitan:", x + 20, y + 181, 13.5f, CCream());
         const char* diffs[3] = {"Mudah", "Normal", "Sulit"};
         for (int i = 0; i < 3; ++i) {
-            DrawBtn(sh, tx, x + 195 + i * 90, y + 210, 84, 29, diffs[i], nwDiff == i ? CGreen() : CPanel(), nwDiff == i ? CDark() : CCream(), 12.5f, [&, i]() { nwDiff = i; });
+            DrawBtn(sh, tx, x + 195 + i * 90, y + 175, 84, 29, diffs[i], nwDiff == i ? CGreen() : CPanel(), nwDiff == i ? CDark() : CCream(), 12.5f, [&, i]() { nwDiff = i; });
         }
 
-        DrawText(sh, tx, "Siang/Malam:", x + 20, y + 251, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 332, y + 245, 128, 29, nwDC ? "Aktif" : "Mati", nwDC ? CGreen() : CPanel(), nwDC ? CDark() : CCream(), 13.0f, [&]() { nwDC = !nwDC; });
+        DrawText(sh, tx, "Siang/Malam:", x + 20, y + 216, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 332, y + 210, 128, 29, nwDC ? "Aktif" : "Mati", nwDC ? CGreen() : CPanel(), nwDC ? CDark() : CCream(), 13.0f, [&]() { nwDC = !nwDC; });
 
-        DrawText(sh, tx, "Perubahan Cuaca:", x + 20, y + 286, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 332, y + 280, 128, 29, nwWC ? "Aktif" : "Mati", nwWC ? CGreen() : CPanel(), nwWC ? CDark() : CCream(), 13.0f, [&]() { nwWC = !nwWC; });
+        DrawText(sh, tx, "Perubahan Cuaca:", x + 20, y + 251, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 332, y + 245, 128, 29, nwWC ? "Aktif" : "Mati", nwWC ? CGreen() : CPanel(), nwWC ? CDark() : CCream(), 13.0f, [&]() { nwWC = !nwWC; });
 
-        DrawText(sh, tx, "Seed (opsional):", x + 20, y + 321, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 315, 265, 29, nwSeed.empty() ? "(Acak)" : nwSeed, CSlot(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(3, "Seed Dunia", nwSeed); });
+        DrawText(sh, tx, "Seed (opsional):", x + 20, y + 286, 13.5f, CCream());
+        DrawBtn(sh, tx, x + 195, y + 280, 265, 29, nwSeed.empty() ? "(Acak)" : nwSeed, CSlot(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(3, "Seed Dunia", nwSeed); });
 
         DrawBtn(sh, tx, x + 120, y + h - 54.0f, 240, 42, "Mulai Main", nwMode == 1 ? CGold() : CGreen(), CDark(), 16, [&]() {
             screen = Screen::Playing;
-            if (ev.onStartNew) ev.onStartNew(nwWorld, nwPlayer, nwDiff, nwMode, nwDC, nwWC, nwSeed, nwGender);
+            if (ev.onStartNew) ev.onStartNew(nwWorld, nwPlayer, nwDiff, nwMode, nwDC, nwWC, nwSeed, 0);
         });
     }
 
@@ -1286,12 +1276,6 @@ private:
         };
 
         auto* pS = editSettingsPtr;
-        sec("— KARAKTER —");
-        chc("Karakter Utama", S.gender == 1 ? "Wanita (Woman)" : "Pria (Man)", [&, pS]() {
-            pS->gender = (pS->gender == 1) ? 0 : 1;
-            ev.onSaveSettings();
-        });
-
         sec("— SUARA —");
         tog("Musik", S.music, [&, pS]() { pS->music = !pS->music; ev.onSaveSettings(); });
         tog("Efek Suara", S.sfx, [&, pS]() { pS->sfx = !pS->sfx; ev.onSaveSettings(); });
@@ -1419,9 +1403,9 @@ private:
         DrawBox(sh, tx, x, y, w, h, HexColor(0x221208), CPanel());
         float cx = x + 42.0f, baseY = y + 26.0f;
         Vec4 skin = HexColor(0xd5a486);
-        Vec4 hair = HexColor(ps.gender == 1 ? 0x3b2116 : 0x1e1612);
-        Vec4 shirt = HexColor(ps.gender == 1 ? 0xb54458 : 0x455a3b);
-        Vec4 pants = HexColor(ps.gender == 1 ? 0x2e3b5c : 0x3f392c);
+        Vec4 hair = HexColor(0x1e1612);
+        Vec4 shirt = HexColor(0x455a3b);
+        Vec4 pants = HexColor(0x3f392c);
         Vec4 boot = HexColor(0x231b15);
         Vec4 steel = HexColor(0xc8d2e0), steelDk = HexColor(0x8894a8), goldTrim = HexColor(0xe6be56);
 
@@ -1474,15 +1458,11 @@ private:
             DrawRect(sh, tx.white, cx - 2.0f,  baseY + 1.0f, 4.0f, 12.0f, goldTrim);
         } else {
             DrawRect(sh, tx.white, cx - 12.0f, baseY + 2.0f, 24.0f, 9.0f, hair);
-            if (ps.gender == 1) {
-                DrawRect(sh, tx.white, cx - 13.0f, baseY + 8.0f, 4.0f, 17.0f, hair);
-                DrawRect(sh, tx.white, cx + 9.0f,  baseY + 8.0f, 4.0f, 17.0f, hair);
-            }
         }
 
         // Right-side Stats inside Paper Doll card
         float sx = x + 78.0f;
-        DrawText(sh, tx, ps.gender == 1 ? "WOMAN" : "MAN", x + w * 0.5f, y + 6.0f, 13.5f, CGold(), 1);
+        DrawText(sh, tx, "MAN", x + w * 0.5f, y + 6.0f, 13.5f, CGold(), 1);
         DrawRect(sh, tx.GetUIIcon("heart"), sx, y + 32.0f, 14.0f, 14.0f, {1, 1, 1, 1});
         DrawText(sh, tx, std::to_string(int(std::ceil(ps.hp))), sx + 18.0f, y + 32.0f, 12.0f, CCream());
         DrawRect(sh, tx.GetUIIcon("shield"), sx, y + 54.0f, 14.0f, 14.0f, {1, 1, 1, 1});
@@ -2035,11 +2015,11 @@ private:
         }
     }
 
-    void RenderDeath(const ShaderBank& sh, const TextureBank& tx, int gender = 0) {
+    void RenderDeath(const ShaderBank& sh, const TextureBank& tx, int = 0) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.22f,0,0,0.72f});
         float w = 360, h = 210, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         DrawBox(sh, tx, x, y, w, h, CWood(), CRed());
-        DrawText(sh, tx, gender == 1 ? "WOMAN KEHABISAN NYAWA!" : "MAN KEHABISAN NYAWA!", virtW * 0.5f, y + 32, 19, CRed(), 1);
+        DrawText(sh, tx, "MAN KEHABISAN NYAWA!", virtW * 0.5f, y + 32, 19, CRed(), 1);
         DrawText(sh, tx, "Kamu pingsan di alam liar.", virtW * 0.5f, y + 76, 14, CCream(), 1);
         DrawBtn(sh, tx, x + 70, y + 136, 220, 44, "Bangun Kembali", CGreen(), CDark(), 16, [&]() {
             screen = Screen::Playing; if (ev.onRespawn) ev.onRespawn();

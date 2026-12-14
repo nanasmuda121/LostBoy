@@ -55,12 +55,8 @@ jobs:
           name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - 4-State Full-Screen Video Intro Sequence with Active Audio & Seamless Preloading:
-              1. `SPLASH` (`intro_splash.mp4`, 5s, tap/key skip with 0.25s fade-out)
-              2. `LOADING` (`intro_loading.mp4`, 14s underwater flip + background chunked asset preload + 0.15s water surface crossfade)
-              3. `PRESS_TO_PLAY` (`intro_press.mp4`, 12s seamless loop + faded `"PRESS TO PLAY"` prompt, input-locked 0.3s fade-out on tap)
-              4. `ENTER_MAIN_MENU` (`intro_portal.mp4`, 12s portal transition + 0.3s golden-white flash into Main Menu + clean video disposal)
-            - Dual-slot hardware `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES`) aspect-fill cover renderer with `MediaPlayer` audio & preload buffering
+            - Single Playable Character: removed Woman character option and assets so Man is the sole playable character (`PlayerModels.bin` & `UserModels.bin` trimmed)
+            - 4-State Full-Screen Video Intro Sequence (`SPLASH` → `LOADING` → `PRESS_TO_PLAY` → `ENTER_MAIN_MENU`) with active audio & dual-slot preloading
             - Captain's Helm Seat & 2-Bone IK Steering + Green Active/Press Feedback on Genshin HUD Buttons
           files: build-output/LostBoy-release.apk
         env:

@@ -148,7 +148,7 @@ inline SettingsData LoadSettings() {
         else if (k == "zoom") s.zoom = fv;
         else if (k == "dark") s.dark = fv;
         else if (k == "view") s.view = fv;
-        else if (k == "gender") s.gender = std::max(0, std::min(1, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
+        else if (k == "gender") s.gender = 0;
         else if (k.rfind("hud", 0) == 0 && k.size() == 4 && k[3] >= '0' && k[3] <= '8') {
             int idx = k[3] - '0';
             float dx = 0.0f, dy = 0.0f, sc = 1.0f;
@@ -187,7 +187,7 @@ inline std::vector<WorldEntry> LoadIndex() {
             w.day = static_cast<int>(std::strtol(parts[3].c_str(), nullptr, 10));
             w.diff = static_cast<int>(std::strtol(parts[4].c_str(), nullptr, 10));
             w.timestamp = std::strtoll(parts[5].c_str(), nullptr, 10);
-            if (parts.size() >= 7) w.gender = std::max(0, std::min(1, static_cast<int>(std::strtol(parts[6].c_str(), nullptr, 10))));
+            if (parts.size() >= 7) w.gender = 0;
             if (parts.size() >= 8) w.mode = std::max(0, std::min(1, static_cast<int>(std::strtol(parts[7].c_str(), nullptr, 10))));
             out.push_back(w);
         }
@@ -265,7 +265,7 @@ inline bool LoadWorld(const std::string& id, WorldSave& d) {
         else if (k == "diff") d.diff = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "dc") d.dc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "wc") d.wc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
-        else if (k == "gender") d.gender = std::max(0, std::min(1, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
+        else if (k == "gender") d.gender = 0;
         else if (k == "mode") d.mode = std::max(0, std::min(1, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
         else if (k == "n") d.playerName = v;
         else if (k == "sp") std::sscanf(v.c_str(), "%f,%f", &d.spX, &d.spZ);

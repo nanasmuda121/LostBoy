@@ -16,7 +16,7 @@ struct PlayerState {
     bool dwF = false, wcF = false, whF = false;
     float sitA = 0, sneakA = 0, lieA = 0, str = 0, sa = 0, wd = 0, mv = 0, slsp = 0, slg = 1, at = 0, sl = 0, slt = 0;
     float o2 = 100.0f;
-    int gender = 0; // 0 = Boy, 1 = Girl
+    int gender = 0; // Man only
     bool creative = false;
     int pn = 0;
     int boatIdx = -1;
@@ -224,7 +224,7 @@ public:
                 glDeleteTextures(1, &tex);
             }
         }
-        return playerModels[0].valid || playerModels[1].valid;
+        return playerModels[0].valid;
     }
 
     void RebuildHeld(const std::string& id) {
@@ -590,7 +590,7 @@ public:
         }
 
         auto boneMat = [](const Vec3& locPos, const Quat& locRot) { return Mat4::TRS(locPos, locRot, {1,1,1}); };
-        int gIdx = (s.gender == 1 && playerModels[1].valid) ? 1 : 0;
+        int gIdx = 0;
         if (playerModels[gIdx].valid) {
             const SkinnedPlayerModel& pm = playerModels[gIdx];
             const Vec3* pv = pm.pivs;

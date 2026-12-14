@@ -126,8 +126,8 @@ public:
         return !statics.empty() || !armor[0].empty();
     }
 
-    // Scale & refit armor piece limbs smoothly around each bone axis to fit Man (0) & Woman (1) anatomically!
-    static void RefitArmorMesh(std::vector<SkinnedVertex>& verts, const std::string& key, int gid) {
+    // Scale & refit armor piece limbs smoothly around each bone axis to fit Man anatomically!
+    static void RefitArmorMesh(std::vector<SkinnedVertex>& verts, const std::string& key, int = 0) {
         auto domBone = [](const SkinnedVertex& v) {
             int bi = 0;
             for (int k = 1; k < 4; ++k) if (v.w[k] > v.w[bi]) bi = k;
@@ -142,38 +142,36 @@ public:
         auto shift = [&](SkinnedVertex& v, Vec3 d) {
             v.pos.x += d.x; v.pos.y += d.y; v.pos.z += d.z;
         };
-        const bool g = (gid == 1);
         for (auto& v : verts) {
             int b = domBone(v);
             if (key == "helm_besi") {
-                scaleXZ(v, 0.0f, g ? -0.025f : -0.045f, g ? 0.90f : 0.94f, g ? 0.88f : 0.94f);
-                shift(v, {0.0f, g ? -0.025f : -0.01f, g ? -0.040f : 0.010f});
+                scaleXZ(v, 0.0f, -0.045f, 0.94f, 0.94f);
+                shift(v, {0.0f, -0.01f, 0.010f});
             } else if (key == "baju_besi") {
                 if (b == 0 || b == 1) {
-                    scaleXZ(v, 0.0f, g ? 0.025f : 0.010f, g ? 0.62f : 0.68f, g ? 0.68f : 0.74f);
-                    shift(v, {0.0f, g ? -0.035f : -0.02f, g ? -0.035f : -0.015f});
+                    scaleXZ(v, 0.0f, 0.010f, 0.68f, 0.74f);
+                    shift(v, {0.0f, -0.02f, -0.015f});
                 } else if (b == 3 || b == 4 || b == 5 || b == 6) {
                     float sd = (b == 3 || b == 4) ? -1.0f : 1.0f;
-                    scaleXZ(v, sd * (g ? 0.125f : 0.148f), g ? 0.005f : -0.032f, g ? 0.74f : 0.76f, g ? 0.70f : 0.72f);
-                    shift(v, {sd * (g ? 0.052f : 0.024f), g ? -0.055f : -0.018f, g ? -0.092f : 0.015f});
+                    scaleXZ(v, sd * 0.148f, -0.032f, 0.76f, 0.72f);
+                    shift(v, {sd * 0.024f, -0.018f, 0.015f});
                 }
             } else if (key == "celana_besi") {
                 if (b == 0) {
                     scaleXZ(v, 0.0f, -0.01f, 0.90f, 0.88f);
-                    if (g) shift(v, {0.0f, -0.030f, -0.015f});
                 } else if (b == 7 || b == 10) {
                     float sd = (b == 7) ? -1.0f : 1.0f;
-                    scaleXZ(v, sd * (g ? 0.082f : 0.095f), g ? 0.0f : -0.012f, g ? 0.90f : 0.95f, g ? 0.88f : 0.90f);
-                    shift(v, {g ? 0.0f : sd * 0.015f, -0.020f, g ? -0.035f : 0.0f});
+                    scaleXZ(v, sd * 0.095f, -0.012f, 0.95f, 0.90f);
+                    shift(v, {sd * 0.015f, -0.020f, 0.0f});
                 } else if (b == 8 || b == 11) {
                     float sd = (b == 8) ? -1.0f : 1.0f;
-                    scaleXZ(v, sd * (g ? 0.080f : 0.090f), g ? -0.010f : -0.024f, g ? 0.82f : 0.90f, g ? 0.82f : 0.86f);
-                    shift(v, {g ? 0.0f : sd * 0.020f, g ? -0.015f : -0.020f, g ? -0.085f : 0.0f});
+                    scaleXZ(v, sd * 0.090f, -0.024f, 0.90f, 0.86f);
+                    shift(v, {sd * 0.020f, -0.020f, 0.0f});
                 }
             } else if (key == "sepatu_besi") {
                 float sd = (b == 9) ? -1.0f : 1.0f;
-                scaleXZ(v, sd * (g ? 0.088f : 0.095f), g ? -0.01f : 0.01f, g ? 0.72f : 0.78f, g ? 0.88f : 0.92f);
-                shift(v, {g ? -sd * 0.015f : sd * 0.028f, 0.0f, g ? -0.075f : 0.0f});
+                scaleXZ(v, sd * 0.095f, 0.01f, 0.78f, 0.92f);
+                shift(v, {sd * 0.028f, 0.0f, 0.0f});
             }
         }
     }
@@ -183,10 +181,7 @@ public:
         return (it != statics.end() && it->second.valid) ? &it->second : nullptr;
     }
 
-    const ArmorModel* GetArmor(int gender, const std::string& id) const {
-        int g = (gender == 1) ? 1 : 0;
-        auto it = armor[g].find(id);
-        if (it != armor[g].end() && it->second.valid) return &it->second;
+    const ArmorModel* GetArmor(int, const std::string& id) const {
         auto it0 = armor[0].find(id);
         return (it0 != armor[0].end() && it0->second.valid) ? &it0->second : nullptr;
     }

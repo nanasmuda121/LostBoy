@@ -142,8 +142,9 @@ public:
         }
         AttachJNI();
         settings = SaveSys::LoadSettings();
-        ps.gender = settings.gender;
-        playerName = (ps.gender == 1) ? "Woman" : "Man";
+        settings.gender = 0;
+        ps.gender = 0;
+        playerName = "Man";
         audio.Init();
         audio.Set(settings.sfx, settings.music, settings.vol);
 
@@ -380,7 +381,7 @@ public:
             float fday = 0; int dummyDay = day; float dummyT = gameT;
             weather.Step(dt, dummyT, dummyDay, fday, audio, water, {ps.x, ps.y, ps.z}, Biome::Grassland, false, false, 0, settings.dark, int(std::round(settings.gfx)), seed);
             water.Step(dt, boats.waveTime, weather.K);
-            ps.gender = settings.gender;
+            ps.gender = 0;
             boy.UpdateAnimation(ps, world, dt, simNow, true, 0, false, false, false, false, {},{},{},{},{}, 0);
         } else {
             StepGame(dt);
@@ -933,8 +934,8 @@ private:
     }
 
     void WireUIEvents() {
-        ui.ev.onStartNew = [&](const std::string& wn, const std::string& pn, int diff, int mode, bool dc, bool wc, const std::string& sd, int gender) {
-            StartNewWorld(wn, pn, diff, dc, wc, sd, gender, mode);
+        ui.ev.onStartNew = [&](const std::string& wn, const std::string& pn, int diff, int mode, bool dc, bool wc, const std::string& sd, int) {
+            StartNewWorld(wn, pn, diff, dc, wc, sd, 0, mode);
         };
         ui.ev.onContinueWorld = [&](const std::string& id) { ContinueWorld(id); };
         ui.ev.onDeleteWorld = [&](const std::string& id) {
@@ -955,14 +956,8 @@ private:
         ui.ev.onSaveSettings = [&]() {
             SaveSys::SaveSettings(settings);
             audio.Set(settings.sfx, settings.music, settings.vol);
-            if (ps.gender != settings.gender) {
-                ps.gender = settings.gender;
-                if (started) {
-                    if (playerName == "Man" || playerName == "Woman" || playerName == "Boy" || playerName == "Girl") playerName = (ps.gender == 1) ? "Woman" : "Man";
-                    SaveCurrentWorld();
-                    ui.ShowFeed(ps.gender == 1 ? "Karakter diganti ke Wanita (Woman)" : "Karakter diganti ke Pria (Man)");
-                }
-            }
+            settings.gender = 0;
+            ps.gender = 0;
         };
         ui.ev.onRespawn = [&]() { Respawn(); };
         ui.ev.onQuit = [&]() { if (env && midQuit) env->CallVoidMethod(app->activity->clazz, midQuit); };
@@ -1071,23 +1066,23 @@ private:
         };
     }
 
-    void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int gender = 0, int mode = 0) {
+    void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int = 0, int mode = 0) {
         seed = sd.empty() ? (uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u) : StrSeed(sd);
         worldName = wn.empty() ? "Dunia Baru" : wn;
-        playerName = pn.empty() ? (gender == 1 ? "Woman" : "Man") : pn;
+        playerName = (pn.empty() || pn == "Woman" || pn == "Girl" || pn == "Boy") ? "Man" : pn;
         difficulty = std::max(0, std::min(2, diff));
         gameMode = std::max(0, std::min(1, mode));
         worldId = "w" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
 
         world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
-        ps = PlayerState{}; ps.gender = gender; ps.creative = (gameMode == 1); world.seed = seed;
+        ps = PlayerState{}; ps.gender = 0; ps.creative = (gameMode == 1); world.seed = seed;
         if (ps.creative) {
             inv.Add("pedangB", 1); inv.Add("kapak", 1); inv.Add("beliung", 1);
             inv.Add("pancing3", 1); inv.Add("tenda", 1); inv.Add("perahu", 1); inv.Add("obor", 16);
             inv.Add("peta", 1); inv.Add("teropong", 1); inv.Add("busur", 1); inv.Add("anak_panah", 32);
             inv.Add("lentera", 4); inv.Add("kompas", 1); inv.Add("tombak", 1);
         }
-        settings.dc = dc; settings.wc = wc; settings.gender = gender; SaveSys::SaveSettings(settings);
+        settings.dc = dc; settings.wc = wc; settings.gender = 0; SaveSys::SaveSettings(settings);
         day = 1; gameT = 0.05f;
         spawn = WorldGen::FindSpawn(seed);
         ps.x = spawn.x; ps.z = spawn.y; ps.y = std::max(world.H(ps.x, ps.z), -0.95f);
@@ -1097,7 +1092,7 @@ private:
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
 
         auto idx = SaveSys::LoadIndex();
-        idx.insert(idx.begin(), {worldId, worldName, playerName, 1, difficulty, gender, gameMode, std::time(nullptr)});
+        idx.insert(idx.begin(), {worldId, worldName, playerName, 1, difficulty, 0, gameMode, std::time(nullptr)});
         SaveSys::SaveIndex(idx);
         cachedHasWorlds = true;
         ui.worldListDirty = true;
@@ -1115,11 +1110,11 @@ private:
         gameMode = std::max(0, std::min(1, d.mode));
         ps.creative = (gameMode == 1);
         ps.x = d.px; ps.z = d.pz; ps.hp = d.hp; ps.hu = d.hu; ps.th = d.th;
-        ps.st = d.st; ps.tp = d.tp; ps.wet = d.wet; ps.gender = d.gender;
+        ps.st = d.st; ps.tp = d.tp; ps.wet = d.wet; ps.gender = 0;
         if (ps.creative) { ps.hp = ps.hu = ps.th = ps.st = ps.o2 = 100.0f; ps.tp = 36.6f; ps.cold = ps.hot = 0.0f; ps.exh = false; }
-        settings.gender = d.gender;
+        settings.gender = 0;
         gameT = d.T; day = std::max(1, d.day); difficulty = d.diff;
-        playerName = d.playerName.empty() ? (ps.gender == 1 ? "Woman" : "Man") : d.playerName;
+        playerName = (d.playerName.empty() || d.playerName == "Woman" || d.playerName == "Girl" || d.playerName == "Boy") ? "Man" : d.playerName;
         for (int i = 0; i < Inventory::Size; ++i) inv.slots[i] = d.inv[i];
         for (int i = 0; i < 4; ++i) inv.armor[i] = d.armor[i];
         inv.held = d.hd;
@@ -2333,8 +2328,8 @@ private:
                 else if (p.id == "obor") shDraw(objMeshes.torchBody, M);
                 else if (p.id == "lentera") shDraw(objMeshes.lanternMesh, M);
             }
-            // Full Boy/Girl Skeleton + Held Item + Armor + Entities cast real shadows!
-            int gShIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
+            // Full Man Skeleton + Held Item + Armor + Entities cast real shadows!
+            int gShIdx = 0;
             bool hasSkinnedPlayerSh = boy.playerModels[gShIdx].valid;
             if (!hasSkinnedPlayerSh) {
                 shDraw(boy.hipsM,     boy.boneWorld[B_HIPS]);
@@ -2686,7 +2681,7 @@ private:
 
             {
                 bool isFpsRender = (!isRefl) && FirstPersonNow() && started;
-                int gIdx = (ps.gender == 1 && boy.playerModels[1].valid) ? 1 : 0;
+                int gIdx = 0;
                 const Mat4* activeSkinMats = isFpsRender ? boy.fpsSkinMats : boy.skinMats;
                 if (boy.playerModels[gIdx].valid) {
                     DrawSkinnedCharacterAndArmor(gIdx, activeSkinMats, isFpsRender, drawSkinnedFast);
