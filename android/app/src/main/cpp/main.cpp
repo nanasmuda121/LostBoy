@@ -1472,7 +1472,7 @@ private:
         ui.introCurtainRgb = {0.0f, 0.0f, 0.0f};
         if (mode == 1) {
             filmPs.sit = true;
-            filmPs.x = -0.95f; filmPs.y = 0.0f; filmPs.z = -2.35f; filmPs.ry = 0.0f;
+            filmPs.x = -1.35f; filmPs.y = 0.0f; filmPs.z = -2.15f; filmPs.ry = 1.05f;
             ui.filmTitle = "PROLOG · RUMAH KAKEK";
             ui.filmSub = "Suatu malam yang tenang, Kakek tua sedang bersantai di ruang tamunya...";
         } else {
@@ -1519,7 +1519,7 @@ private:
 
             if (filmT < 5.0f) {
                 filmPs.sit = true; filmPs.mv = 0.0f; filmPs.air = false;
-                filmPs.x = -0.95f; filmPs.y = 0.0f; filmPs.z = -2.35f; filmPs.ry = 0.15f;
+                filmPs.x = -1.35f; filmPs.y = 0.0f; filmPs.z = -2.15f; filmPs.ry = 1.05f;
                 ui.filmTitle = "PROLOG · MALAM YANG TENANG";
                 ui.filmSub = "Kakek tua sedang bersantai di kursi ruang tamu rumahnya...";
             } else if (filmT < 8.5f) {
@@ -1530,8 +1530,10 @@ private:
                     audio.Play("chop", 0.95f, 0.65f);
                 }
                 filmPs.sit = false; filmPs.mv = 0.0f;
-                float u = Clamp01((filmT - 5.0f) / 1.4f);
-                filmPs.ry = Lerp(0.15f, 0.30f, u);
+                float u = Clamp01((filmT - 5.0f) / 1.3f);
+                filmPs.x = Lerp(-1.35f, -0.75f, Smooth(u));
+                filmPs.z = Lerp(-2.15f, -1.75f, Smooth(u));
+                filmPs.ry = Lerp(1.05f, 0.28f, u);
                 ui.filmTitle = "BRAK!! KRANG!!";
                 ui.filmSub = "Tiba-tiba terdengar suara gaduh panci berjatuhan dari arah dapur!";
             } else if (filmT < 13.0f) {
@@ -1543,9 +1545,9 @@ private:
                 float u = Clamp01((filmT - 8.5f) / 4.2f);
                 filmPs.sit = false;
                 filmPs.mv = (u < 0.88f) ? 0.55f : 0.0f;
-                filmPs.x = Lerp(-0.95f, -0.05f, Smooth(u));
-                filmPs.z = Lerp(-2.35f, 0.95f, Smooth(u));
-                filmPs.ry = Lerp(0.30f, 0.02f, u);
+                filmPs.x = Lerp(-0.75f, -0.15f, Smooth(u));
+                filmPs.z = Lerp(-1.75f, 0.95f, Smooth(u));
+                filmPs.ry = Lerp(0.28f, 0.04f, u);
                 ui.filmTitle = "PORTAL TERBUKA DI DAPUR!";
                 ui.filmSub = "Sebuah portal dimensi biru-ungu raksasa muncul dan menarik seluruh isi dapur!";
             } else {
@@ -1558,7 +1560,7 @@ private:
                 float u = Clamp01((filmT - 13.0f) / 4.8f);
                 float su = u * u;
                 filmPs.air = true; filmPs.mv = 0.0f;
-                filmPs.x = Lerp(-0.05f, 0.0f, su) + std::sin(filmT * 10.0f) * 0.14f * (1.0f - u);
+                filmPs.x = Lerp(-0.15f, 0.0f, su) + std::sin(filmT * 10.0f) * 0.14f * (1.0f - u);
                 filmPs.y = Lerp(0.0f, 1.55f, su);
                 filmPs.z = Lerp(0.95f, 3.05f, su);
                 filmPs.ry = filmT * (4.5f * su);
@@ -1606,15 +1608,15 @@ private:
                 float u = Clamp01((filmT - 3.6f) / 4.8f);
                 filmPs.air = false; filmPs.sit = false;
                 filmPs.mv = (u < 0.90f) ? 0.50f : 0.0f;
-                filmPs.x = Lerp(0.0f, -0.95f, Smooth(u));
+                filmPs.x = Lerp(0.0f, -1.35f, Smooth(u));
                 filmPs.y = 0.0f;
-                filmPs.z = Lerp(1.35f, -2.35f, Smooth(u));
-                filmPs.ry = Lerp(kPi, kPi * 0.88f, u);
+                filmPs.z = Lerp(1.35f, -2.15f, Smooth(u));
+                filmPs.ry = Lerp(kPi, -2.45f, u);
                 ui.filmTitle = "77 HARI TELAH BERAKHIR";
                 ui.filmSub = "Cahaya pagi yang hangat menyinari rumah yang kembali damai...";
             } else {
                 filmPs.air = false; filmPs.mv = 0.0f; filmPs.sit = true;
-                filmPs.x = -0.95f; filmPs.y = 0.0f; filmPs.z = -2.35f; filmPs.ry = 0.15f;
+                filmPs.x = -1.35f; filmPs.y = 0.0f; filmPs.z = -2.15f; filmPs.ry = 1.05f;
                 ui.filmTitle = "SELAMAT PULANG, KAKEK!";
                 ui.filmSub = "Setelah mengalahkan The Queen, Kakek kembali santai menikmati ketenangan rumah.";
                 if (filmT >= 13.5f) {
@@ -1630,45 +1632,51 @@ private:
     void RenderStoryFilmScene(float /*dt*/) {
         float asp = float(winW) / std::max(1, winH);
         bool isOutro = (filmMode == 2);
-        Vec3 cPos{2.4f, 2.3f, -4.1f}, cTgt{0.0f, 1.15f, 0.0f};
-        float fov = 56.0f;
+        Vec3 cPos{2.6f, 2.2f, -3.9f}, cTgt{0.0f, 1.1f, 0.0f};
+        float fov = 66.0f;
         if (filmMode == 1) {
             if (filmT < 5.0f) {
                 float u = filmT / 5.0f;
-                cTgt = {-0.8f, 1.05f, -2.2f};
-                cPos = {Lerp(1.65f, 0.85f, u), Lerp(1.95f, 1.55f, u), Lerp(-3.8f, -4.15f, u)};
+                cTgt = {-0.35f, 1.05f, -0.75f};
+                cPos = {Lerp(2.45f, 1.85f, u), Lerp(2.05f, 1.85f, u), Lerp(-3.85f, -3.45f, u)};
+                fov = 66.0f;
             } else if (filmT < 8.5f) {
                 float u = Clamp01((filmT - 5.0f) / 3.5f);
-                cTgt = {Lerp(-0.6f, 0.25f, u), 1.15f, Lerp(-1.2f, 1.4f, u)};
-                cPos = {Lerp(1.85f, 1.35f, u), 1.75f, Lerp(-3.5f, -1.8f, u)};
+                cTgt = {Lerp(-0.35f, 0.65f, u), 1.15f, Lerp(-0.75f, 1.65f, u)};
+                cPos = {Lerp(1.85f, -1.95f, u), Lerp(1.85f, 2.15f, u), Lerp(-3.45f, -2.55f, u)};
+                fov = 68.0f;
             } else if (filmT < 13.0f) {
                 float u = Clamp01((filmT - 8.5f) / 4.5f);
-                cTgt = {0.0f, 1.45f, Lerp(1.5f, 3.0f, u)};
-                cPos = {Lerp(1.5f, 2.15f, u), Lerp(1.85f, 2.1f, u), Lerp(-1.5f, -0.35f, u)};
-                fov = Lerp(56.0f, 64.0f, u);
+                cTgt = {0.0f, 1.35f, Lerp(1.4f, 2.85f, u)};
+                cPos = {Lerp(-1.95f, -2.35f, u), Lerp(2.15f, 2.05f, u), Lerp(-2.55f, -0.55f, u)};
+                fov = Lerp(68.0f, 72.0f, u);
             } else {
                 float u = Clamp01((filmT - 13.0f) / 5.2f);
-                cTgt = {0.0f, 1.65f, 3.05f};
-                cPos = {Lerp(1.8f, 0.12f, u), Lerp(1.95f, 1.65f, u), Lerp(-0.2f, 2.25f, u)};
-                fov = Lerp(64.0f, 94.0f, u);
+                cTgt = {0.0f, 1.55f, 3.05f};
+                cPos = {Lerp(-2.35f, 1.35f, u), Lerp(2.05f, 1.80f, u), Lerp(-0.55f, 0.55f, u)};
+                fov = Lerp(72.0f, 82.0f, u);
             }
         } else {
             if (filmT < 4.0f) {
                 float u = Clamp01(filmT / 4.0f);
-                cTgt = {0.0f, 1.25f, Lerp(2.7f, 1.2f, u)};
-                cPos = {2.1f, 1.85f, Lerp(-0.3f, -1.1f, u)};
+                cTgt = {0.0f, 1.25f, Lerp(2.55f, 1.35f, u)};
+                cPos = {Lerp(2.35f, 2.15f, u), 2.05f, Lerp(-0.35f, -1.15f, u)};
+                fov = 68.0f;
             } else if (filmT < 9.0f) {
                 float u = Clamp01((filmT - 4.0f) / 5.0f);
-                cTgt = {filmPs.x, 1.05f, filmPs.z};
-                cPos = {Lerp(2.1f, 2.5f, u), 1.85f, Lerp(-1.2f, -3.9f, u)};
+                cTgt = {filmPs.x * 0.5f, 1.05f, filmPs.z * 0.6f};
+                cPos = {Lerp(2.15f, 2.55f, u), 2.05f, Lerp(-1.15f, -3.75f, u)};
+                fov = 66.0f;
             } else {
                 float u = Clamp01((filmT - 9.0f) / 4.5f);
-                cTgt = {-0.75f, 1.05f, -2.2f};
-                cPos = {Lerp(1.8f, 2.4f, u), Lerp(1.6f, 2.2f, u), Lerp(-3.9f, -4.3f, u)};
+                cTgt = {-0.55f, 1.05f, -1.65f};
+                cPos = {Lerp(2.55f, 2.85f, u), Lerp(2.05f, 2.25f, u), Lerp(-3.75f, -4.15f, u)};
+                fov = Lerp(66.0f, 70.0f, u);
             }
         }
 
-        Mat4 vp = Mat4::PerspectiveLH(fov * kDeg2Rad, asp, 0.12f, 80.0f) * Mat4::LookAtLH(cPos, cTgt, {0, 1, 0});
+        // NOTE: PerspectiveLH expects fov in DEGREES (it multiplies kDeg2Rad internally)!
+        Mat4 vp = Mat4::PerspectiveLH(fov, asp, 0.12f, 80.0f) * Mat4::LookAtLH(cPos, cTgt, {0, 1, 0});
         glViewport(0, 0, winW, winH);
         glClearColor(isOutro ? 0.18f : 0.02f, isOutro ? 0.24f : 0.03f, isOutro ? 0.34f : 0.07f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -1677,16 +1685,17 @@ private:
         glCullFace(GL_BACK);
         glFrontFace(GL_CCW);
 
-        // Interior lighting: warm Living Room lamp + dynamic Portal glow + Morning/Night ambient
+        // Interior lighting: warm Living Room lamp + overhead bulb + dynamic Portal glow
         float portalPow = 0.0f;
-        if (filmMode == 1 && filmT >= 8.2f) portalPow = Clamp01((filmT - 8.2f) / 1.4f) * (3.2f + 0.5f * std::sin(simNow * 14.0f));
-        else if (filmMode == 2 && filmT < 4.2f) portalPow = (1.0f - Clamp01((filmT - 2.2f) / 1.8f)) * 3.0f;
+        if (filmMode == 1 && filmT >= 8.2f) portalPow = Clamp01((filmT - 8.2f) / 1.4f) * (3.6f + 0.6f * std::sin(simNow * 14.0f));
+        else if (filmMode == 2 && filmT < 4.2f) portalPow = (1.0f - Clamp01((filmT - 2.2f) / 1.8f)) * 3.2f;
 
-        float lampPow = (filmMode == 1 && filmT > 5.0f && filmT < 8.5f) ? (1.2f + 0.8f * std::sin(simNow * 28.0f)) : 2.8f;
+        float lampPow = (filmMode == 1 && filmT > 5.0f && filmT < 8.5f) ? (1.5f + 1.0f * std::sin(simNow * 28.0f)) : 3.2f;
         Vec4 pts[12]{}; Vec3 pCols[12]{};
-        pts[0] = {0.42f, 1.35f, -2.55f, lampPow}; pCols[0] = {1.0f, 0.74f, 0.36f};
-        pts[1] = {0.0f, 1.65f, 3.05f, portalPow};  pCols[1] = isOutro ? Vec3{0.35f, 0.92f, 1.0f} : Vec3{0.58f, 0.32f, 1.0f};
-        pts[2] = {-1.8f, 2.4f, 1.8f, isOutro ? 2.2f : 0.7f}; pCols[2] = isOutro ? Vec3{1.0f, 0.90f, 0.65f} : Vec3{0.45f, 0.55f, 0.75f};
+        pts[0] = {0.15f, 1.55f, -2.35f, lampPow};  pCols[0] = {1.0f, 0.78f, 0.42f};
+        pts[1] = {0.0f, 1.65f, 3.05f, portalPow};   pCols[1] = isOutro ? Vec3{0.35f, 0.92f, 1.0f} : Vec3{0.58f, 0.32f, 1.0f};
+        pts[2] = {0.0f, 2.95f, -1.0f, isOutro ? 2.6f : 1.7f}; pCols[2] = isOutro ? Vec3{1.0f, 0.92f, 0.72f} : Vec3{0.92f, 0.85f, 0.72f};
+        pts[3] = {0.0f, 2.95f,  2.2f, isOutro ? 2.6f : 1.4f}; pCols[3] = isOutro ? Vec3{1.0f, 0.92f, 0.72f} : Vec3{0.78f, 0.84f, 0.95f};
 
         static const char* kPtsNames[12] = {"u_pts[0]","u_pts[1]","u_pts[2]","u_pts[3]","u_pts[4]","u_pts[5]","u_pts[6]","u_pts[7]","u_pts[8]","u_pts[9]","u_pts[10]","u_pts[11]"};
         static const char* kPtColNames[12] = {"u_ptCols[0]","u_ptCols[1]","u_ptCols[2]","u_ptCols[3]","u_ptCols[4]","u_ptCols[5]","u_ptCols[6]","u_ptCols[7]","u_ptCols[8]","u_ptCols[9]","u_ptCols[10]","u_ptCols[11]"};
@@ -1701,13 +1710,13 @@ private:
             sh.SetF1("u_aces", 1.0f);
             sh.SetF1("u_reflClip", 0.0f);
             sh.SetV3("u_sunDir", Vec3{0.4f, 0.8f, -0.3f}.Normalized());
-            sh.SetV3("u_sunCol", isOutro ? Vec3{0.85f, 0.78f, 0.62f} : Vec3{0.18f, 0.20f, 0.30f});
-            sh.SetV3("u_ambCol", isOutro ? Vec3{0.42f, 0.38f, 0.34f} : Vec3{0.20f, 0.18f, 0.22f});
-            sh.SetV3("u_hemiSky", isOutro ? Vec3{0.46f, 0.44f, 0.42f} : Vec3{0.18f, 0.18f, 0.26f});
-            sh.SetV3("u_hemiGnd", Vec3{0.16f, 0.12f, 0.09f});
+            sh.SetV3("u_sunCol", isOutro ? Vec3{0.95f, 0.88f, 0.74f} : Vec3{0.38f, 0.42f, 0.56f});
+            sh.SetV3("u_ambCol", isOutro ? Vec3{0.62f, 0.58f, 0.52f} : Vec3{0.42f, 0.38f, 0.44f});
+            sh.SetV3("u_hemiSky", isOutro ? Vec3{0.60f, 0.58f, 0.55f} : Vec3{0.36f, 0.36f, 0.46f});
+            sh.SetV3("u_hemiGnd", Vec3{0.26f, 0.20f, 0.16f});
             sh.SetV3("u_fogCol", {0.06f, 0.06f, 0.10f});
-            sh.SetF1("u_fogNear", 22.0f);
-            sh.SetF1("u_fogFar", 60.0f);
+            sh.SetF1("u_fogNear", 28.0f);
+            sh.SetF1("u_fogFar", 80.0f);
             for (int i = 0; i < 12; ++i) { sh.SetV4(kPtsNames[i], pts[i]); sh.SetV3(kPtColNames[i], pCols[i]); }
             glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, textures.white); sh.SetI1("u_shadowMap", 1);
             sh.SetI1("u_tex", 0);
@@ -1724,29 +1733,33 @@ private:
         };
 
         Quat idQ = Quat::Identity();
-        // Living Room & Kitchen House Structure
+        // Living Room & Kitchen House Structure (wide open archway x=[-2.0, +2.0] for unobstructed camera view!)
         drawBox({0.0f, -0.06f, 0.0f}, idQ, {9.2f, 0.12f, 9.6f}, textures.plank, {0.72f, 0.54f, 0.36f, 1.0f});
         drawBox({0.0f, 3.65f, 0.0f}, idQ, {9.2f, 0.14f, 9.6f}, textures.plank, {0.52f, 0.38f, 0.25f, 1.0f});
         drawBox({-4.5f, 1.8f, 0.0f}, idQ, {0.2f, 3.6f, 9.6f}, textures.plank, {0.82f, 0.76f, 0.66f, 1.0f}); // Left wall
         drawBox({ 4.5f, 1.8f, 0.0f}, idQ, {0.2f, 3.6f, 9.6f}, textures.plank, {0.82f, 0.76f, 0.66f, 1.0f}); // Right wall
         drawBox({0.0f, 1.8f, 4.7f}, idQ, {9.2f, 3.6f, 0.2f}, textures.rock,  {0.78f, 0.74f, 0.70f, 1.0f});  // Kitchen back wall
-        // Kitchen window (night stars or warm golden morning glow)
         drawBox({-1.8f, 2.0f, 4.58f}, idQ, {1.5f, 1.1f, 0.06f}, 0, isOutro ? Vec4{1.0f, 0.92f, 0.66f, 1.0f} : Vec4{0.10f, 0.15f, 0.30f, 1.0f},
-                isOutro ? Vec3{0.85f, 0.72f, 0.35f} : Vec3{0.06f, 0.10f, 0.22f});
-        // Interior partition wall with central Kitchen Archway (at z = 0.25)
-        drawBox({-2.75f, 1.8f, 0.25f}, idQ, {3.4f, 3.6f, 0.18f}, textures.plank, {0.76f, 0.68f, 0.58f, 1.0f});
-        drawBox({ 2.75f, 1.8f, 0.25f}, idQ, {3.4f, 3.6f, 0.18f}, textures.plank, {0.76f, 0.68f, 0.58f, 1.0f});
-        drawBox({0.0f, 3.05f, 0.25f}, idQ, {2.1f, 1.1f, 0.18f}, textures.plank, {0.76f, 0.68f, 0.58f, 1.0f});
+                isOutro ? Vec3{0.85f, 0.72f, 0.35f} : Vec3{0.08f, 0.12f, 0.26f});
+        drawBox({-3.25f, 1.8f, 0.25f}, idQ, {2.5f, 3.6f, 0.18f}, textures.plank, {0.76f, 0.68f, 0.58f, 1.0f});
+        drawBox({ 3.25f, 1.8f, 0.25f}, idQ, {2.5f, 3.6f, 0.18f}, textures.plank, {0.76f, 0.68f, 0.58f, 1.0f});
+        drawBox({0.0f, 3.15f, 0.25f}, idQ, {4.0f, 0.9f, 0.18f}, textures.plank, {0.76f, 0.68f, 0.58f, 1.0f});
 
-        // Living Room Furniture: Rug, Cozy Armchair, Table, Warm Lamp
-        drawBox({-0.25f, 0.015f, -2.25f}, idQ, {2.8f, 0.03f, 2.4f}, 0, {0.58f, 0.16f, 0.14f, 1.0f});
-        drawBox({-0.95f, 0.26f, -2.35f}, idQ, {0.92f, 0.50f, 0.85f}, textures.plank, {0.52f, 0.24f, 0.16f, 1.0f}); // Seat
-        drawBox({-0.95f, 0.75f, -2.72f}, idQ, {0.92f, 0.85f, 0.18f}, textures.plank, {0.48f, 0.22f, 0.14f, 1.0f}); // Backrest
-        drawBox({-1.36f, 0.48f, -2.35f}, idQ, {0.14f, 0.44f, 0.82f}, textures.plank, {0.42f, 0.18f, 0.12f, 1.0f}); // Arm L
-        drawBox({-0.54f, 0.48f, -2.35f}, idQ, {0.14f, 0.44f, 0.82f}, textures.plank, {0.42f, 0.18f, 0.12f, 1.0f}); // Arm R
-        drawBox({0.42f, 0.36f, -2.55f}, idQ, {0.76f, 0.72f, 0.76f}, textures.plank, {0.58f, 0.38f, 0.20f, 1.0f});  // Table
-        drawBox({0.42f, 0.82f, -2.55f}, idQ, {0.10f, 0.24f, 0.10f}, 0, {0.35f, 0.25f, 0.18f, 1.0f});              // Lamp stand
-        drawBox({0.42f, 1.06f, -2.55f}, idQ, {0.36f, 0.28f, 0.36f}, 0, {1.0f, 0.86f, 0.56f, 1.0f}, {0.9f, 0.65f, 0.25f}); // Lamp shade
+        // Living Room Furniture: Rug, Angled Cozy Armchair (facing camera-right toward room center!), Table & Lamp
+        drawBox({-0.45f, 0.015f, -2.05f}, idQ, {3.0f, 0.03f, 2.5f}, 0, {0.58f, 0.16f, 0.14f, 1.0f});
+        Vec3 chairC{-1.35f, 0.0f, -2.15f};
+        Quat chairQ = Quat::AxisAngle({0, 1, 0}, 1.05f);
+        auto drawChairBox = [&](const Vec3& loc, const Vec3& scl, const Vec4& col) {
+            drawBox(chairC + chairQ.Rotate(loc), chairQ, scl, textures.plank, col);
+        };
+        drawChairBox({0.0f, 0.26f, 0.0f},   {0.92f, 0.50f, 0.85f}, {0.54f, 0.25f, 0.16f, 1.0f});
+        drawChairBox({0.0f, 0.75f, -0.37f}, {0.92f, 0.85f, 0.18f}, {0.48f, 0.22f, 0.14f, 1.0f});
+        drawChairBox({-0.41f, 0.48f, 0.0f}, {0.14f, 0.44f, 0.82f}, {0.42f, 0.18f, 0.12f, 1.0f});
+        drawChairBox({ 0.41f, 0.48f, 0.0f}, {0.14f, 0.44f, 0.82f}, {0.42f, 0.18f, 0.12f, 1.0f});
+
+        drawBox({0.15f, 0.36f, -2.35f}, idQ, {0.76f, 0.72f, 0.76f}, textures.plank, {0.58f, 0.38f, 0.20f, 1.0f});  // Table
+        drawBox({0.15f, 0.82f, -2.35f}, idQ, {0.10f, 0.24f, 0.10f}, 0, {0.35f, 0.25f, 0.18f, 1.0f});              // Lamp stand
+        drawBox({0.15f, 1.06f, -2.35f}, idQ, {0.36f, 0.28f, 0.36f}, 0, {1.0f, 0.86f, 0.56f, 1.0f}, {0.9f, 0.65f, 0.25f}); // Lamp shade
 
         // Kitchen Counters, Stove, Shelf & Crash Pots!
         drawBox({2.55f, 0.48f, 2.75f}, idQ, {1.05f, 0.96f, 3.2f}, textures.plank, {0.64f, 0.48f, 0.34f, 1.0f});  // Counter
