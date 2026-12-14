@@ -76,6 +76,8 @@ public:
     bool pressNextPreloaded = false, pressInputLocked = false, pressExiting = false;
     float pressExitT = 0.0f;
     bool portalClearedPrev = false;
+    bool mainMenuBgPreloaded = false;
+    float lastMenuVidVol = -1.0f;
 
     jfloatArray jVidSt0 = nullptr, jVidSt1 = nullptr;
     jintArray jVidInfo = nullptr;
@@ -402,7 +404,13 @@ public:
             ui.interactLabel.clear();
             simNow += dt;
             PollVideoFrames();
-            if (videoEngineReady) SetVideoVol(0, MainMenuVideoVol());
+            if (videoEngineReady) {
+                float mv = MainMenuVideoVol();
+                if (std::abs(mv - lastMenuVidVol) > 0.01f) {
+                    SetVideoVol(0, mv);
+                    lastMenuVidVol = mv;
+                }
+            }
 
             glViewport(0, 0, winW, winH);
             glClearColor(0.03f, 0.06f, 0.11f, 1.0f);
@@ -511,6 +519,7 @@ private:
         if (!env || !midVidInit || introState != IntroState::DONE || started) return;
         EnsureVideoSlotsAllocated();
         StopVideo(1);
+        lastMenuVidVol = -1.0f;
         PrepareVideo(0, "main_menu_bg.mp4", true);
         StartVideo(0, MainMenuVideoVol());
     }
@@ -591,9 +600,11 @@ private:
         } else if (introState == IntroState::ENTER_MAIN_MENU) {
             introStateTime = 0.0f;
             activeVidSlot = 1;
-            portalClearedPrev = false;
+            portalClearedPrev = true;
+            mainMenuBgPreloaded = true;
             PrepareVideo(1, "intro_portal.mp4", false);
             StartVideo(1, VidBaseVolume());
+            PrepareVideo(0, "main_menu_bg.mp4", true);
         }
     }
 
@@ -687,7 +698,8 @@ private:
         ui.screen = RimbaUI::Screen::MainMenu;
         ui.introCurtainRgb = {0.992f, 0.984f, 0.933f};
         ui.introCurtainAlpha = 1.0f;
-        if (videoEngineReady) {
+        lastMenuVidVol = -1.0f;
+        if (videoEngineReady && mainMenuBgPreloaded) {
             StartVideo(0, MainMenuVideoVol());
         } else {
             InitMainMenuVideoBg();
@@ -726,7 +738,14 @@ private:
             if (crossfadeRem <= 0.0f && prevVidSlot >= 0) {
                 if (introState == IntroState::LOADING) StopVideo(0);
                 else if (introState == IntroState::PRESS_TO_PLAY) StopVideo(1);
-                else if (introState == IntroState::ENTER_MAIN_MENU) { StopVideo(0); portalClearedPrev = true; }
+                else if (introState == IntroState::ENTER_MAIN_MENU) {
+                    StopVideo(0);
+                    portalClearedPrev = true;
+                    if (!mainMenuBgPreloaded) {
+                        PrepareVideo(0, "main_menu_bg.mp4", true);
+                        mainMenuBgPreloaded = true;
+                    }
+                }
                 prevVidSlot = -1;
             }
         }
@@ -793,6 +812,7 @@ private:
                     activeVidSlot = 1;
                     crossfadeDur = 0.14f; crossfadeRem = 0.14f;
                     portalClearedPrev = false;
+                    mainMenuBgPreloaded = false;
                     StartVideo(1, VidBaseVolume());
                 }
             } else {
@@ -803,8 +823,11 @@ private:
             EnsureWorldAssetsLoaded();
             if (!portalClearedPrev && crossfadeRem <= 0.0f) {
                 StopVideo(0);
-                PrepareVideo(0, "main_menu_bg.mp4", true);
                 portalClearedPrev = true;
+            }
+            if (!mainMenuBgPreloaded && crossfadeRem <= 0.0f) {
+                PrepareVideo(0, "main_menu_bg.mp4", true);
+                mainMenuBgPreloaded = true;
             }
             simNow += dt * 0.5f;
             cachedHasWorlds = !SaveSys::LoadIndex().empty();

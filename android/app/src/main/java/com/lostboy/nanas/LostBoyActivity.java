@@ -48,6 +48,7 @@ public class LostBoyActivity extends NativeActivity {
         boolean hasFrame = false;
         boolean looping = false;
         boolean pausedByLifecycle = false;
+        boolean prerollWait = false;
         volatile boolean frameDirty = false;
         int width = 1280, height = 720;
         int durationMs = 0;
@@ -208,6 +209,14 @@ public class LostBoyActivity extends NativeActivity {
                 s.st.setOnFrameAvailableListener(surfaceTexture -> {
                     synchronized (videoLock) {
                         s.frameDirty = true;
+                        if (s.prerollWait && s.mp != null && s.prepared && !s.pendingPlay) {
+                            s.prerollWait = false;
+                            try {
+                                if (s.mp.isPlaying()) s.mp.pause();
+                                s.mp.seekTo(0);
+                            } catch (Throwable ignored) {
+                            }
+                        }
                     }
                 });
                 s.surface = new Surface(s.st);
@@ -230,6 +239,7 @@ public class LostBoyActivity extends NativeActivity {
             s.frameDirty = false;
             s.looping = loop;
             s.pausedByLifecycle = false;
+            s.prerollWait = false;
             s.durationMs = 0;
             s.lastPosMs = 0;
 
@@ -252,14 +262,22 @@ public class LostBoyActivity extends NativeActivity {
                             s.durationMs = Math.max(0, player.getDuration());
                             int vw = player.getVideoWidth();
                             int vh = player.getVideoHeight();
-                            if (vw > 0 && vh > 0) { s.width = vw; s.height = vh; }
-                            player.setVolume(s.volume, s.volume);
+                            if (vw > 0 && vh > 0) {
+                                s.width = vw; s.height = vh;
+                                if (s.st != null) {
+                                    try { s.st.setDefaultBufferSize(vw, vh); } catch (Throwable ignored) {}
+                                }
+                            }
                             if (s.pendingPlay) {
                                 s.pendingPlay = false;
+                                s.prerollWait = false;
+                                player.setVolume(s.volume, s.volume);
                                 player.start();
                             } else {
-                                // Decode initial keyframe cleanly while paused so preloaded transitions show frame 0 instantaneously
-                                player.seekTo(0);
+                                // Silently decode initial keyframe into SurfaceTexture before transition completes
+                                s.prerollWait = true;
+                                player.setVolume(0f, 0f);
+                                player.start();
                             }
                         } catch (Throwable ignored) {
                         }
@@ -294,6 +312,7 @@ public class LostBoyActivity extends NativeActivity {
             VideoSlot s = videoSlots[idx];
             s.volume = Math.max(0f, Math.min(1f, volume));
             s.completed = false;
+            s.prerollWait = false;
             if (s.mp != null && s.prepared) {
                 try {
                     s.mp.setVolume(s.volume, s.volume);
@@ -330,6 +349,7 @@ public class LostBoyActivity extends NativeActivity {
             s.hasFrame = false;
             s.frameDirty = false;
             s.pausedByLifecycle = false;
+            s.prerollWait = false;
         }
     }
 
@@ -399,7 +419,7 @@ public class LostBoyActivity extends NativeActivity {
             if (s.surface != null) { try { s.surface.release(); } catch (Throwable ignored) {} s.surface = null; }
             if (s.st != null) { try { s.st.release(); } catch (Throwable ignored) {} s.st = null; }
             s.prepared = false; s.pendingPlay = false; s.completed = false;
-            s.hasFrame = false; s.frameDirty = false; s.pausedByLifecycle = false;
+            s.hasFrame = false; s.frameDirty = false; s.pausedByLifecycle = false; s.prerollWait = false;
             s.texId = 0;
         }
     }
