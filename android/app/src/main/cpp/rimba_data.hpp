@@ -188,6 +188,8 @@ private:
         // Minecraft-style shaped recipes (gw<=2 && gh<=2 craftable in 2x2 Bag; 3x3 needs Meja Kerja)
         AddGrid("meja_kerja", 1, {{"kayu","kayu"}, {"kayu","kayu"}});
         AddGrid("obor",       2, {{"serat"}, {"kayu"}});
+        AddGrid("obor",       2, {{"busuk"}, {"kayu"}});
+        AddGrid("kulit",      1, {{"busuk","busuk"}, {"kayu","serat"}});
         AddGrid("gelas",      1, {{"kayu","kayu"}, {"serat",""}});
         AddGrid("daging",     1, {{"dagingM"}, {"kayu"}});
         AddGrid("kapak",      1, {{"batu","batu"}, {"batu","kayu"}, {"","kayu"}});

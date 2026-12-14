@@ -358,8 +358,59 @@ struct ObjectMeshBank {
     GPUMesh trunkTree, trunkBirch, trunkAutumn, trunkPine;
     GPUMesh crownTree, crownBirch, crownAutumn, crownPine;
     GPUMesh cactus[3], rock, ore, bushWood, bushLeaves, bushBerries, grassMesh;
-    GPUMesh boatHull, boatGlass, boatWheel, boatCargo, boatCampHull, boatCampGlass, boatCampBench, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, fireLogs, fireGlowDisc, tentMesh, craftTable;
+    GPUMesh boatHull, boatGlass, boatWheel, boatCargo, boatCampHull, boatCampGlass, boatCampBench, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, dynRope, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
+
+    // Build seamless continuous 3D tubular rope mesh using parallel-transport cross-section rings
+    static void BuildContinuousRope(const Vec3* pts, int nPts, float rad, GPUMesh& dst) {
+        if (!pts || nPts < 2) return;
+        constexpr int kSides = 6;
+        std::vector<Vertex> verts;
+        std::vector<uint32_t> idx;
+        verts.reserve(size_t(nPts) * kSides + 12);
+        idx.reserve(size_t(nPts - 1) * kSides * 6);
+
+        Vec3 prevTan = (pts[1] - pts[0]).Normalized();
+        Vec3 upRef = (std::abs(prevTan.y) < 0.90f) ? Vec3{0, 1, 0} : Vec3{1, 0, 0};
+        Vec3 right = Cross(upRef, prevTan).Normalized();
+        Vec3 binorm = Cross(prevTan, right).Normalized();
+
+        Vec4 colA = HexColor(0xdcb474), colB = HexColor(0xbd904e);
+        for (int i = 0; i < nPts; ++i) {
+            Vec3 tan = (i == 0) ? (pts[1] - pts[0])
+                     : (i == nPts - 1) ? (pts[nPts - 1] - pts[nPts - 2])
+                     : (pts[i + 1] - pts[i - 1]);
+            tan = tan.Normalized();
+            if (Dot(prevTan, tan) < 0.9999f) {
+                Quat q = Quat::FromTo(prevTan, tan);
+                right = q.Rotate(right).Normalized();
+                binorm = Cross(tan, right).Normalized();
+            }
+            prevTan = tan;
+            float twist = float(i) * 0.65f;
+            float ct = std::cos(twist), st = std::sin(twist);
+            Vec3 rT = (right * ct + binorm * st).Normalized();
+            Vec3 bT = Cross(tan, rT).Normalized();
+            float uDist = float(i) / float(nPts - 1);
+            for (int s = 0; s < kSides; ++s) {
+                float a = s * (kTau / float(kSides));
+                Vec3 nrm = (rT * std::cos(a) + bT * std::sin(a)).Normalized();
+                Vec3 p = pts[i] + nrm * rad;
+                Vec4 c = (s % 2 == 0) ? colA : colB;
+                verts.push_back({p, nrm, {float(s) / float(kSides), uDist * 8.0f}, c});
+            }
+        }
+        for (int i = 0; i < nPts - 1; ++i) {
+            uint32_t r0 = uint32_t(i * kSides);
+            uint32_t r1 = uint32_t((i + 1) * kSides);
+            for (int s = 0; s < kSides; ++s) {
+                int ns = (s + 1) % kSides;
+                idx.push_back(r0 + s);  idx.push_back(r1 + s);  idx.push_back(r1 + ns);
+                idx.push_back(r0 + s);  idx.push_back(r1 + ns); idx.push_back(r0 + ns);
+            }
+        }
+        dst.UpdateDynamic(verts, idx);
+    }
 
     void BuildAll() {
         auto buildBroad = [](GPUMesh& trunkDst, GPUMesh& crownDst, uint32_t sd,
@@ -847,35 +898,40 @@ struct ObjectMeshBank {
             mb.AddBlob({0, 0, 0}, {0.055f, 0.055f, 0.055f}, 0, 1, HexColor(0xdcb452), 4, 6);
             mb.Upload(boatWheel);
 
-            // Towed Livestock & Expedition Cargo Barge (attached at Cruiser stern z = -4.25..-8.10)
+            // Towed Livestock & Expedition Cargo Barge (origin = stern tow-hinge pivot at z=0 -> deck spans z=-0.63..-4.55)
             mb.Clear();
             Vec4 ropeC = HexColor(0xc8a060), redHull = HexColor(0x82241f);
+            constexpr float kz = 3.55f; // Shift old z=[-3.55..-8.20] so hinge pin sits cleanly at (0,0,0)!
+            // Articulated Steel Tow-Hitch Clevis & Brass Hinge Pin at z=0
+            mb.AddBox(Mat4::TRS({0.0f, 0.50f, -0.05f}, Quat::Identity(), {0.46f, 0.10f, 0.36f}), steel);
+            mb.AddCylinder({0.0f, 0.44f, 0.0f}, {0, 1, 0}, 0.24f, 0.065f, 0.065f, 8, HexColor(0xdcb452));
             // Twin buoyant marine pontoons + hull collar
             for (int sd : {-1, 1}) {
-                mb.AddBox(Mat4::TRS({sd * 1.06f, 0.28f, -6.18f}, Quat::Identity(), {0.58f, 0.40f, 3.85f}), redHull);
-                mb.AddBox(Mat4::TRS({sd * 1.06f, 0.44f, -4.18f}, Quat::EulerDeg(-22, 0, 0), {0.54f, 0.30f, 0.42f}), navy);
-                mb.AddBox(Mat4::TRS({sd * 1.28f, 0.56f, -6.18f}, Quat::Identity(), {0.16f, 0.24f, 3.92f}), navy);
+                mb.AddBox(Mat4::TRS({sd * 1.06f, 0.28f, -6.18f + kz}, Quat::Identity(), {0.58f, 0.40f, 3.85f}), redHull);
+                mb.AddBox(Mat4::TRS({sd * 1.06f, 0.44f, -4.18f + kz}, Quat::EulerDeg(-22, 0, 0), {0.54f, 0.30f, 0.42f}), navy);
+                mb.AddBox(Mat4::TRS({sd * 1.28f, 0.56f, -6.18f + kz}, Quat::Identity(), {0.16f, 0.24f, 3.92f}), navy);
             }
-            // Teak cargo deck + front connecting gangplank bridge to cruiser stern
-            mb.AddBox(Mat4::TRS({0.0f, 0.52f, -6.18f}, Quat::Identity(), {2.76f, 0.12f, 3.86f}), teak, 1.0f);
-            mb.AddBox(Mat4::TRS({0.0f, 0.52f, -3.82f}, Quat::Identity(), {1.26f, 0.10f, 1.04f}), HexColor(0xb2824c), 1.0f);
-            // Twin heavy braided tow hawsers + corner mooring bollards
+            // Teak cargo deck + front articulated gangplank apron overlapping hinge pin
+            mb.AddBox(Mat4::TRS({0.0f, 0.52f, -6.18f + kz}, Quat::Identity(), {2.76f, 0.12f, 3.86f}), teak, 1.0f);
+            mb.AddBox(Mat4::TRS({0.0f, 0.53f, -3.92f + kz}, Quat::Identity(), {1.26f, 0.09f, 0.88f}), HexColor(0xb2824c), 1.0f);
+            // Twin heavy braided tow hawsers + V-tongue tow beams from hinge pin to deck bow corners + bollards
             for (int sd : {-1, 1}) {
-                mb.AddCylinder({sd * 0.72f, 0.62f, -3.32f}, {sd * 0.36f, -0.04f, -0.96f}, 1.03f, 0.036f, 0.036f, 6, ropeC);
-                mb.AddCylinder({sd * 1.24f, 0.58f, -4.38f}, {0, 1, 0}, 0.68f, 0.055f, 0.055f, 7, steel);
-                mb.AddCylinder({sd * 1.24f, 0.58f, -7.96f}, {0, 1, 0}, 0.68f, 0.055f, 0.055f, 7, steel);
-                mb.AddCylinder({sd * 1.28f, 0.58f, -5.58f}, {0, 1, 0}, 0.64f, 0.045f, 0.045f, 6, teak);
-                mb.AddCylinder({sd * 1.28f, 0.58f, -6.78f}, {0, 1, 0}, 0.64f, 0.045f, 0.045f, 6, teak);
+                mb.AddCylinder({0.0f, 0.50f, 0.0f}, {sd * 1.08f, 0.06f, -0.80f}, 1.35f, 0.042f, 0.042f, 6, steel);
+                mb.AddCylinder({sd * 0.42f, 0.56f, -0.02f}, {sd * 0.72f, 0.02f, -0.82f}, 1.08f, 0.034f, 0.034f, 6, ropeC);
+                mb.AddCylinder({sd * 1.24f, 0.58f, -4.38f + kz}, {0, 1, 0}, 0.68f, 0.055f, 0.055f, 7, steel);
+                mb.AddCylinder({sd * 1.24f, 0.58f, -7.96f + kz}, {0, 1, 0}, 0.68f, 0.055f, 0.055f, 7, steel);
+                mb.AddCylinder({sd * 1.28f, 0.58f, -5.58f + kz}, {0, 1, 0}, 0.64f, 0.045f, 0.045f, 6, teak);
+                mb.AddCylinder({sd * 1.28f, 0.58f, -6.78f + kz}, {0, 1, 0}, 0.64f, 0.045f, 0.045f, 6, teak);
                 // Side slatted oak livestock corral rails
-                mb.AddBox(Mat4::TRS({sd * 1.30f, 0.86f, -6.18f}, Quat::Identity(), {0.09f, 0.09f, 3.68f}), HexColor(0xc89858));
-                mb.AddBox(Mat4::TRS({sd * 1.30f, 1.14f, -6.18f}, Quat::Identity(), {0.10f, 0.09f, 3.72f}), HexColor(0xdcb46e));
+                mb.AddBox(Mat4::TRS({sd * 1.30f, 0.86f, -6.18f + kz}, Quat::Identity(), {0.09f, 0.09f, 3.68f}), HexColor(0xc89858));
+                mb.AddBox(Mat4::TRS({sd * 1.30f, 1.14f, -6.18f + kz}, Quat::Identity(), {0.10f, 0.09f, 3.72f}), HexColor(0xdcb46e));
                 // Front side rails flanking central gangway opening
-                mb.AddBox(Mat4::TRS({sd * 0.98f, 0.96f, -4.35f}, Quat::Identity(), {0.68f, 0.42f, 0.10f}), teak);
+                mb.AddBox(Mat4::TRS({sd * 0.98f, 0.96f, -4.35f + kz}, Quat::Identity(), {0.68f, 0.42f, 0.10f}), teak);
             }
             // Rear transom gate & spare hay bale / supply crate
-            mb.AddBox(Mat4::TRS({0.0f, 0.86f, -8.02f}, Quat::Identity(), {2.58f, 0.09f, 0.10f}), HexColor(0xc89858));
-            mb.AddBox(Mat4::TRS({0.0f, 1.14f, -8.02f}, Quat::Identity(), {2.62f, 0.10f, 0.10f}), HexColor(0xdcb46e));
-            mb.AddBox(Mat4::TRS({0.0f, 0.64f, -8.02f}, Quat::Identity(), {2.54f, 0.18f, 0.10f}), navy);
+            mb.AddBox(Mat4::TRS({0.0f, 0.86f, -8.02f + kz}, Quat::Identity(), {2.58f, 0.09f, 0.10f}), HexColor(0xc89858));
+            mb.AddBox(Mat4::TRS({0.0f, 1.14f, -8.02f + kz}, Quat::Identity(), {2.62f, 0.10f, 0.10f}), HexColor(0xdcb46e));
+            mb.AddBox(Mat4::TRS({0.0f, 0.64f, -8.02f + kz}, Quat::Identity(), {2.54f, 0.18f, 0.10f}), navy);
             mb.Upload(boatCargo);
 
             // Kapal Camp: Wide Expedition Base Cruiser (Forward Helm + Port Tent + Starboard Workbench & Outdoor Campfire)
@@ -953,9 +1009,41 @@ struct ObjectMeshBank {
                 cg.AddBox(Mat4::TRS({0, y0c + 1.48f, 2.26f}, Quat::EulerDeg(-8, 0, 0), {1.82f, 0.92f, 0.04f}), glassCol);
                 cb.AddBox(Mat4::TRS({-0.88f, y0c + 1.48f, 2.24f}, Quat::EulerDeg(-8, 0, 0), {0.09f, 0.96f, 0.10f}), wh);
                 cb.AddBox(Mat4::TRS({ 0.88f, y0c + 1.48f, 2.24f}, Quat::EulerDeg(-8, 0, 0), {0.09f, 0.96f, 0.10f}), wh);
-                cb.AddBox(Mat4::TRS({0, y0c + 2.04f, 1.72f}, Quat::Identity(), {2.12f, 0.10f, 1.38f}), wh);
-                cb.AddCylinder({-0.88f, y0c + 1.00f, 1.15f}, {0, 1, 0}, 1.02f, 0.04f, 0.04f, 6, steel);
-                cb.AddCylinder({ 0.88f, y0c + 1.00f, 1.15f}, {0, 1, 0}, 1.02f, 0.04f, 0.04f, 6, steel);
+                // Hull-contoured wide ship canopy roof (follows beamC(u) * 0.88 from aft tent to helm bridge)
+                {
+                    constexpr int NRC = 12;
+                    const float zMin = -1.78f, zMax = 2.45f, yRoof = y0c + 2.12f;
+                    auto roofHalfW = [&](float z) {
+                        float u = Clamp01((z - sternc) / LLc);
+                        return beamC(u) * 0.88f;
+                    };
+                    for (int k = 0; k < NRC; ++k) {
+                        float z0 = Lerp(zMin, zMax, float(k) / NRC);
+                        float z1 = Lerp(zMin, zMax, float(k + 1) / NRC);
+                        float w0 = roofHalfW(z0), w1 = roofHalfW(z1);
+                        float crown = 0.10f;
+                        // Crowned top & underside ceiling (left half & right half for sleek marine camber)
+                        cb.AddQuad({-w0, yRoof, z0}, {0.0f, yRoof + crown, z0}, {0.0f, yRoof + crown, z1}, {-w1, yRoof, z1}, {-0.08f, 1.0f, 0.0f}, wh);
+                        cb.AddQuad({0.0f, yRoof + crown, z0}, {w0, yRoof, z0}, {w1, yRoof, z1}, {0.0f, yRoof + crown, z1}, { 0.08f, 1.0f, 0.0f}, wh);
+                        cb.AddQuad({-w0, yRoof - 0.07f, z0}, {-w1, yRoof - 0.07f, z1}, {0.0f, yRoof + crown - 0.07f, z1}, {0.0f, yRoof + crown - 0.07f, z0}, {0, -1, 0}, teak);
+                        cb.AddQuad({0.0f, yRoof + crown - 0.07f, z0}, {0.0f, yRoof + crown - 0.07f, z1}, {w1, yRoof - 0.07f, z1}, {w0, yRoof - 0.07f, z0}, {0, -1, 0}, teak);
+                        // Side trim fascia
+                        cb.AddQuad({-w0, yRoof - 0.08f, z0}, {-w0, yRoof, z0}, {-w1, yRoof, z1}, {-w1, yRoof - 0.08f, z1}, {-1, 0, 0}, navy);
+                        cb.AddQuad({ w0, yRoof, z0}, { w0, yRoof - 0.08f, z0}, { w1, yRoof - 0.08f, z1}, { w1, yRoof, z1}, { 1, 0, 0}, navy);
+                    }
+                    float wF = roofHalfW(zMax), wB = roofHalfW(zMin);
+                    cb.AddQuad({-wF, yRoof - 0.07f, zMax}, {0, yRoof + 0.03f, zMax}, {0, yRoof + 0.10f, zMax}, {-wF, yRoof, zMax}, {0, 0, 1}, navy);
+                    cb.AddQuad({0, yRoof + 0.03f, zMax}, {wF, yRoof - 0.07f, zMax}, {wF, yRoof, zMax}, {0, yRoof + 0.10f, zMax}, {0, 0, 1}, navy);
+                    cb.AddQuad({wB, yRoof - 0.07f, zMin}, {0, yRoof + 0.03f, zMin}, {0, yRoof + 0.10f, zMin}, {wB, yRoof, zMin}, {0, 0, -1}, navy);
+                    cb.AddQuad({0, yRoof + 0.03f, zMin}, {-wB, yRoof - 0.07f, zMin}, {-wB, yRoof, zMin}, {0, yRoof + 0.10f, zMin}, {0, 0, -1}, navy);
+                    // Slim perimeter stainless support stanchions
+                    float stZ[3] = {2.12f, 0.35f, -1.62f};
+                    for (float sz : stZ) {
+                        float sx = roofHalfW(sz) * 0.94f;
+                        cb.AddCylinder({-sx, y0c + 0.45f, sz}, {0, 1, 0}, yRoof - (y0c + 0.45f), 0.038f, 0.038f, 6, steel);
+                        cb.AddCylinder({ sx, y0c + 0.45f, sz}, {0, 1, 0}, yRoof - (y0c + 0.45f), 0.038f, 0.038f, 6, steel);
+                    }
+                }
                 // Captain Seat aligned to {0, 0.74, +1.50}
                 cb.AddCylinder({0, y0c + 0.01f, 1.38f}, {0, 1, 0}, 0.64f, 0.055f, 0.055f, 10, steel);
                 cb.AddBox(Mat4::TRS({0, 1.22f, 1.38f}, Quat::Identity(), {0.54f, 0.11f, 0.44f}), navy);
@@ -1186,7 +1274,7 @@ struct ObjectMeshBank {
         rock.Destroy(); ore.Destroy();
         bushWood.Destroy(); bushLeaves.Destroy(); bushBerries.Destroy(); grassMesh.Destroy();
         boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy(); boatCargo.Destroy(); boatCampHull.Destroy(); boatCampGlass.Destroy(); boatCampBench.Destroy();
-        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); ropeSeg.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
+        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); ropeSeg.Destroy(); dynRope.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();
     }

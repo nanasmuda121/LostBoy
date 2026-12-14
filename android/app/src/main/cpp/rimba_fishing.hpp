@@ -67,6 +67,7 @@ public:
     void Reset(const std::string& msg) {
         state = State::Idle; fightActive = false; timeScale = 1.0f;
         bobVisible = fishVisible = lineVisible = shadeVisible = false;
+        baitUsed = false;
         needlePos = 0.5f; catchProgress = 0.0f; strain = 0.0f; pullAnimT = 0.0f; hitFeedback = 0; feedbackT = 0.0f;
         infoText = msg;
     }
@@ -385,7 +386,13 @@ public:
             bobVisible = lineVisible = k > 0.35f;
             float wy = water.SurfaceY(bx.x, bx.y, boats.waveTime);
             bobPos = {Lerp(rodTipPos.x, bx.x, u), Lerp(rodTipPos.y, wy, u) + std::sin(u * kPi) * 2.2f, Lerp(rodTipPos.z, bx.y, u)};
-            if (k >= 1.0f) { state = State::Wait; t = 0; biteT = 3.0f + rng.Next() * 9.0f; water.Splash(bx.x, bx.y, 0.2f, boats.waveTime); infoText = "Tunggu umpan dimakan..."; }
+            if (k >= 1.0f) {
+                state = State::Wait; t = 0;
+                baitUsed = (activeInvPtr && activeInvPtr->Count("busuk") > 0);
+                biteT = baitUsed ? (1.6f + rng.Next() * 4.2f) : (3.0f + rng.Next() * 9.0f);
+                water.Splash(bx.x, bx.y, 0.2f, boats.waveTime);
+                infoText = baitUsed ? "Umpan Daging Busuk aktif! Tunggu sambaran..." : "Tunggu umpan dimakan...";
+            }
         } else if (state == State::Wait || state == State::Bite) {
             float wy = water.SurfaceY(bx.x, bx.y, boats.waveTime);
             float dy = std::sin(now * 2.2f) * 0.02f;
@@ -450,7 +457,7 @@ private:
     float fWeight = 1, fD = 5, fA0 = 0, fA = 0, fFd = 1, fTn = 0.25f;
     float fModeT = 2, fJt = 0;
     float fPx = 0, fPz = 0;
-    bool fRun = true;
+    bool fRun = true, baitUsed = false;
     float leapDist = 3, fishScale = 1, leapStartRy = 0;
     Vec3 leapStart{};
     Mulberry rng{8888u};
@@ -478,7 +485,13 @@ private:
         std::vector<FishSpecies> pool;
         float wsum = 0;
         for (const auto& f : GameData::Get().fish) {
-            if (depth >= f.minDepth) { pool.push_back(f); wsum += f.weight; }
+            if (depth >= f.minDepth) {
+                float w = f.weight;
+                if (baitUsed && (f.id == "hiu" || f.id == "salmon" || f.id == "bass")) w *= 3.2f;
+                FishSpecies fs = f;
+                fs.weight = w;
+                pool.push_back(fs); wsum += w;
+            }
         }
         if (pool.empty()) { Reset("Air terlalu dangkal"); return; }
         float pick = rng.Next() * wsum;
@@ -591,6 +604,8 @@ private:
             Inventory& inv = *activeInvPtr;
             ok = inv.FreeRoom(curSpecies.id) > 0;
             if (ok) inv.Add(curSpecies.id, 1);
+            if (baitUsed && inv.Count("busuk") > 0) inv.Remove("busuk", 1);
+            baitUsed = false;
             char msg[128];
             std::snprintf(msg, sizeof(msg), "%s%s %.1f kg%s", ok ? "Dapat " : "Tas penuh: ", curSpecies.name.c_str(), fWeight, curSpecies.id == "hiu" ? " (LANGKA!)" : "");
             infoText = msg; toast = msg;

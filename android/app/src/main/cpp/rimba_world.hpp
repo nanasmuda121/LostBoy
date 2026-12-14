@@ -21,12 +21,23 @@ struct WorldObject {
 
 struct BoatPhysics { float y = 0, vy = 0, pitch = 0, vp = 0, roll = 0, vr = 0, sl = 0; };
 
+struct CargoPhysics {
+    bool init = false;
+    float x = 0, y = 0, z = 0; // World coords of stern tow-hinge pivot!
+    float ry = 0, pitch = 0, roll = 0;
+    float angVelY = 0, vy = 0, vp = 0, vr = 0;
+};
+
 struct PlacedObj {
     std::string id;
     float x = 0, y = 0, z = 0, ry = 0, fuel = 1.0f, dw = 0, wt = 0;
     bool isOut = false;
     bool hasCargo = false;
+    int parentBoatIdx = -1;
+    bool parentOnCargo = false;
+    Vec3 boatLocalPos{};
     BoatPhysics bs;
+    CargoPhysics cargo;
 };
 
 struct WorldDrop {
@@ -126,6 +137,45 @@ public:
         return (p.id == "kapal_camp") ? CampFireWorld(p) : Vec3{p.x, p.y, p.z};
     }
 
+    static void InitCargoHinge(PlacedObj& b) {
+        float sy = std::sin(b.ry), cy = std::cos(b.ry);
+        b.cargo.x = b.x - sy * 3.55f;
+        b.cargo.z = b.z - cy * 3.55f;
+        b.cargo.y = b.y;
+        b.cargo.ry = b.ry;
+        b.cargo.pitch = b.bs.pitch * 0.6f;
+        b.cargo.roll = b.bs.roll * 0.6f;
+        b.cargo.angVelY = b.cargo.vy = b.cargo.vp = b.cargo.vr = 0.0f;
+        b.cargo.init = true;
+    }
+
+    static void CargoAnchor(const PlacedObj& b, float& outX, float& outY, float& outZ, float& outRy, float& outPitch, float& outRoll) {
+        if (b.cargo.init) {
+            outX = b.cargo.x; outY = b.cargo.y; outZ = b.cargo.z;
+            outRy = b.cargo.ry; outPitch = b.cargo.pitch; outRoll = b.cargo.roll;
+        } else {
+            float sy = std::sin(b.ry), cy = std::cos(b.ry);
+            outX = b.x - sy * 3.55f; outY = b.y; outZ = b.z - cy * 3.55f;
+            outRy = b.ry; outPitch = b.bs.pitch; outRoll = b.bs.roll;
+        }
+    }
+
+    static Mat4 CargoMatrix(const PlacedObj& b) {
+        float x, y, z, ry, pitch, roll;
+        CargoAnchor(b, x, y, z, ry, pitch, roll);
+        return Mat4::TRS({x, y, z}, Quat::EulerDeg(pitch * kRad2Deg, ry * kRad2Deg, roll * kRad2Deg), {1, 1, 1});
+    }
+
+    static Vec3 CargoCenterWorld(const PlacedObj& b) {
+        float x, y, z, ry, pitch, roll;
+        CargoAnchor(b, x, y, z, ry, pitch, roll);
+        return {x - std::sin(ry) * 2.63f, y, z - std::cos(ry) * 2.63f};
+    }
+
+    static Vec3 CargoWorldPoint(const PlacedObj& b, float cx, float cy, float cz) {
+        return CargoMatrix(b).TransformPoint({cx, cy, cz});
+    }
+
     static float BoatHalfBeam(float locZ) {
         constexpr float stern = -3.4f, bow = 4.6f, LL = bow - stern, MB = 1.3f;
         float u = Clamp01((locZ - stern) / LL);
@@ -164,11 +214,69 @@ public:
                 }
             }
             if (p.hasCargo) {
-                if (locZ >= -8.06f && locZ <= -4.28f && std::abs(locX) <= 1.36f) return p.y + 0.57f;
-                if (locZ >= -4.28f && locZ <= -3.35f && std::abs(locX) <= 0.68f) return p.y + 0.57f;
+                float cx0, cy0, cz0, cry, cpitch, croll;
+                CargoAnchor(p, cx0, cy0, cz0, cry, cpitch, croll);
+                float csy = std::sin(cry), ccy = std::cos(cry);
+                float cdx = x - cx0, cdz = z - cz0;
+                float cLocX = cdx * ccy - cdz * csy, cLocZ = cdx * csy + cdz * ccy;
+                if (cLocZ >= -4.55f && cLocZ <= -0.63f && std::abs(cLocX) <= 1.38f) return cy0 + 0.57f;
+                if (cLocZ > -0.63f && cLocZ <= 0.25f && std::abs(cLocX) <= 0.68f) return cy0 + 0.57f;
             }
         }
         return -1e9f;
+    }
+
+    int FindBoatUnder(float x, float z, bool& outOnCargo, Vec3& outLocal, float& outDeckY) const {
+        outOnCargo = false;
+        outLocal = {};
+        outDeckY = -1e9f;
+        for (int i = 0; i < int(placed.size()); ++i) {
+            const auto& p = placed[i];
+            if (!IsBoat(p.id)) continue;
+            float sy = std::sin(p.ry), cy = std::cos(p.ry);
+            float dx = x - p.x, dz = z - p.z;
+            float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+            float bowLim = (p.id == "kapal_camp") ? 4.55f : 4.35f;
+            if (locZ >= -3.38f && locZ <= bowLim) {
+                float bm = BoatHalfBeamFor(p.id, locZ) * 0.96f;
+                if (std::abs(locX) <= bm) {
+                    float ly = (p.id == "perahu" && std::abs(locX) < 0.50f && locZ > 0.34f && locZ < 1.26f) ? 0.90f : 0.57f;
+                    outOnCargo = false;
+                    outLocal = {locX, ly, locZ};
+                    outDeckY = p.y + ly;
+                    return i;
+                }
+            }
+            if (p.hasCargo) {
+                float cx0, cy0, cz0, cry, cpitch, croll;
+                CargoAnchor(p, cx0, cy0, cz0, cry, cpitch, croll);
+                float csy = std::sin(cry), ccy = std::cos(cry);
+                float cdx = x - cx0, cdz = z - cz0;
+                float cLocX = cdx * ccy - cdz * csy, cLocZ = cdx * csy + cdz * ccy;
+                if ((cLocZ >= -4.55f && cLocZ <= -0.63f && std::abs(cLocX) <= 1.38f) ||
+                    (cLocZ > -0.63f && cLocZ <= 0.25f && std::abs(cLocX) <= 0.68f)) {
+                    outOnCargo = true;
+                    outLocal = {cLocX, 0.57f, cLocZ};
+                    outDeckY = cy0 + 0.57f;
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    bool IsPointSheltered(const Vec3& fp) const {
+        if (TentClose(fp.x, fp.z)) return true;
+        for (const auto& p : placed) {
+            if (p.id != "kapal_camp") continue;
+            float sy = std::sin(p.ry), cy = std::cos(p.ry);
+            float dx = fp.x - p.x, dz = fp.z - p.z;
+            float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+            if (locZ >= -1.78f && locZ <= 2.45f && std::abs(locX) <= BoatHalfBeamFor("kapal_camp", locZ) * 0.90f && fp.y <= p.y + 2.85f) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static bool IsSurfaceObj(const WorldObject& o) {
@@ -356,10 +464,10 @@ public:
         return h;
     }
 
-    PlacedObj* NearFire(float x, float z, float maxDist) {
+    PlacedObj* NearFire(float x, float z, float maxDist, bool includeTorch = false) {
         PlacedObj* best = nullptr; float bd = maxDist;
         for (auto& p : placed) {
-            if (p.id != "api" && p.id != "kapal_camp") continue;
+            if (p.id != "api" && p.id != "kapal_camp" && (!includeTorch || p.id != "obor")) continue;
             Vec3 fp = FireWorldPos(p);
             float d = std::sqrt((fp.x - x)*(fp.x - x) + (fp.z - z)*(fp.z - z));
             if (d < bd) { bd = d; best = &p; }
@@ -373,9 +481,8 @@ public:
             if (!IsBoat(p.id)) continue;
             float d = std::sqrt((p.x - pos.x)*(p.x - pos.x) + (p.z - pos.z)*(p.z - pos.z));
             if (p.hasCargo) {
-                float sy = std::sin(p.ry), cy = std::cos(p.ry);
-                float cx = p.x - sy * 6.0f, cz = p.z - cy * 6.0f;
-                d = std::min(d, std::sqrt((cx - pos.x)*(cx - pos.x) + (cz - pos.z)*(cz - pos.z)));
+                Vec3 cc = CargoCenterWorld(p);
+                d = std::min(d, std::sqrt((cc.x - pos.x)*(cc.x - pos.x) + (cc.z - pos.z)*(cc.z - pos.z)));
             }
             if (d < bd) { bd = d; best = &p; }
         }
@@ -450,13 +557,20 @@ public:
                             if (std::hypot(locX, locZ - 3.35f) < 0.22f) return false;
                         }
                     }
-                } else if (p.hasCargo && locZ >= -8.20f && locZ <= -4.22f) {
-                    if (y < p.y - 0.55f) {
-                        if (std::abs(locX) <= 1.48f) return false;
-                    } else if (y >= p.y + 0.22f && y < p.y + 1.22f) {
-                        if (std::abs(locX) >= 1.18f && std::abs(locX) <= 1.48f) return false;
-                        if (locZ <= -7.82f && std::abs(locX) <= 1.48f) return false;
-                        if (locZ >= -4.48f && std::abs(locX) >= 0.66f && std::abs(locX) <= 1.48f) return false;
+                } else if (p.hasCargo) {
+                    float cx0, cy0, cz0, cry, cpitch, croll;
+                    CargoAnchor(p, cx0, cy0, cz0, cry, cpitch, croll);
+                    float csy = std::sin(cry), ccy = std::cos(cry);
+                    float cdx = nx - cx0, cdz = nz - cz0;
+                    float cLocX = cdx * ccy - cdz * csy, cLocZ = cdx * csy + cdz * ccy;
+                    if (cLocZ >= -4.65f && cLocZ <= -0.65f) {
+                        if (y < cy0 - 0.55f) {
+                            if (std::abs(cLocX) <= 1.48f) return false;
+                        } else if (y >= cy0 + 0.22f && y < cy0 + 1.22f) {
+                            if (std::abs(cLocX) >= 1.18f && std::abs(cLocX) <= 1.48f) return false;
+                            if (cLocZ <= -4.27f && std::abs(cLocX) <= 1.48f) return false;
+                            if (cLocZ >= -0.93f && std::abs(cLocX) >= 0.66f && std::abs(cLocX) <= 1.48f) return false;
+                        }
                     }
                 }
             }
@@ -539,11 +653,16 @@ public:
                             x = p.x + locX * cy + locZ * sy;
                             z = p.z - locX * sy + locZ * cy;
                         }
-                    } else if (p.hasCargo && locZ >= -8.20f && locZ <= -4.22f && y < p.y - 0.35f) {
-                        if (std::abs(locX) <= 1.48f) {
-                            locX = (locX >= 0.0f) ? 1.52f : -1.52f;
-                            x = p.x + locX * cy + locZ * sy;
-                            z = p.z - locX * sy + locZ * cy;
+                    } else if (p.hasCargo) {
+                        float cx0, cy0, cz0, cry, cpitch, croll;
+                        CargoAnchor(p, cx0, cy0, cz0, cry, cpitch, croll);
+                        float csy = std::sin(cry), ccy = std::cos(cry);
+                        float cdx = x - cx0, cdz = z - cz0;
+                        float cLocX = cdx * ccy - cdz * csy, cLocZ = cdx * csy + cdz * ccy;
+                        if (cLocZ >= -4.65f && cLocZ <= -0.65f && y < cy0 - 0.35f && std::abs(cLocX) <= 1.48f) {
+                            cLocX = (cLocX >= 0.0f) ? 1.52f : -1.52f;
+                            x = cx0 + cLocX * ccy + cLocZ * csy;
+                            z = cz0 - cLocX * csy + cLocZ * ccy;
                         }
                     }
                 }
@@ -562,12 +681,25 @@ public:
             {-1.18f, -3.45f}, { 1.18f, -3.45f}, { 0.0f, -3.50f}, { 0.0f, 0.0f},
             {-1.40f, -4.45f}, { 1.40f, -4.45f}, {-1.40f, -8.12f}, { 1.40f, -8.12f}, { 0.0f, -8.20f}
         };
+        float relCargoYaw = 0.0f;
+        if (selfIdx >= 0 && selfIdx < int(placed.size()) && placed[selfIdx].hasCargo && placed[selfIdx].cargo.init) {
+            relCargoYaw = WrapAngle(placed[selfIdx].cargo.ry - placed[selfIdx].ry);
+        }
+        float csyTest = std::sin(bry + relCargoYaw), ccyTest = std::cos(bry + relCargoYaw);
+        float cPinX = bx - sy * 3.55f, cPinZ = bz - cy * 3.55f;
         int ptCount = (selfIdx >= 0 && selfIdx < int(placed.size()) && placed[selfIdx].hasCargo) ? 18 : 13;
         for (int pi = 0; pi < ptCount; ++pi) {
             float lpx = (pi < 13 ? pts[pi][0] * wS : pts[pi][0]);
             float lpz = pts[pi][1];
-            float wx = bx + sy * lpz + cy * lpx;
-            float wz = bz + cy * lpz - sy * lpx;
+            float wx, wz;
+            if (pi < 13) {
+                wx = bx + sy * lpz + cy * lpx;
+                wz = bz + cy * lpz - sy * lpx;
+            } else {
+                float clz = lpz + 3.55f;
+                wx = cPinX + csyTest * clz + ccyTest * lpx;
+                wz = cPinZ + ccyTest * clz - csyTest * lpx;
+            }
             if (H(wx, wz) >= -0.45f) { outReason = "Kandas! Ada daratan"; return false; }
 
             int pcx = int(std::floor(wx / ChunkSize)), pcz = int(std::floor(wz / ChunkSize));
@@ -594,9 +726,16 @@ public:
                         outReason = "Menabrak kapal lain!";
                         return false;
                     }
-                    if (p.hasCargo && lz >= -8.22f && lz <= -4.20f && std::abs(lx) <= 1.50f) {
-                        outReason = "Menabrak kargo kapal!";
-                        return false;
+                    if (p.hasCargo) {
+                        float cx0, cy0, cz0, cry, cpitch, croll;
+                        CargoAnchor(p, cx0, cy0, cz0, cry, cpitch, croll);
+                        float csy = std::sin(cry), ccy = std::cos(cry);
+                        float cdx = wx - cx0, cdz = wz - cz0;
+                        float clx = cdx * ccy - cdz * csy, clz = cdx * csy + cdz * ccy;
+                        if (clz >= -4.67f && clz <= -0.63f && std::abs(clx) <= 1.50f) {
+                            outReason = "Menabrak kargo kapal!";
+                            return false;
+                        }
                     }
                 } else {
                     float rr = (p.id == "tenda" ? 2.4f : 0.9f);
@@ -704,6 +843,10 @@ public:
 
     float PlY(const std::string& id, float x, float z) const {
         if (IsBoat(id)) return -0.9f;
+        if (id == "obor" || id == "lentera") {
+            float dk = BoatDeck(x, z);
+            if (dk > -1e8f) return dk;
+        }
         if (id == "tenda") {
             float mn = 1e9f;
             float pts[5][2] = {{0,0},{-1.9f,-1.9f},{1.9f,-1.9f},{-1.9f,1.9f},{1.9f,1.9f}};
@@ -715,7 +858,7 @@ public:
 
     std::string PlacementFailReason(float x, float z, const std::string& id, float ry) const {
         if (id == "kargo_kapal") {
-            return "Dekati bagian belakang Kapal Nelayan untuk memasang Kargo!";
+            return "Dekati bagian belakang Perahu atau Kapal Camp untuk memasang Kargo!";
         }
         if (IsBoat(id)) {
             float sy = std::sin(ry), cy = std::cos(ry);
@@ -725,6 +868,13 @@ public:
             float side[2] = {-sdOff, sdOff};
             for (float sd : side) if (H(x + cy * sd, z - sy * sd) > -0.5f) return "Terlalu dekat daratan";
             for (const auto& p : placed) if ((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 72.0f) return "Terlalu dekat bangunan lain";
+            return "";
+        }
+        if ((id == "obor" || id == "lentera") && BoatDeck(x, z) > -1e8f) {
+            for (const auto& p : placed) {
+                if (IsBoat(p.id)) continue;
+                if ((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 0.22f) return "Terlalu dekat benda lain";
+            }
             return "";
         }
         float n = Footprint(id), hw = n * 0.45f;
@@ -786,7 +936,8 @@ public:
             }
             if (bestBi >= 0) {
                 const auto& b = placed[bestBi];
-                ghostPos = {b.x, b.y, b.z};
+                float sy = std::sin(b.ry), cy = std::cos(b.ry);
+                ghostPos = {b.x - sy * 3.55f, b.y, b.z - cy * 3.55f};
                 ghostRotY = b.ry;
                 ghostValid = true;
             } else {
@@ -799,6 +950,18 @@ public:
         if (IsBoat(heldId)) {
             ghostPos = {pos.x + fwd.x * 5.8f, -0.9f, pos.z + fwd.y * 5.8f};
             ghostRotY = ry;
+        } else if (heldId == "obor" || heldId == "lentera") {
+            float tx = pos.x + fwd.x * 2.15f, tz = pos.z + fwd.y * 2.15f;
+            float dk = BoatDeck(tx, tz);
+            if (dk > -1e8f) {
+                ghostPos = {tx, dk, tz};
+                ghostRotY = ry;
+            } else {
+                float gx = std::floor(tx) + 0.5f, gz = std::floor(tz) + 0.5f;
+                ghostPos = {gx, PlY(heldId, gx, gz), gz};
+                float q = kPi * 0.5f;
+                ghostRotY = std::round(ry / q) * q;
+            }
         } else {
             float dd = heldId == "tenda" ? 4.8f : 2.2f;
             float gx = std::floor(pos.x + fwd.x * dd) + 0.5f;
@@ -822,26 +985,39 @@ public:
         for (auto& p : placed) {
             if (p.id != "api" && p.id != "obor" && p.id != "kapal_camp") continue;
             Vec3 fp = FireWorldPos(p);
-            float wx = rainX * (TentNear(fp.x, fp.z) > 0.5f ? 0.2f : 1.0f);
-            bool near = (fp.x - playerPos.x)*(fp.x - playerPos.x) + (fp.z - playerPos.z)*(fp.z - playerPos.z) < 400.0f;
-            if (p.id == "api" || p.id == "kapal_camp") {
-                float ex = rainX * (TentClose(fp.x, fp.z) ? 0.3f : 1.0f);
-                p.dw = Clamp(p.dw + (ex > 0.05f ? dt * ex / 26.0f : -dt / 45.0f), 0.0f, 1.2f);
+            bool sheltered = IsPointSheltered(fp);
+            float waterY = -0.35f + WaterSystem::WaveHeightWorld(fp.x, fp.z, now, seed);
+            bool isBoatSurface = (p.id == "kapal_camp") || (p.parentBoatIdx >= 0);
+            bool inWater = !isBoatSurface && (fp.y < waterY + 0.06f);
+            bool near = (fp.x - playerPos.x)*(fp.x - playerPos.x) + (fp.z - playerPos.z)*(fp.z - playerPos.z) < 625.0f;
+            if (inWater) {
                 if (!p.isOut) {
-                    p.fuel -= dt / 420.0f * (1.0f + 4.0f * ex) + dt / 90.0f * ex;
-                    float lim = 0.55f + 0.45f * std::min(1.0f, p.fuel * 2.0f);
+                    p.isOut = true; p.fuel = 0.0f; p.dw = 1.2f; p.wt = 20.0f;
+                    if (near) outFireFeed = (p.id == "obor") ? "Obor padam terkena air!" : "Api unggun padam terkena air!";
+                }
+                continue;
+            }
+            if (p.id == "api" || p.id == "kapal_camp") {
+                float ex = rainX * (sheltered ? 0.10f : 1.0f);
+                p.dw = Clamp(p.dw + (ex > 0.05f ? dt * ex / 7.5f : -dt / 30.0f), 0.0f, 1.2f);
+                if (!p.isOut) {
+                    p.fuel -= dt / 380.0f * (1.0f + 5.0f * ex) + dt / 24.0f * ex;
+                    float lim = 0.45f + 0.45f * std::min(1.0f, p.fuel * 2.0f);
                     if (p.fuel <= 0.0f || p.dw >= lim) {
                         bool wet = p.dw >= lim && ex > 0.05f;
                         p.fuel = 0; p.isOut = true;
-                        if (near) outFireFeed = wet ? "Api unggun padam diguyur hujan" : "Api unggun padam. Nyalakan lagi dengan kayu";
+                        if (near) outFireFeed = wet ? "Api unggun padam diguyur hujan!" : "Api unggun padam. Nyalakan lagi dengan kayu";
                     }
                 }
             } else {
-                p.wt = Clamp(p.wt + (wx > 0.55f ? dt : -dt * 0.5f), 0.0f, 20.0f);
-                if (!p.isOut && p.wt >= 15.0f) { p.isOut = true; if (near) outFireFeed = "Obor padam kehujanan"; }
-                else if (p.isOut && p.wt <= 0.0f) { p.isOut = false; if (near) outFireFeed = "Obor menyala lagi"; }
+                float wx = rainX * (sheltered ? 0.08f : 1.0f);
+                p.wt = Clamp(p.wt + (wx > 0.35f ? dt * (0.8f + wx) : -dt * 0.45f), 0.0f, 12.0f);
+                if (!p.isOut && p.wt >= 6.0f) {
+                    p.isOut = true; p.fuel = 0.0f;
+                    if (near) outFireFeed = "Obor padam diguyur hujan!";
+                }
             }
-            if (!p.isOut && (fp.x - playerPos.x)*(fp.x - playerPos.x) + (fp.z - playerPos.z)*(fp.z - playerPos.z) < 1000.0f) {
+            if (!p.isOut && (fp.x - playerPos.x)*(fp.x - playerPos.x) + (fp.z - playerPos.z)*(fp.z - playerPos.z) < 1600.0f) {
                 if ((p.id == "api" || p.id == "kapal_camp") && rng.Next() < dt * 10.0f && embers.size() < 48) {
                     embers.push_back({{fp.x + (rng.Next()-0.5f)*0.32f, fp.y + 0.55f, fp.z + (rng.Next()-0.5f)*0.32f},
                                       {(rng.Next()-0.5f)*0.5f, 0.8f + rng.Next()*0.8f, (rng.Next()-0.5f)*0.5f}, 0, 1.1f, 0.08f, {1, 0.65f, 0.15f, 1}});
@@ -863,12 +1039,12 @@ public:
         stepP(smoke);
     }
 
-    void FillPointLights(const Vec3& refPos, Vec4 outPts[4], Vec3 outCols[4], const Vec3* heldLightPos = nullptr, float heldLightPower = 0.0f) const {
-        for (int i = 0; i < 4; ++i) { outPts[i] = {0,0,0,0}; outCols[i] = {0,0,0}; }
+    void FillPointLights(const Vec3& refPos, Vec4 outPts[12], Vec3 outCols[12], const Vec3* heldLightPos = nullptr, float heldLightPower = 0.0f) const {
+        for (int i = 0; i < 12; ++i) { outPts[i] = {0,0,0,0}; outCols[i] = {0,0,0}; }
         struct Cand { float d2; Vec4 pt; Vec3 col; };
         std::vector<Cand> cands;
         if (heldLightPos && heldLightPower > 0.05f) {
-            cands.push_back({0.0f, {heldLightPos->x, heldLightPos->y, heldLightPos->z, heldLightPower}, {1.0f, 0.76f, 0.34f}});
+            cands.push_back({0.0f, {heldLightPos->x, heldLightPos->y, heldLightPos->z, heldLightPower}, {1.0f, 0.78f, 0.36f}});
         }
         for (const auto& p : placed) {
             bool isLantern = (p.id == "lentera");
@@ -876,14 +1052,14 @@ public:
             if (p.id != "api" && p.id != "kapal_camp" && p.id != "obor" && !isLantern) continue;
             Vec3 lp = (p.id == "kapal_camp") ? CampFireWorld(p) : Vec3{p.x, p.y, p.z};
             float d2 = (lp.x - refPos.x)*(lp.x - refPos.x) + (lp.z - refPos.z)*(lp.z - refPos.z);
-            if (d2 > 400.0f) continue;
+            if (d2 > 3600.0f) continue; // Keep placed lights active up to 60m away across the island/water!
             bool isFire = (p.id == "api" || p.id == "kapal_camp");
-            float I = isLantern ? 2.25f : (isFire ? 2.5f * (0.4f + 0.6f * p.fuel) : 1.85f);
-            Vec3 col = isFire ? Vec3{1.0f, 0.58f, 0.22f} : (isLantern ? Vec3{1.0f, 0.80f, 0.38f} : Vec3{1.0f, 0.70f, 0.32f});
-            cands.push_back({d2, {lp.x, lp.y + (isFire ? 0.9f : isLantern ? 0.35f : 1.45f), lp.z, I}, col});
+            float I = isLantern ? 2.95f : (isFire ? 3.35f * (0.45f + 0.55f * p.fuel) : 2.55f);
+            Vec3 col = isFire ? Vec3{1.0f, 0.58f, 0.20f} : (isLantern ? Vec3{1.0f, 0.82f, 0.40f} : Vec3{1.0f, 0.72f, 0.32f});
+            cands.push_back({d2, {lp.x, lp.y + (isFire ? 0.95f : isLantern ? 0.38f : 1.48f), lp.z, I}, col});
         }
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
-        for (int i = 0; i < 4 && i < int(cands.size()); ++i) { outPts[i] = cands[i].pt; outCols[i] = cands[i].col; }
+        for (int i = 0; i < 12 && i < int(cands.size()); ++i) { outPts[i] = cands[i].pt; outCols[i] = cands[i].col; }
     }
 
 private:

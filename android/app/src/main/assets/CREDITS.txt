@@ -16,3 +16,5 @@ OPEN-SOURCE ASSETS & LICENSES:
 7. Bow & Arrow SFX: x_bows / Freesound contributors via ronoaldo/x_bows (CC / LGPL-2.1)
 8. Eating SFX: hbhunger (GPL / CC0 via minetest-mirrors/hbhunger)
 9. Ship Horn: Wikimedia Commons - Cruise ship Albatros ship horn (CC0 1.0 Public Domain)
+10. Ocean & Shore Waves: Wikimedia Commons - Oceanwavescrushing.ogg (CC BY 3.0)
+11. Boat Engine & Water Wake Loops: Wikimedia Commons - WWS Seffleboatengine.ogg (CC BY 4.0) & Luanti/minetest_game (CC BY-SA 3.0)

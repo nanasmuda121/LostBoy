@@ -229,8 +229,8 @@ uniform vec3 u_hemiGnd;
 uniform vec3 u_fogCol;
 uniform float u_fogNear;
 uniform float u_fogFar;
-uniform vec4 u_pts[4];
-uniform vec3 u_ptCols[4];
+uniform vec4 u_pts[12];
+uniform vec3 u_ptCols[12];
 
 out vec4 fragColor;
 
@@ -297,13 +297,13 @@ void main() {
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 lit = baseCol * (u_ambCol * 0.72 + hemi * 0.45 + u_sunCol * ndl * sh * 1.15);
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 12; ++i) {
         if (u_pts[i].w > 0.01) {
             vec3 toL = u_pts[i].xyz - v_wp;
             float d2 = dot(toL, toL) + 0.25;
-            if (d2 < 144.0) {
+            if (d2 < 324.0) {
                 float d = sqrt(d2);
-                lit += baseCol * u_ptCols[i] * max(0.2, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.14 * d + 0.11 * d2));
+                lit += baseCol * u_ptCols[i] * max(0.24, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.08 * d + 0.045 * d2));
             }
         }
     }
@@ -373,8 +373,8 @@ uniform vec3 u_hemiGnd;
 uniform vec3 u_fogCol;
 uniform float u_fogNear;
 uniform float u_fogFar;
-uniform vec4 u_pts[4];
-uniform vec3 u_ptCols[4];
+uniform vec4 u_pts[12];
+uniform vec3 u_ptCols[12];
 
 out vec4 fragColor;
 
@@ -406,13 +406,13 @@ void main() {
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.42 + u_sunCol * ndl * sh * 1.15) + u_emissive;
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 12; ++i) {
         if (u_pts[i].w > 0.01) {
             vec3 toL = u_pts[i].xyz - v_wp;
             float d2 = dot(toL, toL) + 0.25;
-            if (d2 < 144.0) {
+            if (d2 < 324.0) {
                 float d = sqrt(d2);
-                lit += base.rgb * u_ptCols[i] * max(0.2, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.14 * d + 0.11 * d2));
+                lit += base.rgb * u_ptCols[i] * max(0.24, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.08 * d + 0.045 * d2));
             }
         }
     }
@@ -493,8 +493,8 @@ uniform vec3 u_hemiGnd;
 uniform vec3 u_fogCol;
 uniform float u_fogNear;
 uniform float u_fogFar;
-uniform vec4 u_pts[4];
-uniform vec3 u_ptCols[4];
+uniform vec4 u_pts[12];
+uniform vec3 u_ptCols[12];
 
 out vec4 fragColor;
 
@@ -528,13 +528,13 @@ void main() {
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.42 + u_sunCol * ndl * sh * 1.15) + u_emissive;
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 12; ++i) {
         if (u_pts[i].w > 0.01) {
             vec3 toL = u_pts[i].xyz - v_wp;
             float d2 = dot(toL, toL) + 0.25;
-            if (d2 < 144.0) {
+            if (d2 < 324.0) {
                 float d = sqrt(d2);
-                lit += base.rgb * u_ptCols[i] * max(0.2, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.14 * d + 0.11 * d2));
+                lit += base.rgb * u_ptCols[i] * max(0.24, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.08 * d + 0.045 * d2));
             }
         }
     }
@@ -622,6 +622,8 @@ uniform vec3 u_hemiGnd;
 uniform vec3 u_fogCol;
 uniform float u_fogNear;
 uniform float u_fogFar;
+uniform vec4 u_pts[12];
+uniform vec3 u_ptCols[12];
 
 out vec4 fragColor;
 
@@ -647,6 +649,18 @@ void main() {
     float fsh = SampleFoliageShadow(v_shCoord);
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.45 + u_sunCol * ndl * fsh * 1.15) * (1.0 + v_shimmer);
+
+    for (int i = 0; i < 12; ++i) {
+        if (u_pts[i].w > 0.01) {
+            vec3 toL = u_pts[i].xyz - v_wp;
+            float d2 = dot(toL, toL) + 0.25;
+            if (d2 < 324.0) {
+                float d = sqrt(d2);
+                float leafLit = max(0.38, dot(n, toL / d) * 0.55 + 0.45);
+                lit += base.rgb * u_ptCols[i] * leafLit * (u_pts[i].w / (1.0 + 0.08 * d + 0.045 * d2));
+            }
+        }
+    }
 
     vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : lit;
     float fogF = smoothstep(u_fogNear, max(u_fogNear + 1.0, u_fogFar), v_dist);

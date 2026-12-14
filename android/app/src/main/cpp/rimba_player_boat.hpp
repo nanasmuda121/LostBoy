@@ -571,15 +571,15 @@ public:
                     curPose.rot[B_ARM_R] = curPose.rot[B_ARM_R] * Quat::EulerDeg(armTilt * 0.65f, 0, 0);
                     if (rodTwoHand) curPose.rot[B_ARM_L] = curPose.rot[B_ARM_L] * Quat::EulerDeg(armTilt * 0.65f, 0, 0);
                 } else if (hasHeld) {
-                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-32.0f + bob + armTilt, 10.0f, -8.0f);
-                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-64.0f + bob * 0.4f, 0, 0);
-                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-20.0f - bob * 0.6f + armTilt * 0.4f, -8.0f, 8.0f);
-                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-56.0f, 0, 0);
+                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-42.0f + bob + armTilt, 12.0f, -10.0f);
+                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-74.0f + bob * 0.4f, 0, 0);
+                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-28.0f - bob * 0.6f + armTilt * 0.4f, -10.0f, 10.0f);
+                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-64.0f, 0, 0);
                 } else {
-                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-22.0f + bob + armTilt * 0.55f, 8.0f, -8.0f);
-                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-60.0f + bob * 0.3f, 0, 0);
-                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-22.0f - bob + armTilt * 0.55f, -8.0f, 8.0f);
-                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-60.0f - bob * 0.3f, 0, 0);
+                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-34.0f + bob + armTilt * 0.55f, 10.0f, -10.0f);
+                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-68.0f + bob * 0.3f, 0, 0);
+                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-34.0f - bob + armTilt * 0.55f, -10.0f, 10.0f);
+                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-68.0f - bob * 0.3f, 0, 0);
                 }
             }
         }
@@ -727,7 +727,59 @@ public:
         s.dk = true; s.sw = false; s.sa = 0; s.vx = s.vz = s.vy = 0; s.air = false;
         speed = 0; throttle = 0;
         toast = "Berdiri di dek kapal (lompat untuk keluar / Interaksi untuk kemudi)";
-        audio.Play("pick");
+        audio.Play("step_deck", 0.72f);
+    }
+
+    void PoseCargo(PlacedObj& b, float dt, uint32_t seed) const {
+        if (!b.hasCargo) return;
+        CargoPhysics& c = b.cargo;
+        if (!c.init) World::InitCargoHinge(b);
+        dt = std::min(dt, 0.05f);
+        float syB = std::sin(b.ry), cyB = std::cos(b.ry);
+        float pinX = b.x - syB * 3.55f;
+        float pinZ = b.z - cyB * 3.55f;
+
+        // Articulated tow-hinge yaw dynamics: follows pin travel vector with hydrodynamic inertia & jackknife stop
+        float prevCenterX = c.x - std::sin(c.ry) * 2.65f;
+        float prevCenterZ = c.z - std::cos(c.ry) * 2.65f;
+        float pullX = pinX - prevCenterX, pullZ = pinZ - prevCenterZ;
+        float pullLen = std::hypot(pullX, pullZ);
+        float trailYaw = (pullLen > 0.02f) ? std::atan2(pullX, pullZ) : c.ry;
+        float pinSpeed = std::hypot(pinX - c.x, pinZ - c.z) / std::max(0.005f, dt);
+
+        float relHinge = WrapAngle(c.ry - b.ry);
+        float trailErr = WrapAngle(trailYaw - c.ry);
+        float towTorque = trailErr * (2.1f + std::min(6.2f, pinSpeed * 0.55f));
+        float alignTorque = -relHinge * 0.58f;
+        c.angVelY += (towTorque + alignTorque - c.angVelY * 3.0f) * dt;
+        c.ry = WrapAngle(c.ry + c.angVelY * dt);
+
+        relHinge = WrapAngle(c.ry - b.ry);
+        constexpr float kMaxHingeRad = 0.63f; // ~36 deg physical hinge limit
+        if (relHinge > kMaxHingeRad) { c.ry = WrapAngle(b.ry + kMaxHingeRad); c.angVelY = std::min(0.0f, c.angVelY); }
+        else if (relHinge < -kMaxHingeRad) { c.ry = WrapAngle(b.ry - kMaxHingeRad); c.angVelY = std::max(0.0f, c.angVelY); }
+
+        c.x = pinX;
+        c.z = pinZ;
+
+        // Independent slower wave suspension behind the ship's stern
+        float syC = std::sin(c.ry), cyC = std::cos(c.ry);
+        float cxW = c.x - syC * 2.65f, czW = c.z - cyC * 2.65f;
+        float hb = WaterSystem::WaveHeightWorld(c.x - syC * 0.8f, c.z - cyC * 0.8f, waveTime, seed);
+        float hs = WaterSystem::WaveHeightWorld(c.x - syC * 4.4f, c.z - cyC * 4.4f, waveTime, seed);
+        float hr = WaterSystem::WaveHeightWorld(cxW + cyC * 1.3f, czW - syC * 1.3f, waveTime, seed);
+        float hl = WaterSystem::WaveHeightWorld(cxW - cyC * 1.3f, czW + syC * 1.3f, waveTime, seed);
+        float hc = WaterSystem::WaveHeightWorld(cxW, czW, waveTime, seed);
+
+        float rawWaveY = -0.82f + std::sin(waveTime) * 0.05f + (hb + hs + hr + hl + hc * 2.0f) / 6.0f;
+        float targetY = Lerp(rawWaveY, b.y, 0.25f);
+        float targetPitch = -std::atan2(hb - hs, 3.6f) * 0.88f;
+        float targetRoll  =  std::atan2(hr - hl, 2.6f) + c.angVelY * 0.09f;
+
+        c.vy += ((targetY - c.y) * 9.2f - c.vy * 3.3f) * dt; c.y += c.vy * dt;
+        c.vp += ((targetPitch - c.pitch) * 8.2f - c.vp * 3.0f) * dt; c.pitch += c.vp * dt;
+        c.vr += ((targetRoll  - c.roll)  * 7.6f - c.vr * 2.8f) * dt; c.roll  += c.vr * dt;
+        c.y = Clamp(c.y, b.y - 0.34f, b.y + 0.34f);
     }
 
     void Pose(PlacedObj& b, float dt, bool me, uint32_t seed = 1) const {
@@ -750,6 +802,7 @@ public:
         q.vr += ((tr - q.roll) * 12.0f - q.vr * 3.2f) * dt; q.roll += q.vr * dt;
         q.sl = (hb - hs) / (2.0f * L);
         b.y = -0.82f + std::sin(t) * 0.05f + q.y;
+        PoseCargo(b, dt, seed);
     }
 
     void Step(float dt, World& world, WaterSystem& water, PlayerState& s, RimbaAudio& audio,
@@ -798,9 +851,9 @@ public:
 
         water.EmitWake(dt, s.x, s.z, sy, cy, speed, MV, waveTime);
         chugT -= dt;
-        if (chugT <= 0.0f && !anchored) {
-            chugT = 0.5f - 0.28f * std::abs(speed) / MV;
-            audio.Play("chug", std::abs(speed) / MV);
+        if (chugT <= 0.0f && !anchored && std::abs(speed) > 0.4f) {
+            chugT = 0.55f - 0.28f * std::abs(speed) / MV;
+            audio.Play("chug", 0.32f * std::abs(speed) / MV);
         }
 
         b.x = s.x; b.z = s.z; b.ry = s.ry;

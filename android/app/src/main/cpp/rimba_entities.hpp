@@ -35,7 +35,10 @@ struct EntityMeshSet {
     }
 };
 
+struct RagdollLink { uint8_t a = 0, b = 0; float len = 0.3f; };
+
 struct WorldEntity {
+    static constexpr int kRopeNodes = 12;
     int id = 0;
     EntityType type = EntityType::Sheep;
     float x = 0, y = 0, z = 0, ry = 0;
@@ -59,11 +62,27 @@ struct WorldEntity {
     Vec3 hitchPos{};
     std::string hitchObjKey;
     int boatIdx = -1;
+    bool onCargo = false;
     Vec2 boatLocal{};
     float boatPitch = 0.0f, boatRoll = 0.0f;
     float speed = 0;
     float soundCd = 4.0f;
     float hoofAccum = 0.0f;
+
+    // Continuous 12-node Verlet rope chain (slack/taut/swinging foley-free rope physics)
+    Vec3 ropePos[kRopeNodes]{};
+    Vec3 ropePrev[kRopeNodes]{};
+    bool ropeInit = false;
+
+    // Articulated death ragdoll (Verlet nodes + rigid core truss + flailing limbs)
+    bool dead = false;
+    float deadTimer = 0.0f;
+    Vec3 rdPos[16]{};
+    Vec3 rdPrev[16]{};
+    RagdollLink rdLinks[28]{};
+    int rdNodeCount = 0;
+    int rdLinkCount = 0;
+    Vec3 rdTorsoRestOff{}; // Offset from quad/bird core center to entity root origin
 
     // Independent UAL2 animation player for custom rigged Zombies
     AnimPlayer anim;
@@ -197,11 +216,33 @@ public:
         return nullptr;
     }
 
+    int CountLeashed() const {
+        int c = 0;
+        for (const auto& e : list) if (!e.dead && e.leashed) ++c;
+        return c;
+    }
+
+    int CountHitched() const {
+        int c = 0;
+        for (const auto& e : list) if (!e.dead && e.hitched) ++c;
+        return c;
+    }
+
+    WorldEntity* FindLeashedClosestTo(const Vec3& pos) {
+        WorldEntity* best = nullptr; float bd2 = 1e9f;
+        for (auto& e : list) {
+            if (e.dead || !e.leashed) continue;
+            float d2 = (e.x - pos.x)*(e.x - pos.x) + (e.z - pos.z)*(e.z - pos.z);
+            if (d2 < bd2) { bd2 = d2; best = &e; }
+        }
+        return best;
+    }
+
     WorldEntity* FindNearestTiedOrTame(const Vec3& pos, float maxDist, bool onlyTied) {
         WorldEntity* best = nullptr;
         float bestD2 = maxDist * maxDist;
         for (auto& e : list) {
-            if (e.type == EntityType::Zombie || e.mounted || e.boatIdx >= 0) continue;
+            if (e.dead || e.type == EntityType::Zombie || e.mounted || e.boatIdx >= 0) continue;
             if (onlyTied && !e.leashed && !e.hitched) continue;
             float dx = e.x - pos.x, dz = e.z - pos.z;
             float d2 = dx * dx + dz * dz;
@@ -212,8 +253,67 @@ public:
 
     int CountOnBoat(int bi) const {
         int c = 0;
-        for (const auto& e : list) if (e.boatIdx == bi) ++c;
+        for (const auto& e : list) if (!e.dead && e.boatIdx == bi) ++c;
         return c;
+    }
+
+    static void StepRopeChain(WorldEntity& e, const Vec3& aPos, const Vec3& bPos, const World& world, float waveTime, float dt) {
+        constexpr int N = WorldEntity::kRopeNodes;
+        float d0 = (bPos - aPos).Len();
+        if (!e.ropeInit || (e.ropePos[0] - aPos).LenSq() > 36.0f || (e.ropePos[N - 1] - bPos).LenSq() > 36.0f) {
+            for (int k = 0; k < N; ++k) {
+                float u = float(k) / float(N - 1);
+                Vec3 p = Lerp(aPos, bPos, u);
+                p.y -= Clamp(d0 * 0.14f, 0.08f, 0.45f) * std::sin(u * kPi);
+                e.ropePos[k] = p;
+                e.ropePrev[k] = p;
+            }
+            e.ropeInit = true;
+            return;
+        }
+        float sdt = Clamp(dt, 0.001f, 0.032f);
+        float maxLen = e.leashed ? 5.2f : 3.9f;
+        float slackCurve = Clamp01(1.0f - d0 / (maxLen * 0.85f));
+        float totalLen = Clamp(d0 * 1.07f + slackCurve * 0.45f, d0 + 0.03f, std::max(d0 + 0.03f, maxLen));
+        float segLen = totalLen / float(N - 1);
+
+        e.ropePos[0] = aPos; e.ropePrev[0] = aPos;
+        e.ropePos[N - 1] = bPos; e.ropePrev[N - 1] = bPos;
+
+        float gStep = -14.5f * sdt * sdt;
+        for (int k = 1; k < N - 1; ++k) {
+            Vec3 vel = (e.ropePos[k] - e.ropePrev[k]) * 0.90f;
+            float sway = std::sin(waveTime * 2.1f + float(k) * 0.7f + float(e.id)) * 0.18f * sdt * sdt;
+            e.ropePrev[k] = e.ropePos[k];
+            e.ropePos[k] += vel + Vec3{sway, gStep, -sway * 0.7f};
+        }
+
+        for (int iter = 0; iter < 10; ++iter) {
+            e.ropePos[0] = aPos;
+            e.ropePos[N - 1] = bPos;
+            for (int k = 0; k < N - 1; ++k) {
+                Vec3 delta = e.ropePos[k + 1] - e.ropePos[k];
+                float len = delta.Len();
+                if (len < 1e-5f) continue;
+                float diff = (len - segLen) / len;
+                if (k == 0) {
+                    e.ropePos[k + 1] = e.ropePos[k + 1] - delta * diff;
+                } else if (k + 1 == N - 1) {
+                    e.ropePos[k] = e.ropePos[k] + delta * diff;
+                } else {
+                    e.ropePos[k]     = e.ropePos[k]     + delta * (0.5f * diff);
+                    e.ropePos[k + 1] = e.ropePos[k + 1] - delta * (0.5f * diff);
+                }
+            }
+            for (int k = 1; k < N - 1; ++k) {
+                Vec3& p = e.ropePos[k];
+                float minY = std::max(world.Ground(p.x, p.z, p.y) + 0.03f,
+                                      -0.35f + WaterSystem::WaveHeightWorld(p.x, p.z, waveTime, world.seed) + 0.01f);
+                if (p.y < minY) p.y = minY;
+            }
+        }
+        e.ropePos[0] = aPos;
+        e.ropePos[N - 1] = bPos;
     }
 
     Vec3 NeckPos(const WorldEntity& e) const {
@@ -228,16 +328,16 @@ public:
     }
 
     bool BoardOnBoat(WorldEntity& e, int bi, const PlacedObj& boat, RimbaAudio& audio, std::string& outToast) {
-        if (e.type == EntityType::Zombie) return false;
+        if (e.dead || e.type == EntityType::Zombie) return false;
         int cap = boat.hasCargo ? 4 : 1;
         bool used[4]{};
+        static const float kCargoSlots[4][2] = {{-0.58f, -1.90f}, {0.58f, -1.90f}, {-0.58f, -3.35f}, {0.58f, -3.35f}};
         for (const auto& other : list) {
-            if (other.boatIdx != bi) continue;
+            if (other.dead || other.boatIdx != bi) continue;
             if (!boat.hasCargo) { used[0] = true; break; }
-            static const float kC[4][2] = {{-0.58f, -5.45f}, {0.58f, -5.45f}, {-0.58f, -6.90f}, {0.58f, -6.90f}};
             int bestS = 0; float bd = 1e9f;
             for (int k = 0; k < 4; ++k) {
-                float dd = std::hypot(other.boatLocal.x - kC[k][0], other.boatLocal.y - kC[k][1]);
+                float dd = std::hypot(other.boatLocal.x - kCargoSlots[k][0], other.boatLocal.y - kCargoSlots[k][1]);
                 if (dd < bd) { bd = dd; bestS = k; }
             }
             used[bestS] = true;
@@ -248,19 +348,24 @@ public:
             outToast = boat.hasCargo ? "Kargo kapal penuh! (Maks 4 hewan)" : "Kapal penuh! Pasang Kargo Kapal untuk muat lebih banyak";
             return false;
         }
-        static const float kCargoSlots[4][2] = {{-0.58f, -5.45f}, {0.58f, -5.45f}, {-0.58f, -6.90f}, {0.58f, -6.90f}};
-        Vec2 loc = boat.hasCargo ? Vec2{kCargoSlots[pick][0], kCargoSlots[pick][1]} : Vec2{0.0f, -2.55f};
+        Vec2 loc = boat.hasCargo ? Vec2{kCargoSlots[pick][0], kCargoSlots[pick][1]}
+                                 : Vec2{0.0f, boat.id == "kapal_camp" ? -2.75f : -2.55f};
         e.boatIdx = bi;
+        e.onCargo = boat.hasCargo;
         e.boatLocal = loc;
         e.leashed = false;
         e.hitched = false;
+        e.ropeInit = false;
         e.mounted = false;
         e.fleeing = false;
         e.speed = 0.0f; e.vx = e.vz = e.vy = 0.0f;
-        Mat4 BM = Mat4::TRS({boat.x, boat.y, boat.z}, Quat::EulerDeg(boat.bs.pitch * kRad2Deg, boat.ry * kRad2Deg, boat.bs.roll * kRad2Deg), {1,1,1});
-        Vec3 wp = BM.TransformPoint({loc.x, 0.57f, loc.y});
-        e.x = wp.x; e.y = wp.y; e.z = wp.z; e.ry = boat.ry;
-        e.boatPitch = boat.bs.pitch; e.boatRoll = boat.bs.roll;
+        Vec3 wp = e.onCargo
+            ? World::CargoWorldPoint(boat, loc.x, 0.57f, loc.y)
+            : World::BoatPointWorld(boat, {loc.x, 0.57f, loc.y});
+        e.x = wp.x; e.y = wp.y; e.z = wp.z;
+        e.ry = e.onCargo && boat.cargo.init ? boat.cargo.ry : boat.ry;
+        e.boatPitch = e.onCargo && boat.cargo.init ? boat.cargo.pitch : boat.bs.pitch;
+        e.boatRoll = e.onCargo && boat.cargo.init ? boat.cargo.roll : boat.bs.roll;
         audio.Play(VoiceKey(e.type, "idle"), 0.85f);
         outToast = TypeName(e.type) + (boat.hasCargo ? " dinaikkan ke kargo kapal!" : " dinaikkan ke kapal!");
         return true;
@@ -268,18 +373,17 @@ public:
 
     int UnloadFromBoat(int bi, const PlacedObj& boat, const World& world, RimbaAudio& audio) {
         int unloaded = 0;
-        float sy = std::sin(boat.ry), cy = std::cos(boat.ry);
-        Vec3 dropOrigin{
-            boat.x - sy * (boat.hasCargo ? 8.8f : 4.2f),
-            boat.y,
-            boat.z - cy * (boat.hasCargo ? 8.8f : 4.2f)
-        };
+        Vec3 cargoCtr = boat.hasCargo ? World::CargoCenterWorld(boat)
+                                      : World::BoatPointWorld(boat, {0.0f, 0.57f, -2.8f});
+        float refRy = (boat.hasCargo && boat.cargo.init) ? boat.cargo.ry : boat.ry;
+        float sy = std::sin(refRy), cy = std::cos(refRy);
+        Vec3 dropOrigin{cargoCtr.x - sy * 2.8f, cargoCtr.y, cargoCtr.z - cy * 2.8f};
         float bestX = dropOrigin.x, bestZ = dropOrigin.z, bestScore = -1e9f;
         for (int r = 1; r <= 7; ++r) {
             for (int k = 0; k < 12; ++k) {
                 float a = k * (kTau / 12.0f);
-                float tx = boat.x - sy * (boat.hasCargo ? 6.2f : 2.8f) + std::cos(a) * float(r) * 1.4f;
-                float tz = boat.z - cy * (boat.hasCargo ? 6.2f : 2.8f) + std::sin(a) * float(r) * 1.4f;
+                float tx = cargoCtr.x + std::cos(a) * float(r) * 1.4f;
+                float tz = cargoCtr.z + std::sin(a) * float(r) * 1.4f;
                 float h = world.H(tx, tz);
                 if (h < -0.55f || !world.CanOccupy(tx, tz, h)) continue;
                 float sc = h - float(r) * 0.12f;
@@ -290,20 +394,20 @@ public:
         }
         int slotIdx = 0;
         for (auto& e : list) {
-            if (e.boatIdx != bi) continue;
+            if (e.dead || e.boatIdx != bi) continue;
             float ang = slotIdx * 1.75f;
             float rad = 0.65f * float(slotIdx > 0 ? 1 : 0);
-            e.boatIdx = -1;
+            e.boatIdx = -1; e.onCargo = false;
             e.boatPitch = e.boatRoll = 0.0f;
             e.x = bestX + std::cos(ang) * rad;
             e.z = bestZ + std::sin(ang) * rad;
             e.y = std::max(world.H(e.x, e.z), -0.35f);
             e.vy = 0.0f; e.speed = 0.0f;
-            e.leashed = false; e.hitched = false;
+            e.leashed = false; e.hitched = false; e.ropeInit = false;
             ++slotIdx;
             ++unloaded;
         }
-        if (unloaded > 0) audio.Play("pick");
+        if (unloaded > 0) audio.Play("step_deck", 0.65f);
         return unloaded;
     }
 
@@ -312,10 +416,10 @@ public:
         // 1. Solid entity-entity separation (horses, cows, sheep, chickens, zombies never fuse inside each other)
         for (size_t i = 0; i < list.size(); ++i) {
             WorldEntity& a = list[i];
-            if (a.mounted || a.boatIdx >= 0) continue;
+            if (a.dead || a.mounted || a.boatIdx >= 0) continue;
             for (size_t j = i + 1; j < list.size(); ++j) {
                 WorldEntity& b = list[j];
-                if (b.mounted || b.boatIdx >= 0) continue;
+                if (b.dead || b.mounted || b.boatIdx >= 0) continue;
                 if (std::abs((a.y + 0.6f) - (b.y + 0.6f)) > 1.35f) continue;
                 float dx = a.x - b.x, dz = a.z - b.z;
                 float minD = (a.radius + b.radius) * 0.90f;
@@ -335,7 +439,7 @@ public:
         // 2. Solid player <-> entity collision (animals and zombies physically block walking through them!)
         if (ps.boatIdx < 0 && !ps.sl) {
             for (auto& e : list) {
-                if (e.mounted || (ps.mountIdx == e.id)) continue;
+                if (e.dead || e.mounted || (ps.mountIdx == e.id)) continue;
                 if (std::abs((ps.y + 0.72f) - (e.y + 0.65f)) > 1.35f) continue;
                 float dx = ps.x - e.x, dz = ps.z - e.z;
                 float minD = playerR + e.radius;
@@ -431,7 +535,7 @@ public:
         WorldEntity* best = nullptr;
         float bestSc = 1e9f;
         for (auto& e : list) {
-            if (e.mounted) continue;
+            if (e.dead || e.mounted) continue;
             float dx = e.x - pos.x, dz = e.z - pos.z;
             float d = std::sqrt(dx * dx + dz * dz);
             if (d > maxDist + e.radius) continue;
@@ -459,7 +563,211 @@ public:
         return "sheep_idle";
     }
 
+    void AddRagdollLink(WorldEntity& e, uint8_t a, uint8_t b, float scaleLen = 1.0f) {
+        if (e.rdLinkCount >= 28) return;
+        float d = (e.rdPos[b] - e.rdPos[a]).Len() * scaleLen;
+        e.rdLinks[e.rdLinkCount++] = {a, b, std::max(0.06f, d)};
+    }
+
+    void InitRagdoll(WorldEntity& e, float kbX, float kbZ, World& world, float waveTime) {
+        e.dead = true;
+        e.deadTimer = 0.0f;
+        e.rdNodeCount = 0;
+        e.rdLinkCount = 0;
+        e.mounted = false;
+        e.speed = 0.0f;
+        float spin = (rng.Next() - 0.5f) * 1.8f;
+        Mat4 root = Mat4::TRS({e.x, e.y, e.z},
+                              e.boatIdx >= 0 ? Quat::EulerDeg(e.boatPitch * kRad2Deg, e.ry * kRad2Deg, e.boatRoll * kRad2Deg)
+                                             : Quat::EulerDeg(0, e.ry * kRad2Deg, 0),
+                              {1, 1, 1});
+        auto setNode = [&](int idx, const Vec3& wp, const Vec3& initVel) {
+            e.rdPos[idx] = wp;
+            e.rdPrev[idx] = wp - initVel * 0.016f;
+        };
+        Vec3 baseVel{e.vx + kbX * 3.8f, 1.8f, e.vz + kbZ * 3.8f};
+        Vec3 topVel{e.vx + kbX * 5.8f + std::cos(e.ry) * spin, 2.8f, e.vz + kbZ * 5.8f - std::sin(e.ry) * spin};
+        const EntityMeshSet& m = meshes[int(e.type)];
+
+        if (e.type == EntityType::Zombie) {
+            Vec3 restP[16] = {
+                {0,0.89f,0}, {0,0.97f,0.01f}, {0,1.53f,0},
+                {-0.18f,1.43f,-0.04f}, {-0.23f,1.18f,-0.05f},
+                {0.18f,1.43f,-0.04f}, {0.23f,1.18f,-0.05f},
+                {-0.10f,0.89f,0}, {-0.12f,0.51f,0.01f}, {-0.13f,0.10f,-0.05f},
+                {0.10f,0.89f,0}, {0.12f,0.51f,0.01f}, {0.13f,0.10f,-0.05f},
+                {0,1.76f,0}, {-0.25f,0.90f,-0.04f}, {0.25f,0.90f,-0.04f}
+            };
+            if (m.hasCustom && m.pivs.size() >= 13) {
+                for (int k = 0; k < 13; ++k) restP[k] = m.pivs[k];
+                restP[13] = m.pivs[2] + Vec3{0, 0.24f, 0};
+                restP[14] = m.pivs[4] + Vec3{-0.03f, -0.26f, 0.02f};
+                restP[15] = m.pivs[6] + Vec3{0.03f, -0.26f, 0.02f};
+            }
+            AnimPose pose;
+            if (animBankPtr && !animBankPtr->clips.empty()) pose = e.anim.Evaluate(*animBankPtr, 0.0f);
+            Mat4 lb[13];
+            lb[0]  = Mat4::TRS(restP[0], pose.rot[0], {1,1,1});
+            lb[1]  = lb[0] * Mat4::TRS(restP[1] - restP[0], pose.rot[1], {1,1,1});
+            lb[2]  = lb[1] * Mat4::TRS(restP[2] - restP[1], pose.rot[2], {1,1,1});
+            lb[3]  = lb[1] * Mat4::TRS(restP[3] - restP[1], pose.rot[3], {1,1,1});
+            lb[4]  = lb[3] * Mat4::TRS(restP[4] - restP[3], pose.rot[4], {1,1,1});
+            lb[5]  = lb[1] * Mat4::TRS(restP[5] - restP[1], pose.rot[5], {1,1,1});
+            lb[6]  = lb[5] * Mat4::TRS(restP[6] - restP[5], pose.rot[6], {1,1,1});
+            lb[7]  = lb[0] * Mat4::TRS(restP[7] - restP[0], pose.rot[7], {1,1,1});
+            lb[8]  = lb[7] * Mat4::TRS(restP[8] - restP[7], pose.rot[8], {1,1,1});
+            lb[9]  = lb[8] * Mat4::TRS(restP[9] - restP[8], pose.rot[9], {1,1,1});
+            lb[10] = lb[0] * Mat4::TRS(restP[10] - restP[0], pose.rot[10], {1,1,1});
+            lb[11] = lb[10] * Mat4::TRS(restP[11] - restP[10], pose.rot[11], {1,1,1});
+            lb[12] = lb[11] * Mat4::TRS(restP[12] - restP[11], pose.rot[12], {1,1,1});
+            for (int k = 0; k < 13; ++k) {
+                Vec3 iv = (k >= 1 && k <= 6) ? topVel : baseVel;
+                setNode(k, root.TransformPoint({lb[k].m[12], lb[k].m[13], lb[k].m[14]}), iv);
+            }
+            setNode(13, root.TransformPoint(lb[2].TransformPoint(restP[13] - restP[2])), topVel);
+            setNode(14, root.TransformPoint(lb[4].TransformPoint(restP[14] - restP[4])), topVel);
+            setNode(15, root.TransformPoint(lb[6].TransformPoint(restP[15] - restP[6])), topVel);
+            e.rdNodeCount = 16;
+            // Rigid torso & pelvis tetrahedra + limb bone links
+            uint8_t pairs[][2] = {
+                {0,1},{1,2},{2,13}, {0,3},{0,5},{1,3},{1,5},{3,5},
+                {0,7},{0,10},{7,10},{7,5},{10,3},
+                {3,4},{4,14}, {5,6},{6,15},
+                {7,8},{8,9}, {10,11},{11,12}
+            };
+            for (auto& pr : pairs) AddRagdollLink(e, pr[0], pr[1]);
+        } else if (e.type == EntityType::Chicken) {
+            // Core tetrahedral frame: 0=rear, 1=front, 2=up, 3=right + 4=head, 5=wingL, 6=wingR, 7=footL, 8=footR
+            Vec3 loc[9] = {
+                {0,0.30f,-0.12f}, {0,0.30f,0.12f}, {0,0.46f,0}, {0.10f,0.30f,0},
+                {0,0.52f,0.18f}, {-0.22f,0.32f,0}, {0.22f,0.32f,0}, {-0.05f,0.03f,0}, {0.05f,0.03f,0}
+            };
+            e.rdTorsoRestOff = {0, 0.30f, 0};
+            for (int k = 0; k < 9; ++k) setNode(k, root.TransformPoint(loc[k]), k < 7 ? topVel : baseVel);
+            e.rdNodeCount = 9;
+            uint8_t pairs[][2] = {
+                {0,1},{0,2},{0,3},{1,2},{1,3},{2,3},
+                {1,4},{2,4}, {2,5},{0,5}, {2,6},{0,6}, {0,7},{1,7}, {0,8},{1,8}
+            };
+            for (auto& pr : pairs) AddRagdollLink(e, pr[0], pr[1]);
+        } else {
+            // Quadruped (Horse, Cow, Sheep): rigid 5-point torso frame + head + 4 hooves + tail
+            float bodyY = (e.type == EntityType::Sheep) ? 0.62f : (e.type == EntityType::Cow ? 0.88f : 0.96f);
+            float fz = (e.type == EntityType::Sheep) ? 0.34f : (e.type == EntityType::Cow ? 0.44f : 0.56f);
+            float bz = (e.type == EntityType::Sheep) ? -0.34f : (e.type == EntityType::Cow ? -0.76f : -0.60f);
+            float hw = (e.type == EntityType::Sheep) ? 0.20f : (e.type == EntityType::Cow ? 0.22f : 0.20f);
+            float headY = (e.type == EntityType::Sheep) ? 0.78f : (e.type == EntityType::Cow ? 1.05f : 1.24f);
+            float headZ = fz + 0.32f;
+            float tailZ = bz - 0.32f;
+            float tipBiasX = (rng.Next() < 0.5f ? -1.0f : 1.0f) * (1.8f + rng.Next() * 1.4f);
+            Vec3 sideTopVel = topVel + Vec3{std::cos(e.ry) * tipBiasX, 0.9f, -std::sin(e.ry) * tipBiasX};
+            Vec3 loc[12] = {
+                {0, bodyY, bz}, {0, bodyY, fz}, {0, bodyY + 0.28f, (fz + bz) * 0.5f},
+                {-hw, bodyY, (fz + bz) * 0.5f}, {hw, bodyY, (fz + bz) * 0.5f},
+                {0, headY, (fz + headZ) * 0.5f}, {0, headY - 0.04f, headZ},
+                {-hw, 0.06f, fz}, {hw, 0.06f, fz}, {-hw, 0.06f, bz}, {hw, 0.06f, bz},
+                {0, bodyY - 0.25f, tailZ}
+            };
+            e.rdTorsoRestOff = {0, bodyY, (fz + bz) * 0.5f};
+            for (int k = 0; k < 12; ++k) {
+                Vec3 iv = (k >= 2 && k <= 6) ? sideTopVel : baseVel;
+                setNode(k, root.TransformPoint(loc[k]), iv);
+            }
+            e.rdNodeCount = 12;
+            uint8_t pairs[][2] = {
+                {0,1},{0,2},{0,3},{0,4},{1,2},{1,3},{1,4},{2,3},{2,4},{3,4},
+                {1,5},{2,5},{5,6},
+                {1,7},{3,7}, {1,8},{4,8}, {0,9},{3,9}, {0,10},{4,10},
+                {0,11}
+            };
+            for (auto& pr : pairs) AddRagdollLink(e, pr[0], pr[1]);
+        }
+        (void)world; (void)waveTime;
+    }
+
+    static void StepRagdoll(WorldEntity& e, const World& world, float waveTime, float dt) {
+        e.deadTimer += dt;
+        float sdt = Clamp(dt, 0.001f, 0.025f);
+        if (e.rdNodeCount <= 0) return;
+
+        float gStep = -18.5f * sdt * sdt;
+        for (int k = 0; k < e.rdNodeCount; ++k) {
+            Vec3 vel = e.rdPos[k] - e.rdPrev[k];
+            Vec3 p = e.rdPos[k];
+            float gnd = world.Ground(p.x, p.z, p.y);
+            float wy = -0.35f + WaterSystem::WaveHeightWorld(p.x, p.z, waveTime, world.seed) - 0.22f;
+            if (world.BoatDeck(p.x, p.z) < -1e8f && gnd < wy) gnd = wy;
+            float minY = gnd + ((e.type == EntityType::Chicken) ? 0.04f : 0.07f);
+            bool touching = (p.y <= minY + 0.04f);
+            vel = vel * (touching ? 0.62f : 0.96f);
+            e.rdPrev[k] = p;
+            e.rdPos[k] = p + vel + Vec3{0, gStep, 0};
+        }
+
+        for (int iter = 0; iter < 10; ++iter) {
+            for (int li = 0; li < e.rdLinkCount; ++li) {
+                int a = e.rdLinks[li].a, b = e.rdLinks[li].b;
+                Vec3 d = e.rdPos[b] - e.rdPos[a];
+                float len = d.Len();
+                if (len < 1e-5f) continue;
+                float diff = (len - e.rdLinks[li].len) / len;
+                e.rdPos[a] += d * (0.5f * diff);
+                e.rdPos[b] -= d * (0.5f * diff);
+            }
+            for (int k = 0; k < e.rdNodeCount; ++k) {
+                Vec3& p = e.rdPos[k];
+                float gnd = world.Ground(p.x, p.z, p.y);
+                float wy = -0.35f + WaterSystem::WaveHeightWorld(p.x, p.z, waveTime, world.seed) - 0.22f;
+                if (world.BoatDeck(p.x, p.z) < -1e8f && gnd < wy) gnd = wy;
+                float minY = gnd + ((e.type == EntityType::Chicken) ? 0.04f : 0.07f);
+                if (p.y < minY) p.y = minY;
+            }
+        }
+        // Keep root pos centered over ragdoll body for frustum culling & drop alignment
+        Vec3 c = (e.type == EntityType::Zombie) ? e.rdPos[0] : (e.rdPos[0] + e.rdPos[1]) * 0.5f;
+        e.x = c.x; e.y = c.y; e.z = c.z;
+    }
+
+    bool KillWithRagdoll(WorldEntity& e, float kbX, float kbZ, World& world, RimbaAudio& audio, std::string& outToast, bool playSfx = true) {
+        if (e.dead) return false;
+        Vec3 dp{e.x, e.y + 0.55f, e.z};
+        auto dropItem = [&](const std::string& id, int n) {
+            world.SpawnDrop(id, n, dp, {(rng.Next() - 0.5f) * 1.6f, 3.0f, (rng.Next() - 0.5f) * 1.6f});
+        };
+        if (e.leashed || e.hitched) {
+            e.leashed = false; e.hitched = false; e.ropeInit = false;
+            dropItem("tali", 1);
+        }
+        switch (e.type) {
+            case EntityType::Zombie:
+                dropItem("busuk", 1 + rng.RangeInt(0, 2));
+                dropItem(rng.Next() < 0.25f ? "besi" : "serat", 1);
+                break;
+            case EntityType::Sheep:
+                dropItem("wol", 1 + rng.RangeInt(0, 2));
+                dropItem("dagingM", 1);
+                break;
+            case EntityType::Cow:
+                dropItem("dagingM", 2 + rng.RangeInt(0, 2));
+                dropItem("kulit", 1 + rng.RangeInt(0, 2));
+                break;
+            case EntityType::Horse:
+                dropItem("kulit", 1 + rng.RangeInt(0, 2));
+                dropItem("dagingM", 1);
+                break;
+            case EntityType::Chicken:
+                dropItem("dagingM", 1);
+                dropItem("serat", 1);
+                break;
+        }
+        if (playSfx) audio.Play(VoiceKey(e.type, "die"), 0.95f, 0.94f + rng.Next() * 0.12f);
+        outToast = TypeName(e.type) + " dikalahkan!";
+        InitRagdoll(e, kbX, kbZ, world, 0.0f);
+        return true;
+    }
+
     bool DamageEntity(WorldEntity& e, float dmg, float kbX, float kbZ, World& world, RimbaAudio& audio, std::string& outToast) {
+        if (e.dead) return false;
         e.hp -= dmg;
         e.hitFlash = 0.28f;
         e.vx += kbX * 4.5f;
@@ -481,38 +789,7 @@ public:
         }
 
         if (e.hp <= 0.0f) {
-            Vec3 dp{e.x, e.y + 0.55f, e.z};
-            auto dropItem = [&](const std::string& id, int n) {
-                world.SpawnDrop(id, n, dp, {(rng.Next() - 0.5f) * 1.6f, 3.0f, (rng.Next() - 0.5f) * 1.6f});
-            };
-            switch (e.type) {
-                case EntityType::Zombie:
-                    dropItem("busuk", 1 + rng.RangeInt(0, 2));
-                    dropItem(rng.Next() < 0.25f ? "besi" : "serat", 1);
-                    break;
-                case EntityType::Sheep:
-                    dropItem("wol", 1 + rng.RangeInt(0, 2));
-                    dropItem("dagingM", 1);
-                    break;
-                case EntityType::Cow:
-                    dropItem("dagingM", 2 + rng.RangeInt(0, 2));
-                    dropItem("kulit", 1 + rng.RangeInt(0, 2));
-                    break;
-                case EntityType::Horse:
-                    dropItem("kulit", 1 + rng.RangeInt(0, 2));
-                    dropItem("dagingM", 1);
-                    break;
-                case EntityType::Chicken:
-                    dropItem("dagingM", 1);
-                    dropItem("serat", 1);
-                    break;
-            }
-            outToast = TypeName(e.type) + " dikalahkan!";
-            audio.Play(VoiceKey(e.type, "die"), 0.95f, 0.94f + rng.Next() * 0.12f);
-            audio.Play("pick", 0.65f);
-            int deadId = e.id;
-            list.erase(std::remove_if(list.begin(), list.end(), [deadId](const WorldEntity& x) { return x.id == deadId; }), list.end());
-            return true;
+            return KillWithRagdoll(e, kbX, kbZ, world, audio, outToast, true);
         }
         return false;
     }
@@ -531,6 +808,15 @@ public:
             auto& e = list[i];
             float pd = std::hypot(e.x - ps.x, e.z - ps.z);
 
+            if (e.dead) {
+                if (e.hitFlash > 0) e.hitFlash = std::max(0.0f, e.hitFlash - dt);
+                StepRagdoll(e, world, waveTime, dt);
+                if (e.deadTimer >= 4.2f) {
+                    list.erase(list.begin() + i);
+                }
+                continue;
+            }
+
             if (!e.mounted && e.boatIdx < 0 && !e.leashed && !e.hitched && pd > 74.0f) {
                 list.erase(list.begin() + i);
                 continue;
@@ -544,19 +830,22 @@ public:
             if (e.hitched && !e.hitchObjKey.empty() && world.removed.count(e.hitchObjKey) > 0) {
                 e.hitched = false;
                 e.hitchObjKey.clear();
+                e.ropeInit = false;
             }
 
             if (e.boatIdx >= 0) {
                 if (e.boatIdx >= int(world.placed.size()) || !World::IsBoat(world.placed[e.boatIdx].id)) {
-                    e.boatIdx = -1; e.boatPitch = e.boatRoll = 0.0f;
+                    e.boatIdx = -1; e.onCargo = false; e.boatPitch = e.boatRoll = 0.0f;
                 } else {
                     const PlacedObj& b = world.placed[e.boatIdx];
-                    Mat4 BM = Mat4::TRS({b.x, b.y, b.z}, Quat::EulerDeg(b.bs.pitch * kRad2Deg, b.ry * kRad2Deg, b.bs.roll * kRad2Deg), {1,1,1});
-                    Vec3 wp = BM.TransformPoint({e.boatLocal.x, 0.57f, e.boatLocal.y});
+                    Vec3 wp = (e.onCargo && b.hasCargo)
+                        ? World::CargoWorldPoint(b, e.boatLocal.x, 0.57f, e.boatLocal.y)
+                        : World::BoatPointWorld(b, {e.boatLocal.x, 0.57f, e.boatLocal.y});
                     e.x = wp.x; e.y = wp.y; e.z = wp.z;
-                    e.ry = b.ry + std::sin(waveTime * 0.45f + float(e.id) * 1.7f) * 0.28f;
-                    e.boatPitch = b.bs.pitch;
-                    e.boatRoll = b.bs.roll;
+                    float baseRy = (e.onCargo && b.hasCargo && b.cargo.init) ? b.cargo.ry : b.ry;
+                    e.ry = baseRy + std::sin(waveTime * 0.45f + float(e.id) * 1.7f) * 0.28f;
+                    e.boatPitch = (e.onCargo && b.hasCargo && b.cargo.init) ? b.cargo.pitch : b.bs.pitch;
+                    e.boatRoll  = (e.onCargo && b.hasCargo && b.cargo.init) ? b.cargo.roll  : b.bs.roll;
                     e.moving = false; e.speed = 0.0f;
                     e.walkPhase += dt * 1.5f;
                     e.grazeAmt = 0.15f + 0.15f * std::sin(waveTime + float(e.id));
@@ -603,9 +892,9 @@ public:
                 if (e.burning) {
                     e.hp -= 5.8f * dt;
                     if (e.hp <= 0.0f) {
+                        std::string dummy;
                         audio.Play3D("zombie_die", pd, 30.0f, 0.88f);
-                        world.SpawnDrop("busuk", 1, {e.x, e.y + 0.5f, e.z}, {0, 2.0f, 0});
-                        list.erase(list.begin() + i);
+                        KillWithRagdoll(e, std::sin(e.ry), std::cos(e.ry), world, audio, dummy, false);
                         continue;
                     }
                 }
@@ -664,11 +953,16 @@ public:
                 }
             } else if (e.leashed) {
                 e.fleeing = false;
-                float ld = std::hypot(dxP, dzP);
-                if (ld > 2.15f) {
+                // Spread multiple leashed animals into natural fan trailing behind player
+                float herdAng = ps.ry + kPi + (float((e.id % 5) - 2) * 0.42f);
+                float tX = ps.x + std::sin(herdAng) * 1.65f;
+                float tZ = ps.z + std::cos(herdAng) * 1.65f;
+                float fx = tX - e.x, fz = tZ - e.z;
+                float ld = std::hypot(fx, fz);
+                if (ld > 1.15f) {
                     wantMove = true;
-                    e.wanderYaw = std::atan2(dxP, dzP);
-                    targetSpd = Clamp((ld - 1.9f) * 2.8f, 2.2f, 7.6f);
+                    e.wanderYaw = std::atan2(fx, fz);
+                    targetSpd = Clamp(ld * 2.6f, 2.0f, 7.8f);
                 } else {
                     wantMove = false;
                     targetSpd = 0.0f;
@@ -815,17 +1109,126 @@ public:
 
 private:
     template <typename DrawStdFn, typename DrawSkinnedFn>
+    void RenderRagdoll(const WorldEntity& e, const EntityMeshSet& m, GLuint tex, const Vec4& tint,
+                       DrawStdFn&& drawStd, DrawSkinnedFn&& drawSkinned) const {
+        if (e.rdNodeCount <= 0) return;
+        const Vec3* p = e.rdPos;
+
+        if (m.hasCustom) {
+            Mat4 bones[16];
+            for (int b = 0; b < 16; ++b) bones[b] = Mat4::Identity();
+
+            if (e.type == EntityType::Zombie && m.pivs.size() >= 13) {
+                const Vec3* pv = m.pivs.data();
+                Quat qHips = Quat::FromAxes(p[10] - p[7], {0,1,0}, Cross(p[10] - p[7], p[1] - p[0]));
+                Quat qSpine = Quat::FromAxes(p[5] - p[3], {0,1,0}, Cross(p[5] - p[3], p[2] - p[1]));
+                auto boneFrom = [&](int pi, const Vec3& targetDir, const Vec3& restDir, const Quat& parentQ) -> Mat4 {
+                    Quat qb = Quat::FromTo(parentQ.Rotate(restDir), targetDir) * parentQ;
+                    return Mat4::TRS(p[pi], qb, {1,1,1}) * Mat4::Translate(-pv[pi]);
+                };
+                bones[0]  = Mat4::TRS(p[0], qHips, {1,1,1}) * Mat4::Translate(-pv[0]);
+                bones[1]  = Mat4::TRS(p[1], qSpine, {1,1,1}) * Mat4::Translate(-pv[1]);
+                bones[2]  = boneFrom(2, p[13] - p[2], {0,1,0}, qSpine);
+                bones[3]  = boneFrom(3, p[4] - p[3], (pv[4] - pv[3]), qSpine);
+                bones[4]  = boneFrom(4, p[14] - p[4], {0,-1,0}, Quat::FromTo(qSpine.Rotate(pv[4] - pv[3]), p[4] - p[3]) * qSpine);
+                bones[5]  = boneFrom(5, p[6] - p[5], (pv[6] - pv[5]), qSpine);
+                bones[6]  = boneFrom(6, p[15] - p[6], {0,-1,0}, Quat::FromTo(qSpine.Rotate(pv[6] - pv[5]), p[6] - p[5]) * qSpine);
+                bones[7]  = boneFrom(7, p[8] - p[7], (pv[8] - pv[7]), qHips);
+                Quat qKL  = Quat::FromTo(qHips.Rotate(pv[8] - pv[7]), p[8] - p[7]) * qHips;
+                bones[8]  = boneFrom(8, p[9] - p[8], (pv[9] - pv[8]), qKL);
+                Quat qFL  = Quat::FromTo(qKL.Rotate(pv[9] - pv[8]), p[9] - p[8]) * qKL;
+                bones[9]  = Mat4::TRS(p[9], qFL, {1,1,1}) * Mat4::Translate(-pv[9]);
+                bones[10] = boneFrom(10, p[11] - p[10], (pv[11] - pv[10]), qHips);
+                Quat qKR  = Quat::FromTo(qHips.Rotate(pv[11] - pv[10]), p[11] - p[10]) * qHips;
+                bones[11] = boneFrom(11, p[12] - p[11], (pv[12] - pv[11]), qKR);
+                Quat qFR  = Quat::FromTo(qKR.Rotate(pv[12] - pv[11]), p[12] - p[11]) * qKR;
+                bones[12] = Mat4::TRS(p[12], qFR, {1,1,1}) * Mat4::Translate(-pv[12]);
+            } else if ((e.type == EntityType::Cow || e.type == EntityType::Horse) && m.pivs.size() >= 7) {
+                const Vec3* pv = m.pivs.data();
+                Vec3 coreC = (p[0] + p[1]) * 0.5f;
+                Quat qBody = Quat::FromAxes(p[4] - p[3], {0,1,0}, p[1] - p[0]);
+                Mat4 bMat = Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff - pv[0]), qBody, {1,1,1});
+                bones[0] = bMat * Mat4::Translate(-pv[0]);
+                Vec3 wP1 = bMat.TransformPoint(pv[1]);
+                bones[1] = Mat4::TRS(wP1, Quat::FromTo(qBody.Rotate({0, 0.1f, 1.0f}), p[6] - wP1) * qBody, {1,1,1}) * Mat4::Translate(-pv[1]);
+                for (int leg = 0; leg < 4; ++leg) {
+                    Vec3 ws = bMat.TransformPoint(pv[2 + leg]);
+                    Quat ql = Quat::FromTo(qBody.Rotate({0, -1, 0}), p[7 + leg] - ws) * qBody;
+                    bones[2 + leg] = Mat4::TRS(ws, ql, {1,1,1}) * Mat4::Translate(-pv[2 + leg]);
+                }
+                Vec3 wTail = bMat.TransformPoint(pv[6]);
+                bones[6] = Mat4::TRS(wTail, Quat::FromTo(qBody.Rotate({0, -1, -0.5f}), p[11] - wTail) * qBody, {1,1,1}) * Mat4::Translate(-pv[6]);
+            } else if (e.type == EntityType::Chicken && m.pivs.size() >= 6) {
+                const Vec3* pv = m.pivs.data();
+                Vec3 coreC = (p[0] + p[1]) * 0.5f;
+                Quat qBody = Quat::FromAxes(p[3] - coreC, {0,1,0}, p[1] - p[0]);
+                Mat4 bMat = Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff - pv[0]), qBody, {1,1,1});
+                bones[0] = bMat * Mat4::Translate(-pv[0]);
+                Vec3 wH = bMat.TransformPoint(pv[1]);
+                bones[1] = Mat4::TRS(wH, Quat::FromTo(qBody.Rotate({0,1,0.3f}), p[4] - wH) * qBody, {1,1,1}) * Mat4::Translate(-pv[1]);
+                Vec3 wWL = bMat.TransformPoint(pv[2]), wWR = bMat.TransformPoint(pv[3]);
+                bones[2] = Mat4::TRS(wWL, Quat::FromTo(qBody.Rotate({-1,0,0}), p[5] - wWL) * qBody, {1,1,1}) * Mat4::Translate(-pv[2]);
+                bones[3] = Mat4::TRS(wWR, Quat::FromTo(qBody.Rotate({1,0,0}),  p[6] - wWR) * qBody, {1,1,1}) * Mat4::Translate(-pv[3]);
+                Vec3 wLL = bMat.TransformPoint(pv[4]), wLR = bMat.TransformPoint(pv[5]);
+                bones[4] = Mat4::TRS(wLL, Quat::FromTo(qBody.Rotate({0,-1,0}), p[7] - wLL) * qBody, {1,1,1}) * Mat4::Translate(-pv[4]);
+                bones[5] = Mat4::TRS(wLR, Quat::FromTo(qBody.Rotate({0,-1,0}), p[8] - wLR) * qBody, {1,1,1}) * Mat4::Translate(-pv[5]);
+            }
+            drawSkinned(m.skinnedMesh, Mat4::Identity(), bones, tex, tint, m.doubleSided);
+            return;
+        }
+
+        // Procedural Sheep / fallback multi-limb ragdoll
+        if (e.type == EntityType::Sheep || e.type == EntityType::Cow || e.type == EntityType::Horse) {
+            Vec3 coreC = (p[0] + p[1]) * 0.5f;
+            Quat qBody = Quat::FromAxes(p[4] - p[3], {0,1,0}, p[1] - p[0]);
+            Mat4 bMat = Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff), qBody, {1,1,1});
+            drawStd(m.body, bMat, 0, tint);
+            float hipY = (e.type == EntityType::Sheep) ? 0.45f : (e.type == EntityType::Cow ? 0.56f : 0.76f);
+            float fz = (e.type == EntityType::Sheep) ? 0.34f : (e.type == EntityType::Cow ? 0.44f : 0.56f);
+            float lx = (e.type == EntityType::Sheep) ? 0.18f : (e.type == EntityType::Cow ? 0.24f : 0.22f);
+            float headY = (e.type == EntityType::Sheep) ? 0.72f : (e.type == EntityType::Cow ? 0.88f : 1.24f);
+            float headZ = (e.type == EntityType::Sheep) ? 0.48f : (e.type == EntityType::Cow ? 0.65f : 0.74f);
+            Vec3 wH = bMat.TransformPoint({0, headY, headZ});
+            drawStd(m.head, Mat4::TRS(wH, Quat::FromTo(qBody.Rotate({0,0,1}), p[6] - wH) * qBody, {1,1,1}), 0, tint);
+            Vec3 sockets[4] = {{-lx, hipY, fz}, {lx, hipY, fz}, {-lx, hipY, -fz}, {lx, hipY, -fz}};
+            const GPUMesh* legMs[4] = {&m.legL, &m.legR, &m.backLegL, &m.backLegR};
+            for (int l = 0; l < 4; ++l) {
+                Vec3 ws = bMat.TransformPoint(sockets[l]);
+                Quat ql = Quat::FromTo(qBody.Rotate({0,-1,0}), p[7 + l] - ws) * qBody;
+                drawStd(*legMs[l], Mat4::TRS(ws, ql, {1,1,1}), 0, tint);
+            }
+            if (m.tail.vao) {
+                float ty = (e.type == EntityType::Horse) ? 1.06f : (e.type == EntityType::Cow ? 0.92f : 0.62f);
+                Vec3 wT = bMat.TransformPoint({0, ty, -fz - 0.16f});
+                drawStd(m.tail, Mat4::TRS(wT, Quat::FromTo(qBody.Rotate({0,-0.4f,-1}), p[11] - wT) * qBody, {1,1,1}), 0, tint);
+            }
+        } else {
+            Vec3 coreC = (p[0] + p[1]) * 0.5f;
+            Quat qBody = Quat::FromAxes(p[3] - coreC, {0,1,0}, p[1] - p[0]);
+            drawStd(m.body, Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff), qBody, {1,1,1}), 0, tint);
+        }
+    }
+
+    template <typename DrawStdFn, typename DrawSkinnedFn>
     void RenderOne(WorldEntity& e, float dt, float now, DrawStdFn&& drawStd, DrawSkinnedFn&& drawSkinned, bool shadowOnly) const {
         const EntityMeshSet& m = meshes[int(e.type)];
         float ph = e.walkPhase;
         float stride = Clamp01(e.speed / 2.6f);
         Vec4 tint = {1.0f, 1.0f, 1.0f, 1.0f};
         if (!shadowOnly) {
-            if (e.hitFlash > 0.01f) tint = {1.45f, 0.55f, 0.55f, 1.0f};
+            if (e.dead && e.deadTimer > 3.1f) {
+                tint.w = Clamp01(1.0f - (e.deadTimer - 3.1f) / 1.1f);
+            }
+            if (e.hitFlash > 0.01f) tint = {1.45f, 0.55f, 0.55f, tint.w};
             else if (e.burning) {
                 float pulse = 0.85f + 0.25f * std::sin(now * 16.0f + e.x);
-                tint = {1.85f * pulse, 0.62f * pulse, 0.22f, 1.0f};
+                tint = {1.85f * pulse, 0.62f * pulse, 0.22f, tint.w};
             }
+        }
+        GLuint tex = shadowOnly ? 0 : m.customTex;
+        if (e.dead) {
+            RenderRagdoll(e, m, tex, tint, drawStd, drawSkinned);
+            return;
         }
         float hop = (e.type == EntityType::Chicken && stride > 0.1f) ? std::abs(std::sin(ph * 2.0f)) * 0.06f : 0.0f;
 
@@ -833,7 +1236,6 @@ private:
                               e.boatIdx >= 0 ? (Quat::EulerDeg(e.boatPitch * kRad2Deg, e.ry * kRad2Deg, e.boatRoll * kRad2Deg))
                                              : Quat::EulerDeg(0, e.ry * kRad2Deg, 0),
                               {1, 1, 1});
-        GLuint tex = shadowOnly ? 0 : m.customTex;
 
         // 1. Continuous GPU-Skinned Entities (Zombie + Cow + Horse + Chicken -> zero seams/holes!)
         if (m.hasCustom) {

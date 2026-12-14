@@ -1401,9 +1401,11 @@ private:
             "· Tahan Teropong untuk memperbesar jarak pandang dan mengintip pulau.",
             "· Tahan Busur Panah untuk membidik, lalu lepas untuk menembak Anak Panah.",
             "· Buat Lentera Badai (tahan hujan), Tombak Besi, & Kompas arah pulang.",
-            "· Buat Tali dari 3 Serat untuk mengikat, menarik, & menambatkan hewan ke pohon/benda.",
+            "· Buat Tali dari 3 Serat untuk mengikat beberapa hewan sekaligus sesuai jumlah tali yang dimiliki (tali kembali saat dilepas).",
             "· Buat Kargo Kapal di Meja 3x3 & pasang di belakang kapal untuk mengangkut hingga 4 hewan!",
             "· Buat Kapal Camp di Meja 3x3: kapal markas lengkap dengan Tenda, Meja 3x3, Api Unggun, & support Kargo!",
+            "· Obor & Lentera dapat ditaruh bebas di atas dek kapal; Api & Obor padam jika kena air/hujan.",
+            "· Kegunaan Daging Busuk (dari Zombie): Umpan ikan besar/Hiu otomatis saat memancing, bahan bakar api unggun, & bahan Obor/Kulit!",
             "· Tekan Lompat di air dekat kapal untuk naik kembali ke dek."
         };
         float bodyY = y + 52, bodyH = h - 66;
@@ -1650,7 +1652,7 @@ private:
                         int amt = (GameData::MaxStack(cid) == 1) ? 1 : 16;
                         if (pI->FreeRoom(cid) > 0) {
                             pI->Add(cid, std::min(amt, pI->FreeRoom(cid)));
-                            if (audioPtr) audioPtr->Play("pick");
+                            if (audioPtr) audioPtr->Play("ui");
                             const ItemDef* cd = GameData::Get().FindItem(cid);
                             ShowFeed("+ " + std::to_string(amt) + " " + (cd ? cd->name : cid));
                         } else ShowFeed("Tas penuh!");
@@ -1678,7 +1680,7 @@ private:
             DrawBtn(sh, tx, ix0 + 12.0f, topY + 74.0f, iw0 - 24.0f, 34.0f, "+1 ke Tas / Hotbar", CGreen(), CDark(), 12.0f, [&, pI, selDef]() {
                 if (pI->FreeRoom(selCreativeId) > 0) {
                     pI->Add(selCreativeId, 1);
-                    if (audioPtr) audioPtr->Play("pick");
+                    if (audioPtr) audioPtr->Play("ui");
                     ShowFeed("+1 " + (selDef ? selDef->name : selCreativeId));
                 } else ShowFeed("Tas penuh!");
             });
@@ -1687,7 +1689,7 @@ private:
                 int addN = std::min(amt, pI->FreeRoom(selCreativeId));
                 if (addN > 0) {
                     pI->Add(selCreativeId, addN);
-                    if (audioPtr) audioPtr->Play("pick");
+                    if (audioPtr) audioPtr->Play("ui");
                     ShowFeed("+" + std::to_string(addN) + " " + (selDef ? selDef->name : selCreativeId));
                 } else ShowFeed("Tas penuh!");
             });
@@ -1706,7 +1708,7 @@ private:
                 pI->slots[tgt] = {selCreativeId, cnt};
                 pI->held = tgt;
                 pI->dirty = true;
-                if (audioPtr) audioPtr->Play("pick");
+                if (audioPtr) audioPtr->Play("ui");
                 closeBag();
             });
             DrawBtn(sh, tx, ix0 + 12.0f, topY + 234.0f, iw0 - 24.0f, 32.0f, "Kosongkan Semua Tas", CRed(), CCream(), 11.5f, [&, pI]() {
@@ -2000,7 +2002,7 @@ private:
                         previewRecipeId = copy.id;
                         std::string m;
                         if (pI->AutoFillCraft(copy, craft3x3, &m)) {
-                            if (audioPtr) audioPtr->Play("pick");
+                            if (audioPtr) audioPtr->Play("ui");
                             ShowFeed("Pola dimasukkan ke grid");
                         } else if (!m.empty()) {
                             ShowFeed(m);
@@ -2038,7 +2040,7 @@ private:
                 DrawBtn(sh, tx, lx + 96.0f, py0 + 54.0f, 150.0f, 30.0f, "Isi Pola ke Grid",
                         (can && (craft3x3 || fits2)) ? CGreen() : CPanel(), (can && (craft3x3 || fits2)) ? CDark() : CCream(), 11.5f, [&, pI, prevRec]() {
                     std::string m;
-                    if (pI->AutoFillCraft(*prevRec, craft3x3, &m)) { if (audioPtr) audioPtr->Play("pick"); ShowFeed("Pola dimasukkan!"); }
+                    if (pI->AutoFillCraft(*prevRec, craft3x3, &m)) { if (audioPtr) audioPtr->Play("ui"); ShowFeed("Pola dimasukkan!"); }
                     else if (!m.empty()) ShowFeed(m);
                 });
                 DrawRect(sh, tx.GetIcon(prevRec->id), lx + 258.0f, py0 + 34.0f, 42.0f, 42.0f, {1, 1, 1, 1});

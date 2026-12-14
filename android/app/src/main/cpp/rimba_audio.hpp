@@ -68,7 +68,7 @@ public:
         if (rate == 0 || count == 0 || count > 512) return false;
 
         std::unordered_map<std::string, std::vector<float>> newClips;
-        std::vector<float> newRainHi, newRainLo, newWind, newMusicBg;
+        std::vector<float> newRainHi, newRainLo, newWind, newOcean, newBoat, newBoatWake, newMusicBg;
 
         for (uint32_t i = 0; i < count; ++i) {
             uint16_t nlen = 0;
@@ -86,6 +86,9 @@ public:
             if (name == "loopRainHi") newRainHi = std::move(fbuf);
             else if (name == "loopRainLo") newRainLo = std::move(fbuf);
             else if (name == "loopWind") newWind = std::move(fbuf);
+            else if (name == "loopOcean") newOcean = std::move(fbuf);
+            else if (name == "loopBoat") newBoat = std::move(fbuf);
+            else if (name == "loopBoatWake") newBoatWake = std::move(fbuf);
             else if (name == "musicBg") newMusicBg = std::move(fbuf);
             else newClips[std::move(name)] = std::move(fbuf);
         }
@@ -96,8 +99,12 @@ public:
         loopRainHi = std::move(newRainHi);
         loopRainLo = std::move(newRainLo);
         loopWind = std::move(newWind);
+        loopOcean = std::move(newOcean);
+        loopBoat = std::move(newBoat);
+        loopBoatWake = std::move(newBoatWake);
         musicBg = std::move(newMusicBg);
-        idxHi = idxLo = idxWd = idxMus = 0;
+        idxHi = idxLo = idxWd = idxOc = idxBw = idxMus = 0;
+        fIdxBt = 0.0f;
         packLoaded = true;
         return true;
     }
@@ -153,8 +160,9 @@ public:
         Play(name, gain, pitch);
     }
 
-    void StepSound(Biome b, bool run, bool wading, bool wet) {
+    void StepSound(Biome b, bool run, bool wading, bool wet, bool onDeck = false) {
         float v = (run ? 0.95f : 0.68f) * (wet ? 1.08f : 1.0f);
+        if (onDeck) { Play("step_deck", v * 0.85f); return; }
         if (wading) { Play("step_wade", v); return; }
         switch (b) {
             case Biome::Snow: Play("step_snow", v); break;
@@ -168,17 +176,26 @@ public:
         }
     }
 
-    void TickMusic(float dt, bool started, bool /*night*/, float rainK, float wind, int gfx, bool snow) {
+    void TickMusic(float dt, bool started, bool /*night*/, float rainK, float wind, int gfx, bool snow,
+                   float oceanProx = 0.0f, float boatEngineAmt = 0.0f, float boatSpdNorm = 0.0f) {
         std::lock_guard<std::mutex> lk(mtx);
         float hiT = (sfxOn && !snow) ? rainK * (gfx >= 1 ? 0.24f : 0.14f) : 0.0f;
         float loT = (sfxOn && !snow && gfx >= 2) ? rainK * 0.30f : 0.0f;
         float wdT = sfxOn ? (wind * (0.09f + 0.14f * rainK) + (snow ? rainK * 0.08f : 0.0f)) : 0.0f;
+        float ocT = (sfxOn && started && !loopOcean.empty()) ? Clamp01(oceanProx) * (0.42f + 0.22f * wind + 0.18f * rainK) : 0.0f;
+        float btT = (sfxOn && started && !loopBoat.empty()) ? Clamp01(boatEngineAmt) * 0.44f : 0.0f;
+        float bwT = (sfxOn && started && !loopBoatWake.empty()) ? Clamp01(boatSpdNorm) * 0.46f : 0.0f;
+        float btP = Lerp(0.76f, 1.38f, Clamp01(boatSpdNorm));
         float mT  = (musicOn && started && !musicBg.empty()) ? 0.26f : 0.0f;
         float k = std::min(1.0f, dt * 3.0f);
-        gRainHi += (hiT - gRainHi) * k;
-        gRainLo += (loT - gRainLo) * k;
-        gWind   += (wdT - gWind) * k;
-        gMusic  += (mT  - gMusic) * std::min(1.0f, dt * 1.8f);
+        gRainHi   += (hiT - gRainHi) * k;
+        gRainLo   += (loT - gRainLo) * k;
+        gWind     += (wdT - gWind) * k;
+        gOcean    += (ocT - gOcean) * std::min(1.0f, dt * 2.2f);
+        gBoat     += (btT - gBoat) * std::min(1.0f, dt * 4.5f);
+        gBoatWake += (bwT - gBoatWake) * std::min(1.0f, dt * 4.0f);
+        boatPitch += (btP - boatPitch) * std::min(1.0f, dt * 4.5f);
+        gMusic    += (mT  - gMusic) * std::min(1.0f, dt * 1.8f);
     }
 
 private:
@@ -201,9 +218,10 @@ private:
     Voice voices[18];
     int nextVoice = 0;
     std::unordered_map<std::string, std::vector<float>> clips;
-    std::vector<float> loopRainHi, loopRainLo, loopWind, musicBg;
-    size_t idxHi = 0, idxLo = 0, idxWd = 0, idxMus = 0;
-    float gRainHi = 0, gRainLo = 0, gWind = 0, gMusic = 0;
+    std::vector<float> loopRainHi, loopRainLo, loopWind, loopOcean, loopBoat, loopBoatWake, musicBg;
+    size_t idxHi = 0, idxLo = 0, idxWd = 0, idxOc = 0, idxBw = 0, idxMus = 0;
+    float fIdxBt = 0.0f;
+    float gRainHi = 0, gRainLo = 0, gWind = 0, gOcean = 0, gBoat = 0, gBoatWake = 0, boatPitch = 0.76f, gMusic = 0;
     bool sfxOn = true, musicOn = true;
     float masterVol = 0.7f;
     Mulberry rng{1337u};
@@ -228,7 +246,7 @@ private:
         curBuf ^= 1;
         {
             std::lock_guard<std::mutex> lk(mtx);
-            float mVol = masterVol, rH = gRainHi, rL = gRainLo, wG = gWind, muG = gMusic;
+            float mVol = masterVol, rH = gRainHi, rL = gRainLo, wG = gWind, ocG = gOcean, btG = gBoat, bwG = gBoatWake, btSp = boatPitch, muG = gMusic;
             for (int i = 0; i < kFramesPerBuf; ++i) {
                 float mix = 0.0f;
                 for (auto& v : voices) {
@@ -240,10 +258,21 @@ private:
                     mix += s * v.gain;
                     v.pos += v.step;
                 }
-                if (rH > 0.002f && !loopRainHi.empty()) { mix += loopRainHi[idxHi] * rH; idxHi = (idxHi + 1) % loopRainHi.size(); }
-                if (rL > 0.002f && !loopRainLo.empty()) { mix += loopRainLo[idxLo] * rL; idxLo = (idxLo + 1) % loopRainLo.size(); }
-                if (wG > 0.002f && !loopWind.empty())   { mix += loopWind[idxWd] * wG;   idxWd = (idxWd + 1) % loopWind.size(); }
-                if (muG > 0.002f && !musicBg.empty())   { mix += musicBg[idxMus] * muG;  idxMus = (idxMus + 1) % musicBg.size(); }
+                if (rH > 0.002f && !loopRainHi.empty())   { mix += loopRainHi[idxHi] * rH;     idxHi = (idxHi + 1) % loopRainHi.size(); }
+                if (rL > 0.002f && !loopRainLo.empty())   { mix += loopRainLo[idxLo] * rL;     idxLo = (idxLo + 1) % loopRainLo.size(); }
+                if (wG > 0.002f && !loopWind.empty())     { mix += loopWind[idxWd] * wG;       idxWd = (idxWd + 1) % loopWind.size(); }
+                if (ocG > 0.002f && !loopOcean.empty())   { mix += loopOcean[idxOc] * ocG;     idxOc = (idxOc + 1) % loopOcean.size(); }
+                if (bwG > 0.002f && !loopBoatWake.empty()){ mix += loopBoatWake[idxBw] * bwG;  idxBw = (idxBw + 1) % loopBoatWake.size(); }
+                if (btG > 0.002f && loopBoat.size() > 2)  {
+                    size_t sz = loopBoat.size();
+                    size_t i0 = size_t(fIdxBt) % sz;
+                    size_t i1 = (i0 + 1) % sz;
+                    float fr = fIdxBt - std::floor(fIdxBt);
+                    mix += Lerp(loopBoat[i0], loopBoat[i1], fr) * btG;
+                    fIdxBt += btSp;
+                    if (fIdxBt >= float(sz)) fIdxBt -= float(sz);
+                }
+                if (muG > 0.002f && !musicBg.empty())     { mix += musicBg[idxMus] * muG;      idxMus = (idxMus + 1) % musicBg.size(); }
 
                 float val = Clamp(mix * mVol, -0.98f, 0.98f);
                 int16_t q = static_cast<int16_t>(val * 32760.0f);

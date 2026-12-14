@@ -44,6 +44,7 @@ struct Vec3 {
     Vec3 operator-() const { return {-x, -y, -z}; }
     Vec3 operator*(float s) const { return {x * s, y * s, z * s}; }
     Vec3& operator+=(const Vec3& b) { x += b.x; y += b.y; z += b.z; return *this; }
+    Vec3& operator-=(const Vec3& b) { x -= b.x; y -= b.y; z -= b.z; return *this; }
     float LenSq() const { return x * x + y * y + z * z; }
     float Len() const { return std::sqrt(LenSq()); }
     Vec3 Normalized() const { float l = Len(); return l > 1e-6f ? Vec3{x / l, y / l, z / l} : Vec3{0, 1, 0}; }
@@ -92,6 +93,44 @@ struct Quat {
         Vec3 a = axis.Normalized();
         float s = std::sin(rad * 0.5f);
         return {a.x * s, a.y * s, a.z * s, std::cos(rad * 0.5f)};
+    }
+    static Quat FromTo(const Vec3& fromDir, const Vec3& toDir) {
+        Vec3 a = fromDir.Normalized(), b = toDir.Normalized();
+        float d = Clamp(Dot(a, b), -1.0f, 1.0f);
+        if (d > 0.9998f) return Identity();
+        if (d < -0.9998f) {
+            Vec3 ortho = Cross(Vec3{1, 0, 0}, a);
+            if (ortho.LenSq() < 1e-4f) ortho = Cross(Vec3{0, 0, 1}, a);
+            return AxisAngle(ortho.Normalized(), kPi);
+        }
+        Vec3 c = Cross(a, b);
+        return Quat{c.x, c.y, c.z, 1.0f + d}.Normalized();
+    }
+    static Quat FromAxes(const Vec3& rx, const Vec3& uy, const Vec3& fz) {
+        Vec3 r = rx.Normalized();
+        Vec3 f = fz.Normalized();
+        Vec3 u = Cross(f, r).Normalized();
+        (void)uy;
+        f = Cross(r, u).Normalized();
+        float m00 = r.x, m01 = u.x, m02 = f.x;
+        float m10 = r.y, m11 = u.y, m12 = f.y;
+        float m20 = r.z, m21 = u.z, m22 = f.z;
+        float tr = m00 + m11 + m22;
+        Quat q;
+        if (tr > 0.0f) {
+            float s = std::sqrt(tr + 1.0f) * 2.0f;
+            q.w = 0.25f * s; q.x = (m21 - m12) / s; q.y = (m02 - m20) / s; q.z = (m10 - m01) / s;
+        } else if (m00 > m11 && m00 > m22) {
+            float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+            q.w = (m21 - m12) / s; q.x = 0.25f * s; q.y = (m01 + m10) / s; q.z = (m02 + m20) / s;
+        } else if (m11 > m22) {
+            float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+            q.w = (m02 - m20) / s; q.x = (m01 + m10) / s; q.y = 0.25f * s; q.z = (m12 + m21) / s;
+        } else {
+            float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+            q.w = (m10 - m01) / s; q.x = (m02 + m20) / s; q.y = (m12 + m21) / s; q.z = 0.25f * s;
+        }
+        return q.Normalized();
     }
     Quat Normalized() const {
         float n = std::sqrt(x * x + y * y + z * z + w * w);
