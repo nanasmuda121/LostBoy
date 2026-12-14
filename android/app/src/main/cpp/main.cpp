@@ -1078,6 +1078,7 @@ private:
         ui.ev.onBackToMenu = [&]() {
             started = false;
             worldId.clear();
+            story.cine = CinematicKind::None;
             InitMainMenuVideoBg();
         };
         ui.ev.onSave = [&]() { SaveCurrentWorld(); };
@@ -1344,6 +1345,7 @@ private:
         h.storyActive = StoryModeNow();
         h.dangerNight = h.storyActive && story.IsDangerNight(weather.dayLight, day);
         h.day = day;
+        h.storyFlags = story.storyFlags;
         if (const MonsterInst* q = const_cast<StorySystem&>(story).FindQueen()) {
             h.bossActive = true;
             h.bossHp = q->hp;
@@ -1358,6 +1360,15 @@ private:
         h.waveTitle = story.waveBannerTitle;
         h.waveSub = story.waveBannerSub;
         h.endingFade = story.endingFade;
+        if (h.storyActive) {
+            StoryQuestInfo qi = story.GetQuestState(day, weather.dayLight, ps, world, inv);
+            h.questChapter = qi.chapter;
+            h.questObjective = qi.objective;
+            h.questDetail = qi.detail;
+            h.nestXZ = {story.nestPos.x, story.nestPos.z};
+            h.prisonXZ = {story.prisonPos.x, story.prisonPos.z};
+            h.landmarksReady = story.landmarksReady;
+        }
         return h;
     }
 
@@ -2722,7 +2733,7 @@ private:
         bool storySafeDayNow = StoryModeNow() && !story.IsDangerNight(weather.dayLight, day);
         int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio, boats.waveTime, storySafeDayNow);
         std::string storyToast;
-        int storyMobDmg = story.Step(sdt, ps, world, weather.dayLight, day, difficulty, StoryModeNow(), audio, storyToast);
+        int storyMobDmg = story.Step(sdt, ps, world, inv, weather.dayLight, day, difficulty, StoryModeNow(), audio, storyToast);
         if (!storyToast.empty()) ui.ShowFeed(storyToast);
         for (auto& e : entities.list) {
             if (e.dead || (!e.leashed && !e.hitched)) continue;
@@ -2879,7 +2890,17 @@ private:
         // Story Mode Cinematic & Rescue Ending Camera Overrides!
         if (StoryModeNow() && story.cine != CinematicKind::None) {
             float u = Clamp01(story.cineT / std::max(0.5f, story.cineDur));
-            if (story.cine == CinematicKind::Day20Roar || story.cine == CinematicKind::Day21Repro || story.cine == CinematicKind::Day61Invasion) {
+            if (story.cine == CinematicKind::Day1Prologue) {
+                camTarget = {ps.x, ps.y + 1.45f, ps.z};
+                float ang = Lerp(ps.ry - 0.8f, ps.ry + 2.1f, u);
+                float dist = Lerp(11.0f, 5.2f, u);
+                camPos = camTarget + Vec3{std::sin(ang) * dist, 3.6f - u * 1.4f, std::cos(ang) * dist};
+                if (u > 0.52f) {
+                    story.cineTitle = "MISI BERTAHAN HIDUP 77 HARI";
+                    story.cineSubtitle = "Bangun tenda siang hari, hindari monster malam, kalahkan The Queen!";
+                }
+                fovDeg = 58.0f;
+            } else if (story.cine == CinematicKind::Day20Roar || story.cine == CinematicKind::Day21Repro || story.cine == CinematicKind::Day61Invasion) {
                 camTarget = story.nestPos + Vec3{0.0f, 2.2f, 0.0f};
                 float ang = u * 1.4f + 0.35f;
                 camPos = camTarget + Vec3{std::cos(ang) * 12.5f, 5.2f - u * 1.4f, std::sin(ang) * 12.5f};

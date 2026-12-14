@@ -1,5 +1,6 @@
 #pragma once
 #include "rimba_math.hpp"
+#include "rimba_data.hpp"
 #include "rimba_meshes.hpp"
 #include "rimba_shaders.hpp"
 #include "rimba_audio.hpp"
@@ -257,12 +258,25 @@ struct MonsterInst {
 
 enum class CinematicKind : uint8_t {
     None = 0,
+    Day1Prologue,    // Intro storyline: stranded on cursed archipelago, 77-day mission!
     Day20Roar,       // Camera pans to Queen's Nest after distant roar
     Day21Repro,      // Queen awakens at nest surrounded by newly hatched generation
     Day41Prison,     // Ancient seal breaks, Divine Prison gate blasts open
     Day61Invasion,   // Queen calls invasion army from Nest toward base
     Day77Queen,      // Final boss leaves nest & confronts player directly
     RescueEnding     // Queen falls -> crimson flare -> helicopter lands -> rescue -> fade to black -> credits
+};
+
+struct StoryQuestInfo {
+    std::string chapter;
+    std::string objective;
+    std::string detail;
+    int nestDistM = 0;
+    int prisonDistM = 0;
+    bool hasBase = false;
+    bool hasWeapon = false;
+    bool foundNest = false;
+    bool foundPrison = false;
 };
 
 struct StorySystem {
@@ -277,7 +291,8 @@ struct StorySystem {
     bool landmarksReady = false;
     Vec3 nestPos{74.0f, 5.0f, 52.0f};
     Vec3 prisonPos{-66.0f, 5.0f, -54.0f};
-    uint32_t storyFlags = 0; // bit0=d20, bit1=d21, bit2=d41, bit3=d61, bit4=d77, bit5=cleared, bit6=endingSeen
+    uint32_t storyFlags = 0; // bit0=d20, 1=d21, 2=d41, 3=d61, 4=d77, 5=cleared, 6=ending, 7=prologue, 8=baseBuilt, 9=foundNest, 10=foundPrison
+    float discoveryBannerT = 0.0f;
 
     // Timers & Wave state
     float spawnCd = 2.0f;
@@ -563,10 +578,130 @@ struct StorySystem {
         audio.Play("queen_roar", 1.0f, 0.72f);
     }
 
-    // Check milestones for Day 20, 21, 41, 61, 77
-    void CheckMilestones(int day, float dayLight, bool storyEnabled, const PlayerState& ps, const World& world, RimbaAudio& audio) {
+    // Build live cohesive Storyline Quest & Progression state!
+    StoryQuestInfo GetQuestState(int day, float dayLight, const PlayerState& ps, const World& world, const Inventory& inv) {
+        StoryQuestInfo q;
+        q.chapter = ChapterName(day);
+        EnsureLandmarks(world, ps.x, ps.z);
+
+        bool hasTent = false;
+        for (const auto& p : world.placed) {
+            if (p.id == "tenda" || p.id == "kapal_camp") { hasTent = true; break; }
+        }
+        bool hasWep = inv.Count("pedang") > 0 || inv.Count("pedangB") > 0 || inv.Count("tombak") > 0 || inv.Count("busur") > 0;
+        q.hasBase = hasTent || ((storyFlags & 256u) != 0u);
+        q.hasWeapon = hasWep;
+        q.foundNest = (storyFlags & 512u) != 0u;
+        q.foundPrison = (storyFlags & 1024u) != 0u;
+        q.nestDistM = int(std::round(std::hypot(nestPos.x - ps.x, nestPos.z - ps.z)));
+        q.prisonDistM = int(std::round(std::hypot(prisonPos.x - ps.x, prisonPos.z - ps.z)));
+
+        auto dirStr = [&](const Vec3& tgt) -> std::string {
+            float dx = tgt.x - ps.x, dz = tgt.z - ps.z;
+            std::string ns = (dz >= 0) ? "U" : "S";
+            std::string ew = (dx >= 0) ? "T" : "B";
+            if (std::abs(dz) > std::abs(dx) * 2.0f) return ns;
+            if (std::abs(dx) > std::abs(dz) * 2.0f) return ew;
+            return ns + ew;
+        };
+
+        if (rescueStep > 0 || (storyFlags & 32u)) {
+            q.chapter = "EPILOG: PENYELAMATAN";
+            q.objective = "Ikuti sorot lampu Helikopter Penyelamat & pulang!";
+            q.detail = "The Queen kalah. Suar merah telah memanggil tim evakuasi.";
+            return q;
+        }
+        if (day >= 77) {
+            q.objective = (storyFlags & 16u) ? "Kalahkan THE QUEEN untuk menyalakan suar!"
+                                             : "Persiapan Final: Perbaiki zirah, makan & tunggu senja Hari 77!";
+            q.detail = "Pertarungan terakhir menentukan apakah kamu bisa keluar dari pulau.";
+            return q;
+        }
+        if (day >= 61) {
+            q.objective = "Tahan invasi Elite Guardian (Sisa " + std::to_string(std::max(1, 77 - day)) + " hari ke Boss)";
+            q.detail = "The Queen memanggil pasukannya tiap malam untuk menghancurkan kemahmu.";
+            return q;
+        }
+        if (day >= 41) {
+            if (!q.foundPrison) {
+                q.objective = "Periksa reruntuhan Penjara Kuno (" + std::to_string(q.prisonDistM) + "m " + dirStr(prisonPos) + ")";
+                q.detail = "Segel kuno hancur di Hari 41! Waspadai Mutant & Flying Horror.";
+            } else {
+                q.objective = "Perkuat zirah & Busur Panah hadapi Mutant (" + std::to_string(41 <= day ? 61 - day : 20) + " hari ke Invasi)";
+                q.detail = "Makhluk tersegel berkeliaran tiap malam hingga The Queen menyerbu.";
+            }
+            return q;
+        }
+        if (day >= 21) {
+            if (!q.foundPrison && day >= 26) {
+                q.objective = "Selidiki getaran Penjara Kuno (" + std::to_string(q.prisonDistM) + "m " + dirStr(prisonPos) + ")";
+                q.detail = "Jarak Penjara: " + std::to_string(q.prisonDistM) + "m. Runner & Brute memburu di malam hari.";
+            } else {
+                q.objective = "Buat Pedang/Tombak & bertahan dari Brute & Screamer";
+                q.detail = "The Queen telah bangun & melahirkan ras monster yang lebih buas.";
+            }
+            return q;
+        }
+        // Bab I (Day 1..20)
+        if (!hasTent) {
+            q.objective = "Bangun Tenda di tempat aman (tebang kayu & serat)";
+            q.detail = "Langkah 1 Alur Cerita: Siapkan tempat tidur & respawn sebelum malam.";
+        } else if (!hasWep) {
+            q.objective = "Buat senjata (Pedang/Tombak/Busur) untuk malam hari";
+            q.detail = "Langkah 2: Monster hanya menyerang malam hari — siap siaga saat siang!";
+        } else if (!q.foundNest && day >= 5) {
+            q.objective = "Lacak sumber getaran Sarang Ratu (" + std::to_string(q.nestDistM) + "m " + dirStr(nestPos) + ")";
+            q.detail = "Peta menunjuk sarang misterius di pulau. Hati-hati saat malam!";
+        } else {
+            q.objective = "Bertahan & kumpulkan bekal hingga Hari ke-20 (Saat ini H-" + std::to_string(day) + ")";
+            q.detail = "Tunggu perkembangan dari Sarang Ratu; kumpulkan besi, batu, & makanan.";
+        }
+        return q;
+    }
+
+    // Check milestones for Day 1, 20, 21, 41, 61, 77 & world exploration triggers
+    void CheckMilestones(int day, float dayLight, bool storyEnabled, const PlayerState& ps, const World& world, const Inventory& inv, RimbaAudio& audio, std::string& outToast) {
         if (!storyEnabled || cine != CinematicKind::None || rescueStep > 0) return;
         EnsureLandmarks(world, ps.x, ps.z);
+
+        // Day 1 Opening Prologue Story Intro!
+        if (day == 1 && !(storyFlags & 128u)) {
+            storyFlags |= 128u;
+            StartCinematic(CinematicKind::Day1Prologue, 7.6f,
+                "PROLOG · TERDAMPAR DI PULAU TERKUTUK",
+                "Badai menghancurkan perahumu... Bertahanlah 77 hari hingga The Queen dikalahkan!", audio, "horn");
+            return;
+        }
+
+        // Dynamic World Exploration & Base Milestones (so plot connects to player exploration!)
+        if (!(storyFlags & 256u)) {
+            for (const auto& p : world.placed) {
+                if (p.id == "tenda" || p.id == "kapal_camp") {
+                    storyFlags |= 256u;
+                    outToast = "ALUR CERITA: Kemah berdiri! Sekarang buat senjata & bersiap hadapi malam.";
+                    audio.Play("catch", 0.72f);
+                    break;
+                }
+            }
+        }
+        float dNest = std::hypot(ps.x - nestPos.x, ps.z - nestPos.z);
+        if (!(storyFlags & 512u) && dNest < 22.0f) {
+            storyFlags |= 512u;
+            waveBannerT = 4.6f;
+            waveBannerTitle = "PENEMUAN · SARANG THE QUEEN";
+            waveBannerSub = "Tentakel gelap & hawa panas terasa dari sarang induk monster!";
+            audio.Play("queen_roar", 0.55f, 0.85f);
+        }
+        float dPris = std::hypot(ps.x - prisonPos.x, ps.z - prisonPos.z);
+        if (!(storyFlags & 1024u) && dPris < 22.0f) {
+            storyFlags |= 1024u;
+            waveBannerT = 4.6f;
+            waveBannerTitle = "PENEMUAN · PENJARA KUNO";
+            waveBannerSub = (day < 41) ? "Segel batu masih menahan makhluk purba di dalamnya..."
+                                       : "Gerbang besi penjara telah hancur terbuka!";
+            audio.Play("seal_break", 0.50f, 1.05f);
+        }
+        (void)inv;
 
         if (day != lastNotifiedDay) {
             lastNotifiedDay = day;
@@ -619,7 +754,7 @@ struct StorySystem {
     }
 
     // Main simulation step: returns player hurt damage this frame + optional HUD toast
-    int Step(float dt, PlayerState& ps, const World& world, float dayLight, int day, int diff,
+    int Step(float dt, PlayerState& ps, const World& world, const Inventory& inv, float dayLight, int day, int diff,
              bool storyEnabled, RimbaAudio& audio, std::string& outToast) {
         if (waveBannerT > 0.0f) waveBannerT = std::max(0.0f, waveBannerT - dt);
 
@@ -628,7 +763,7 @@ struct StorySystem {
             return 0;
         }
 
-        CheckMilestones(day, dayLight, true, ps, world, audio);
+        CheckMilestones(day, dayLight, true, ps, world, inv, audio, outToast);
 
         // Advance Rescue Ending sequence!
         if (rescueStep > 0) {

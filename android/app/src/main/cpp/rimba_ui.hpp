@@ -114,7 +114,7 @@ struct FontAtlas {
 class RimbaUI {
 public:
     enum HudWidget { HW_JOY = 0, HW_ACT, HW_JMP, HW_RUN, HW_SIT, HW_SNK, HW_HAND, HW_HB, HW_BARS, HW_COUNT };
-    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Credits, Playing, Pause, Bag, Death, HudEdit, Map, VictoryEnding };
+    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Credits, Playing, Pause, Bag, Death, HudEdit, Map, VictoryEnding, StoryJournal };
     Screen screen = Screen::MainMenu;
     Screen returnFromSub = Screen::MainMenu;
     int selHudIdx = 0;
@@ -123,6 +123,7 @@ public:
         bool storyActive = true;
         bool dangerNight = false;
         int day = 1;
+        uint32_t storyFlags = 0;
         bool bossActive = false;
         float bossHp = 0, bossMaxHp = 1;
         int bossPhase = 1;
@@ -132,6 +133,9 @@ public:
         float waveBannerT = 0.0f;
         std::string waveTitle, waveSub;
         float endingFade = 0.0f;
+        std::string questChapter, questObjective, questDetail;
+        Vec2 nestXZ{0, 0}, prisonXZ{0, 0};
+        bool landmarksReady = false;
     };
 
     // Web-proportioned virtual space (~440p landscape mobile CSS scale)
@@ -548,8 +552,9 @@ public:
         else if (screen == Screen::Bag) RenderBagModal(sh, tx, inv, ps);
         else if (screen == Screen::Death) RenderDeath(sh, tx, day, storyHud ? storyHud->storyActive : false);
         else if (screen == Screen::HudEdit) RenderHudEditor(sh, tx, S);
-        else if (screen == Screen::Map) RenderMap(sh, tx, ps, world, bedSpawn, hasBed);
+        else if (screen == Screen::Map) RenderMap(sh, tx, ps, world, bedSpawn, hasBed, storyHud);
         else if (screen == Screen::VictoryEnding) RenderVictoryEnding(sh, tx);
+        else if (screen == Screen::StoryJournal) RenderStoryJournal(sh, tx, day, ps, storyHud);
 
         if (storyHud && storyHud->endingFade > 0.01f && screen == Screen::Playing) {
             DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0, 0, 0, Clamp01(storyHud->endingFade)});
@@ -870,6 +875,16 @@ private:
             DrawBox(sh, tx, bx + 26.0f, nextSubY + 5.0f, 152.0f, 11.0f, {0.04f,0.06f,0.10f,0.85f}, {0.4f,0.8f,1.0f,0.4f});
             float ow = 152.0f * Clamp01(ps.o2 / 100.0f);
             if (ow > 1.0f) DrawRect(sh, tx.rounded, bx + 26.0f, nextSubY + 5.0f, ow, 11.0f, ps.o2 < 25.0f ? CRed() : CGAqua());
+            nextSubY += 27.0f;
+        }
+        // Compact Tappable Story Quest Tracker Pill (Alur Cerita aktif!)
+        if (!hudPreview && storyHud && storyHud->storyActive && !storyHud->questObjective.empty()) {
+            float qw = 204.0f, qh = 38.0f;
+            DrawBox(sh, tx, bx, nextSubY, qw, qh, {0.06f, 0.08f, 0.14f, 0.78f}, {0.92f, 0.78f, 0.42f, 0.72f});
+            DrawText(sh, tx, storyHud->questChapter, bx + 8.0f, nextSubY + 3.5f, 9.2f, CGGold());
+            DrawText(sh, tx, storyHud->questObjective.size() > 33 ? (storyHud->questObjective.substr(0, 31) + "..") : storyHud->questObjective,
+                     bx + 8.0f, nextSubY + 17.5f, 9.8f, CCream());
+            PushHit(bx, nextSubY, qw, qh, [&]() { scrollY = 0; screen = Screen::StoryJournal; });
         }
 
         // 2. Top-Center Floating Telemetry & Story Day/Phase Strip
@@ -1531,16 +1546,83 @@ private:
 
     void RenderPause(const ShaderBank& sh, const TextureBank& tx, const std::string& wName) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.72f});
-        float w = 340, h = 382, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        float w = 340, h = 420, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         RenderHeader(sh, tx, x, y, w, "JEDA · LOSTBOY", [&]() { screen = Screen::Playing; });
-        DrawBtn(sh, tx, x + 25, y + 56, 290, 42, "Lanjutkan", CGold(), CCream(), 15, [&]() { screen = Screen::Playing; });
-        DrawBtn(sh, tx, x + 25, y + 108, 290, 42, "Simpan Game", CGold(), CCream(), 15, [&]() { if (ev.onSave) ev.onSave(); ShowFeed("Game tersimpan"); });
-        DrawBtn(sh, tx, x + 25, y + 160, 290, 42, "Pengaturan", CPanel(), CCream(), 15, [&]() { returnFromSub = Screen::Pause; scrollY = 0; screen = Screen::Settings; });
-        DrawBtn(sh, tx, x + 25, y + 212, 290, 42, "Cara Main", CPanel(), CCream(), 15, [&]() { returnFromSub = Screen::Pause; scrollY = 0; screen = Screen::Help; });
-        DrawBtn(sh, tx, x + 25, y + 264, 290, 42, "Kembali ke Menu", CPanel(), CCream(), 15, [&]() { if (ev.onSave) ev.onSave(); screen = Screen::MainMenu; if (ev.onBackToMenu) ev.onBackToMenu(); });
-        DrawBtn(sh, tx, x + 25, y + 316, 290, 42, "Hapus Dunia Ini", CRed(), CCream(), 15, [&, wName]() {
+        DrawBtn(sh, tx, x + 25, y + 52, 290, 38, "Lanjutkan", CGold(), CCream(), 15, [&]() { screen = Screen::Playing; });
+        DrawBtn(sh, tx, x + 25, y + 98, 290, 38, "Alur Cerita (77 Hari)", HexColor(0x5b3478), CCream(), 14.5f, [&]() { scrollY = 0; screen = Screen::StoryJournal; });
+        DrawBtn(sh, tx, x + 25, y + 144, 290, 38, "Simpan Game", CGold(), CCream(), 15, [&]() { if (ev.onSave) ev.onSave(); ShowFeed("Game tersimpan"); });
+        DrawBtn(sh, tx, x + 25, y + 190, 290, 38, "Pengaturan", CPanel(), CCream(), 15, [&]() { returnFromSub = Screen::Pause; scrollY = 0; screen = Screen::Settings; });
+        DrawBtn(sh, tx, x + 25, y + 236, 290, 38, "Cara Main", CPanel(), CCream(), 15, [&]() { returnFromSub = Screen::Pause; scrollY = 0; screen = Screen::Help; });
+        DrawBtn(sh, tx, x + 25, y + 282, 290, 38, "Kembali ke Menu", CPanel(), CCream(), 15, [&]() { if (ev.onSave) ev.onSave(); screen = Screen::MainMenu; if (ev.onBackToMenu) ev.onBackToMenu(); });
+        DrawBtn(sh, tx, x + 25, y + 328, 290, 38, "Hapus Dunia Ini", CRed(), CCream(), 15, [&, wName]() {
             AskConfirm("Hapus dunia \"" + wName + "\" selamanya?", [&]() { if (ev.onDeleteWorld) ev.onDeleteWorld("__CURRENT__"); screen = Screen::MainMenu; if (ev.onBackToMenu) ev.onBackToMenu(); });
         });
+    }
+
+    void RenderStoryJournal(const ShaderBank& sh, const TextureBank& tx, int day, const PlayerState& ps, const StoryHUDInfo* st) {
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.04f, 0.10f, 0.78f});
+        float w = std::min(620.0f, virtW - 28.0f), h = std::min(410.0f, virtH - 18.0f);
+        float x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        RenderHeader(sh, tx, x, y, w, "ALUR CERITA · LOSTBOY 77 HARI", [&]() { screen = Screen::Playing; });
+
+        float bodyY = y + 50.0f, bodyH = h - 62.0f;
+        BeginScroll(x + 12.0f, bodyY, w - 24.0f, bodyH);
+        float ry = bodyY + 4.0f - scrollY;
+
+        if (st && st->storyActive) {
+            if (ry + 62 > bodyY && ry < bodyY + bodyH) {
+                DrawBox(sh, tx, x + 18, ry, w - 38, 56, {0.10f, 0.12f, 0.20f, 0.90f}, CGold());
+                DrawText(sh, tx, "MISI SAAT INI: " + st->questObjective, x + 28, ry + 8, 12.5f, CGold());
+                DrawText(sh, tx, st->questDetail, x + 28, ry + 28, 10.8f, CCream());
+            }
+            ry += 66.0f;
+            if (st->landmarksReady && ry + 34 > bodyY && ry < bodyY + bodyH) {
+                int dN = int(std::round(std::hypot(st->nestXZ.x - ps.x, st->nestXZ.y - ps.z)));
+                int dP = int(std::round(std::hypot(st->prisonXZ.x - ps.x, st->prisonXZ.y - ps.z)));
+                char lbuf[96];
+                std::snprintf(lbuf, sizeof(lbuf), "Lokasi: Sarang Ratu (%dm) · Penjara Kuno (%dm)", dN, dP);
+                DrawText(sh, tx, lbuf, x + 22, ry + 6, 11.5f, CGAqua());
+            }
+            ry += 32.0f;
+        }
+
+        struct Beat { int minDay; const char* title; const char* l1; const char* l2; };
+        static const Beat kBeats[6] = {
+            {1,  "PROLOG & BAB I: THE AWAKENING (Hari 1-20 · Easy)",
+                 "Terdampar sendirian pasca badai. Siang hari aman untuk menebang pohon & membangun tenda.",
+                 "Malam ke-1 hingga ke-20 hanya Zombie, Crawler & Runner awal. Hari 20: Raungan dari Sarang Ratu!"},
+            {21, "BAB II: THE REPRODUCTION (Hari 21-40 · Medium)",
+                 "The Queen bangun dari tidurnya dan melahirkan Runner, Brute bertanduk, serta Screamer!",
+                 "Siapkan Pedang Besi, Zirah & periksa getaran Penjara Kuno sebelum Hari ke-41."},
+            {41, "BAB III: THE DIVINE PRISON (Hari 41-60 · Hard)",
+                 "Segel Penjara Kuno hancur! Shadow Stalker, Flying Horror (kelelawar), & Mutant tersegel bebas.",
+                 "Gunakan Busur & Panah untuk menembak musuh terbang dan zirah baja sebelum invasi."},
+            {61, "BAB IV: THE INVASION (Hari 61-76 · Very Hard)",
+                 "The Queen memanggil seluruh pasukannya termasuk Elite Guardian Kegelapan menyerang tiap malam.",
+                 "Bertahan hingga Hari ke-76 dan penuhi HP, lapar, haus, serta amunisi untuk pertempuran terakhir."},
+            {77, "BAB V: FINAL BOSS — THE QUEEN (Hari 77)",
+                 "The Queen meninggalkan sarangnya menghadapi pemain langsung dalam pertarungan 3 Fase.",
+                 "Kalahkan sang Ratu! Cahaya merah naik menjadi suar pemanggil Helikopter Penyelamat!"},
+            {78, "EPILOG: PENYELAMATAN PULANG",
+                 "Tim evakuasi tiba menembus kegelapan malam menyorot pulau dengan lampu penyelamatan.",
+                 "LOSTBOY · 77 DAYS SURVIVED · YOU ARE FINALLY GOING HOME."}
+        };
+
+        for (int i = 0; i < 6; ++i) {
+            bool unlocked = (i < 5) ? (day >= kBeats[i].minDay) : (st && ((st->storyFlags & 32u) != 0u));
+            if (ry + 68 > bodyY && ry < bodyY + bodyH) {
+                DrawBox(sh, tx, x + 18, ry, w - 38, 62, unlocked ? HexColor(0x2d170c) : HexColor(0x161214), unlocked ? CAmber() : CSlot());
+                DrawText(sh, tx, unlocked ? kBeats[i].title : ("TERKUNCI · TERBUKA HARI KE-" + std::to_string(kBeats[i].minDay)),
+                         x + 28, ry + 7, 11.8f, unlocked ? CGold() : HexColor(0x887c70));
+                DrawText(sh, tx, unlocked ? kBeats[i].l1 : "Terus bertahan melewati malam untuk membuka bab cerita ini...",
+                         x + 28, ry + 25, 10.2f, unlocked ? CCream() : HexColor(0x6e645a));
+                if (unlocked) DrawText(sh, tx, kBeats[i].l2, x + 28, ry + 41, 10.0f, HexColor(0xdcc8a0));
+            }
+            ry += 68.0f;
+        }
+        maxScroll = std::max(0.0f, (ry + scrollY - bodyY) - bodyH + 14.0f);
+        EndScroll();
+        DrawScrollBar(sh, tx, x + w - 11.0f, bodyY + 2.0f, bodyH - 4.0f);
     }
 
     void DrawBeveledSlot(const ShaderBank& sh, const TextureBank& tx, float sx, float sy, float sz,
@@ -2357,7 +2439,7 @@ private:
     }
 
     void RenderMap(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps,
-                   const World& world, const Vec2& bedSpawn, bool hasBed) {
+                   const World& world, const Vec2& bedSpawn, bool hasBed, const StoryHUDInfo* st = nullptr) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0, 0, 0, 0.65f});
         float w = std::min(680.0f, virtW - 22.0f), h = std::min(406.0f, virtH - 18.0f);
         float x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
@@ -2405,6 +2487,18 @@ private:
             float bx, by;
             if (toMap(bedSpawn.x, bedSpawn.y, bx, by)) {
                 DrawBox(sh, tx, bx - 5.0f, by - 5.0f, 10.0f, 10.0f, CGold(), CDark(), true);
+            }
+        }
+        if (st && st->storyActive && st->landmarksReady) {
+            float nsx, nsy;
+            if (toMap(st->nestXZ.x, st->nestXZ.y, nsx, nsy)) {
+                DrawBox(sh, tx, nsx - 6.0f, nsy - 6.0f, 12.0f, 12.0f, HexColor(0xd82848), CGold(), true);
+                DrawText(sh, tx, "SARANG", nsx, nsy - 16.0f, 8.8f, HexColor(0xff9eb0), 1);
+            }
+            float psx, psy;
+            if (toMap(st->prisonXZ.x, st->prisonXZ.y, psx, psy)) {
+                DrawBox(sh, tx, psx - 6.0f, psy - 6.0f, 12.0f, 12.0f, HexColor(0x9a48ff), CGAqua());
+                DrawText(sh, tx, "PENJARA", psx, psy - 16.0f, 8.8f, HexColor(0xd0b0ff), 1);
             }
         }
         float px, py;
@@ -2517,7 +2611,7 @@ private:
             }
             return;
         }
-        if (screen == Screen::WorldList || screen == Screen::Settings || screen == Screen::Help || screen == Screen::Bag) {
+        if (screen == Screen::WorldList || screen == Screen::Settings || screen == Screen::Help || screen == Screen::Bag || screen == Screen::Credits || screen == Screen::StoryJournal) {
             ptrs[pid] = {R_SCROLL, x, y, x, y, 0, 0, hitIdx, false};
             return;
         }
