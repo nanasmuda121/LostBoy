@@ -24,6 +24,7 @@
 #include "rimba_player_boat.hpp"
 #include "rimba_fishing.hpp"
 #include "rimba_entities.hpp"
+#include "rimba_monsters.hpp"
 #include "rimba_ui.hpp"
 
 #include <chrono>
@@ -110,6 +111,8 @@ public:
     Boats boats;
     FishingSystem fishing;
     EntityManager entities;
+    MonsterAssetBank monsterBank;
+    StorySystem story;
     RimbaUI ui;
 
     SettingsData settings;
@@ -118,7 +121,9 @@ public:
 
     uint32_t seed = 1;
     float gameT = 0.3f, yaw = 0, pitch = 0.45f, zoomMul = 1.0f, zs = 1.0f;
-    int day = 1, difficulty = 1, gameMode = 0; // 0 = Survival, 1 = Kreatif
+    int day = 1, difficulty = 1, gameMode = 0; // 0 = Story 77 Hari, 1 = Kreatif, 2 = Survival Klasik
+    int snapshotSavedDay = -1;
+    bool StoryModeNow() const { return gameMode == 0; }
     bool started = false;
     std::string worldId, worldName = "Dunia Baru", playerName = "Man";
     Vec2 spawn{};
@@ -254,6 +259,7 @@ public:
         entities.DestroyGL();
         fishing.DestroyMeshes();
         boy.DestroyMeshes();
+        monsterBank.Destroy();
         userModels.Destroy();
         weather.Destroy();
         water.Destroy();
@@ -397,8 +403,10 @@ public:
                 }
             }
         }
-        audio.TickMusic(dt, started, weather.dayLight < 0.4f, weather.K, weather.wind, int(std::round(settings.gfx)), weather.isSnow,
-                        oceanProx, boatEngineAmt, boatSpdNorm);
+        audio.TickMusic(dt, started, weather.dayLight < 0.44f, weather.K, weather.wind, int(std::round(settings.gfx)), weather.isSnow,
+                        oceanProx, boatEngineAmt, boatSpdNorm,
+                        (started && StoryModeNow()) ? weather.nightF : 0.0f,
+                        started ? story.heliAudioAmt : 0.0f);
 
         if (!started) {
             ui.interactLabel.clear();
@@ -448,7 +456,8 @@ public:
         }
 
         RenderScene(dt);
-        ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, world, bedSpawn, hasBedSpawn, &weather.screenDrops);
+        RimbaUI::StoryHUDInfo sHud = BuildStoryHUDInfo();
+        ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, world, bedSpawn, hasBedSpawn, &weather.screenDrops, &sHud);
         eglSwapBuffers(display, surface);
     }
 
@@ -627,6 +636,7 @@ private:
                 break;
             case 3:
                 LoadPlayerModelsAsset();
+                LoadMonsterModelsAsset();
                 boy.BuildMeshes();
                 fishing.InitMeshes();
                 break;
@@ -978,6 +988,19 @@ private:
         AAsset_close(a);
     }
 
+    void LoadMonsterModelsAsset() {
+        if (!app || !app->activity || !app->activity->assetManager) return;
+        AAsset* a = AAssetManager_open(app->activity->assetManager, "MonsterModels.bin", AASSET_MODE_BUFFER);
+        if (!a) return;
+        off_t sz = AAsset_getLength(a);
+        if (sz > 0) {
+            std::vector<uint8_t> buf(static_cast<size_t>(sz));
+            AAsset_read(a, buf.data(), buf.size());
+            monsterBank.LoadFromMemory(buf.data(), buf.size());
+        }
+        AAsset_close(a);
+    }
+
     void BuildShadowFBO(int res = 1024) {
         shadowRes = res;
         if (shadowFbo) { glDeleteFramebuffers(1, &shadowFbo); shadowFbo = 0; }
@@ -1065,6 +1088,9 @@ private:
             ps.gender = 0;
         };
         ui.ev.onRespawn = [&]() { Respawn(); };
+        ui.ev.onRetryDay = [&]() { RetryDay(); };
+        ui.ev.onNewGame = [&]() { NewStoryGame(); };
+        ui.ev.onSkipCinematic = [&]() { story.SkipCinematic(); };
         ui.ev.onQuit = [&]() { if (env && midQuit) env->CallVoidMethod(app->activity->clazz, midQuit); };
         ui.ev.onPromptText = [&](int tag, const std::string& title, const std::string& init) {
             if (!env || !midPrompt) return;
@@ -1177,10 +1203,10 @@ private:
         worldName = wn.empty() ? "Dunia Baru" : wn;
         playerName = (pn.empty() || pn == "Woman" || pn == "Girl" || pn == "Boy") ? "Man" : pn;
         difficulty = std::max(0, std::min(2, diff));
-        gameMode = std::max(0, std::min(1, mode));
+        gameMode = std::max(0, std::min(2, mode));
         worldId = "w" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
 
-        world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
+        world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset(); story.Reset();
         ps = PlayerState{}; ps.gender = 0; ps.creative = (gameMode == 1); world.seed = seed;
         if (ps.creative) {
             inv.Add("pedangB", 1); inv.Add("kapak", 1); inv.Add("beliung", 1);
@@ -1190,12 +1216,13 @@ private:
             inv.Add("tali", 8); inv.Add("kargo_kapal", 1);
         }
         settings.dc = dc; settings.wc = wc; settings.gender = 0; SaveSys::SaveSettings(settings);
-        day = 1; gameT = 0.05f;
+        day = 1; gameT = 0.05f; snapshotSavedDay = -1;
         spawn = WorldGen::FindSpawn(seed);
         ps.x = spawn.x; ps.z = spawn.y; ps.y = std::max(world.H(ps.x, ps.z), -0.95f);
         hasBedSpawn = false; sleeping = false; spyglassActive = false; bowDrawing = false; bowCharge = 0.0f; ui.sleepFade = 0;
         boy.ResetAnim();
         weather.Reset(dc, wc);
+        if (StoryModeNow()) story.EnsureLandmarks(world, spawn.x, spawn.y);
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
 
         auto idx = SaveSys::LoadIndex();
@@ -1205,17 +1232,20 @@ private:
         ui.worldListDirty = true;
         started = true;
         SaveCurrentWorld();
-        ui.ShowFeed(ps.creative ? ("Mode Kreatif (Kebal) · " + playerName) : ("Selamat datang, " + playerName));
+        ui.ShowFeed(ps.creative ? ("Mode Kreatif (Kebal) · " + playerName)
+                                : (StoryModeNow() ? ("STORY 77 HARI DIMULAI · Selamat datang, " + playerName) : ("Selamat datang, " + playerName)));
     }
 
-    void ContinueWorld(const std::string& id) {
-        ReleaseVideoEngine();
-        WorldSave d;
-        if (!SaveSys::LoadWorld(id, d)) { ui.ShowFeed("Data dunia rusak"); return; }
+    void ApplyWorldSave(const WorldSave& d, bool preserveFlags) {
         world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
+        uint32_t oldFlags = story.storyFlags;
+        story.Reset();
+        if (preserveFlags) story.storyFlags = oldFlags | d.storyFlags;
+        else story.storyFlags = d.storyFlags;
+
         ps = PlayerState{};
-        worldId = id; seed = d.seed; world.seed = seed;
-        gameMode = std::max(0, std::min(1, d.mode));
+        seed = d.seed; world.seed = seed;
+        gameMode = std::max(0, std::min(2, d.mode));
         ps.creative = (gameMode == 1);
         ps.x = d.px; ps.z = d.pz; ps.hp = d.hp; ps.hu = d.hu; ps.th = d.th;
         ps.st = d.st; ps.tp = d.tp; ps.wet = d.wet; ps.gender = 0;
@@ -1242,15 +1272,93 @@ private:
         spawn = {d.spX, d.spZ}; hasBedSpawn = d.hasBed; bedSpawn = {d.bdX, d.bdZ};
         settings.dc = d.dc != 0; settings.wc = d.wc != 0;
         weather.Reset(settings.dc, settings.wc);
-        auto idx = SaveSys::LoadIndex();
-        for (const auto& w : idx) if (w.id == id) { worldName = w.name; break; }
+        if (StoryModeNow()) {
+            if (std::abs(d.nestX) > 0.5f || std::abs(d.nestZ) > 0.5f) {
+                story.nestPos = {d.nestX, world.H(d.nestX, d.nestZ), d.nestZ};
+                story.prisonPos = {d.prisonX, world.H(d.prisonX, d.prisonZ), d.prisonZ};
+                story.landmarksReady = true;
+            } else {
+                story.EnsureLandmarks(world, spawn.x, spawn.y);
+            }
+            if (day >= 77 && ((story.storyFlags & 16u) != 0u) && ((story.storyFlags & 32u) == 0u)) {
+                story.SpawnMonster(MonsterKind::TheQueen, ps.x + 18.0f, ps.z + 12.0f, world, 77, difficulty, true);
+            }
+        }
         ps.y = std::max(world.H(ps.x, ps.z), -0.95f);
-        spyglassActive = false; bowDrawing = false; bowCharge = 0.0f;
+        spyglassActive = false; bowDrawing = false; bowCharge = 0.0f; sleeping = false; ps.sl = 0; ui.sleepFade = 0;
         boy.ResetAnim();
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
         started = true;
         ui.screen = RimbaUI::Screen::Playing;
+    }
+
+    void ContinueWorld(const std::string& id) {
+        ReleaseVideoEngine();
+        WorldSave d;
+        if (!SaveSys::LoadWorld(id, d)) { ui.ShowFeed("Data dunia rusak"); return; }
+        worldId = id;
+        auto idx = SaveSys::LoadIndex();
+        for (const auto& w : idx) if (w.id == id) { worldName = w.name; break; }
+        ApplyWorldSave(d, false);
+        snapshotSavedDay = day;
+        WorldSave checkSnap;
+        if (StoryModeNow() && !SaveSys::LoadDaySnapshot(worldId, checkSnap)) {
+            snapshotSavedDay = -1;
+            SaveCurrentWorld();
+        }
         ui.ShowFeed(ps.creative ? ("Mode Kreatif (Kebal) · " + playerName) : ("Selamat datang, " + playerName));
+    }
+
+    void RetryDay() {
+        if (worldId.empty()) { Respawn(); return; }
+        WorldSave snap;
+        if (!SaveSys::LoadDaySnapshot(worldId, snap)) {
+            Respawn();
+            return;
+        }
+        snap.hp = 100.0f;
+        snap.hu = std::max(72.0f, snap.hu);
+        snap.th = std::max(72.0f, snap.th);
+        snap.st = 100.0f;
+        snap.tp = 36.6f;
+        snap.wet = 0.0f;
+        ApplyWorldSave(snap, false);
+        snapshotSavedDay = day;
+        SaveCurrentWorld();
+        ui.ShowFeed("RETRY DAY: Mengulang Hari ke-" + std::to_string(day) + "!");
+    }
+
+    void NewStoryGame() {
+        std::string curName = worldName, curP = playerName;
+        int curDiff = difficulty;
+        bool curDc = settings.dc, curWc = settings.wc;
+        if (!worldId.empty()) {
+            SaveSys::ClearDaySnapshot(worldId);
+        }
+        StartNewWorld(curName, curP, curDiff, curDc, curWc, std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()), 0, 0);
+        ui.ShowFeed("NEW GAME: Memulai ulang dari Day 01 / 77!");
+    }
+
+    RimbaUI::StoryHUDInfo BuildStoryHUDInfo() {
+        RimbaUI::StoryHUDInfo h;
+        h.storyActive = StoryModeNow();
+        h.dangerNight = h.storyActive && story.IsDangerNight(weather.dayLight, day);
+        h.day = day;
+        if (const MonsterInst* q = const_cast<StorySystem&>(story).FindQueen()) {
+            h.bossActive = true;
+            h.bossHp = q->hp;
+            h.bossMaxHp = q->maxHp;
+            h.bossPhase = q->bossPhase;
+        }
+        h.cinematicActive = story.IsBlockingControls();
+        h.canSkipCine = (story.cine != CinematicKind::None && story.cine != CinematicKind::RescueEnding && story.cineT > 1.2f);
+        h.cineTitle = story.cineTitle;
+        h.cineSub = story.cineSubtitle;
+        h.waveBannerT = story.waveBannerT;
+        h.waveTitle = story.waveBannerTitle;
+        h.waveSub = story.waveBannerSub;
+        h.endingFade = story.endingFade;
+        return h;
     }
 
 public:
@@ -1277,6 +1385,9 @@ public:
         d.st = ps.st; d.tp = ps.tp; d.wet = ps.wet; d.T = gameT; d.day = day;
         d.hd = inv.held; d.diff = difficulty; d.dc = settings.dc ? 1 : 0; d.wc = settings.wc ? 1 : 0;
         d.gender = ps.gender; d.mode = gameMode;
+        d.storyFlags = story.storyFlags;
+        d.nestX = story.nestPos.x; d.nestZ = story.nestPos.z;
+        d.prisonX = story.prisonPos.x; d.prisonZ = story.prisonPos.z;
         d.playerName = playerName; d.spX = spawn.x; d.spZ = spawn.y;
         d.hasBed = hasBedSpawn; d.bdX = bedSpawn.x; d.bdZ = bedSpawn.y;
         inv.ReturnCraftGrid();
@@ -1286,6 +1397,10 @@ public:
         for (const auto& pl : world.placed) d.placed.push_back({pl.id, pl.x, pl.z, pl.ry, pl.fuel, pl.hasCargo ? 1 : 0});
         for (size_t i = 0; i < world.drops.size() && i < 60; ++i) d.drops.push_back({world.drops[i].id, world.drops[i].n, world.drops[i].pos.x, world.drops[i].pos.z});
         SaveSys::SaveWorld(worldId, d);
+        if (StoryModeNow() && snapshotSavedDay != day) {
+            snapshotSavedDay = day;
+            SaveSys::SaveDaySnapshot(worldId, d);
+        }
     }
 
 private:
@@ -1802,7 +1917,7 @@ private:
         ps.pn++;
         boy.TriggerAction(it && it->kind == ItemKind::Tool, false);
 
-        // Attack nearby Wildlife / Zombie (interactions moved to dedicated round Hand button)
+        // Attack nearby Wildlife / Zombie / Story Monsters
         float entRange = (it && it->tool == "spear") ? 4.6f : 3.3f;
         if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
             float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
@@ -1812,6 +1927,17 @@ private:
             entities.DamageEntity(*ent, dmg, dx * invL, dz * invL, world, audio, etoast);
             if (!etoast.empty()) ui.ShowFeed(etoast);
             return;
+        }
+        if (StoryModeNow()) {
+            if (MonsterInst* mob = story.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
+                float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
+                float dx = mob->x - ps.x, dz = mob->z - ps.z;
+                float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
+                std::string mtoast;
+                story.DamageMonster(*mob, dmg, dx * invL, dz * invL, ps, world, audio, mtoast);
+                if (!mtoast.empty()) ui.ShowFeed(mtoast);
+                return;
+            }
         }
         bool isAxe = it && it->tool == "axe";
         if (first) {
@@ -1908,6 +2034,16 @@ private:
                         if (dx * dx + dz * dz <= (e.radius + 0.30f) * (e.radius + 0.30f) &&
                             rayP.y >= e.y && rayP.y <= e.y + topH) {
                             focalPt = rayP; hitAny = true; break;
+                        }
+                    }
+                    if (!hitAny && StoryModeNow()) {
+                        for (const auto& m : story.pool) {
+                            if (!m.active || m.state == MonsterInst::State::Death) continue;
+                            float dx = rayP.x - m.x, dz = rayP.z - m.z;
+                            if (dx * dx + dz * dz <= (m.radius + 0.35f) * (m.radius + 0.35f) &&
+                                rayP.y >= m.y - 0.1f && rayP.y <= m.y + m.height + 0.25f) {
+                                focalPt = rayP; hitAny = true; break;
+                            }
                         }
                     }
                     if (hitAny) break;
@@ -2033,13 +2169,16 @@ private:
         int gfx = Clamp(int(std::round(settings.gfx)), 0, 3);
         float fDayMsg = 0;
         weather.Step(sdt, gameT, day, fDayMsg, audio, water, {ps.x, ps.y, ps.z}, ti.biome, snowB, shel, shel ? 1.0f : 0.0f, settings.dark, gfx, seed);
-        if (fDayMsg > 0.5f) ui.ShowFeed("Hari ke-" + std::to_string(day));
+        if (fDayMsg > 0.5f) {
+            ui.ShowFeed("Hari ke-" + std::to_string(day));
+            if (StoryModeNow() && snapshotSavedDay != day) SaveCurrentWorld();
+        }
 
         if (sleeping) StepSleep(sdt);
         float dGameDays = std::max(0.0f, (float(day) + gameT) - prevGameClock);
         actionCd -= sdt;
 
-        bool busy = ui.IsBusy() || sleeping;
+        bool busy = ui.IsBusy() || sleeping || story.IsBlockingControls();
         if (!busy) {
             // Movement
             ps.mv = 0;
@@ -2453,6 +2592,27 @@ private:
                             }
                         }
 
+                        // 1b. Check Story Monsters (including aerial Flying Horror & Boss The Queen!)
+                        if (!ended && StoryModeNow()) {
+                            for (auto& m : story.pool) {
+                                if (!m.active || m.state == MonsterInst::State::Death) continue;
+                                float dx = next.x - m.x, dz = next.z - m.z;
+                                float rr = m.radius + 0.36f;
+                                if (dx * dx + dz * dz <= rr * rr &&
+                                    next.y >= m.y - 0.15f && next.y <= m.y + m.height + 0.30f) {
+                                    float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
+                                    std::string mtoast;
+                                    story.DamageMonster(m, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, ps, world, audio, mtoast);
+                                    audio.Play("arrow_mob");
+                                    if (!mtoast.empty()) ui.ShowFeed(mtoast);
+                                    world.arrows.erase(world.arrows.begin() + i);
+                                    ended = true;
+                                    break;
+                                }
+                            }
+                            if (ended) continue;
+                        }
+
                         // 2. Check Trees, Cacti, Rocks & Ores in nearby chunks
                         if (!ended) {
                             int cx = int(std::floor(next.x / float(World::ChunkSize)));
@@ -2559,7 +2719,11 @@ private:
             }
         }
 
-        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio, boats.waveTime);
+        bool storySafeDayNow = StoryModeNow() && !story.IsDangerNight(weather.dayLight, day);
+        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio, boats.waveTime, storySafeDayNow);
+        std::string storyToast;
+        int storyMobDmg = story.Step(sdt, ps, world, weather.dayLight, day, difficulty, StoryModeNow(), audio, storyToast);
+        if (!storyToast.empty()) ui.ShowFeed(storyToast);
         for (auto& e : entities.list) {
             if (e.dead || (!e.leashed && !e.hitched)) continue;
             Vec3 aPos = e.leashed
@@ -2570,10 +2734,17 @@ private:
             EntityManager::StepRopeChain(e, aPos, entities.NeckPos(e), world, boats.waveTime, sdt);
         }
         if (ps.boatIdx < 0 && ps.mountIdx < 0) world.PushOut(ps.x, ps.z, ps.y);
-        if (mobDmg > 0 && ps.hp > 0) {
-            Hurt(mobDmg);
-            ui.ShowFeed("Diserang Zombie! -" + std::to_string(mobDmg) + " HP");
+        int totalMobDmg = mobDmg + storyMobDmg;
+        if (totalMobDmg > 0 && ps.hp > 0) {
+            Hurt(totalMobDmg);
+            ui.ShowFeed(storyMobDmg > 0 ? ("Diserang Monster! -" + std::to_string(totalMobDmg) + " HP")
+                                        : ("Diserang Zombie! -" + std::to_string(totalMobDmg) + " HP"));
             if (ps.hp <= 0) { ui.screen = RimbaUI::Screen::Death; audio.Play("die"); SaveCurrentWorld(); }
+        }
+        if (story.rescueStep == 6 && ui.screen == RimbaUI::Screen::Playing) {
+            story.storyFlags |= 64u;
+            ui.screen = RimbaUI::Screen::VictoryEnding;
+            SaveCurrentWorld();
         }
         for (const auto& e : entities.list) {
             if (!e.dead && e.burning && world.embers.size() < 240 && rng.Next() < sdt * 16.0f) {
@@ -2704,6 +2875,49 @@ private:
             if (camPos.y < gAtCam) camPos.y = gAtCam;
         }
         fishing.UpdateLineAndCamera(boy.handRWorld.TransformPoint({0,0.2f,2.0f}), camPos, camTarget, ps, world, sdt);
+
+        // Story Mode Cinematic & Rescue Ending Camera Overrides!
+        if (StoryModeNow() && story.cine != CinematicKind::None) {
+            float u = Clamp01(story.cineT / std::max(0.5f, story.cineDur));
+            if (story.cine == CinematicKind::Day20Roar || story.cine == CinematicKind::Day21Repro || story.cine == CinematicKind::Day61Invasion) {
+                camTarget = story.nestPos + Vec3{0.0f, 2.2f, 0.0f};
+                float ang = u * 1.4f + 0.35f;
+                camPos = camTarget + Vec3{std::cos(ang) * 12.5f, 5.2f - u * 1.4f, std::sin(ang) * 12.5f};
+                fovDeg = 56.0f;
+            } else if (story.cine == CinematicKind::Day41Prison) {
+                camTarget = story.prisonPos + Vec3{0.0f, 2.3f, 0.0f};
+                float dist = Lerp(14.5f, 8.2f, u);
+                camPos = camTarget + Vec3{std::sin(u * 0.9f) * 4.0f, 3.8f, dist};
+                fovDeg = 55.0f;
+            } else if (story.cine == CinematicKind::Day77Queen) {
+                Vec3 qp{ps.x + 18.0f, world.H(ps.x + 18.0f, ps.z + 14.0f), ps.z + 14.0f};
+                if (MonsterInst* q = story.FindQueen()) qp = {q->x, q->y, q->z};
+                camTarget = qp + Vec3{0.0f, 2.5f, 0.0f};
+                camPos = camTarget + Vec3{std::cos(u * 1.1f) * 9.5f, 2.2f, std::sin(u * 1.1f) * 9.5f};
+                fovDeg = 52.0f;
+            } else if (story.cine == CinematicKind::RescueEnding) {
+                fovDeg = 58.0f;
+                if (story.rescueStep == 1) {
+                    camTarget = story.queenDeathPos + Vec3{0.0f, 1.4f, 0.0f};
+                    camPos = camTarget + Vec3{std::cos(story.rescueT * 0.6f) * 8.5f, 2.8f, std::sin(story.rescueT * 0.6f) * 8.5f};
+                } else if (story.rescueStep == 2) {
+                    camTarget = story.queenDeathPos + Vec3{0.0f, std::min(38.0f, story.flareH * 0.6f + 2.0f), 0.0f};
+                    camPos = story.queenDeathPos + Vec3{9.0f, 3.5f, 9.0f};
+                } else if (story.rescueStep == 3) {
+                    camTarget = story.heliPos + Vec3{0.0f, 0.5f, 0.0f};
+                    camPos = Vec3{ps.x - std::sin(ps.ry) * 4.5f, ps.y + 1.8f, ps.z - std::cos(ps.ry) * 4.5f};
+                } else if (story.rescueStep == 4) {
+                    camTarget = Vec3{ps.x, ps.y + 1.6f, ps.z};
+                    camPos = story.heliLandPos + Vec3{5.5f, 2.2f, -4.5f};
+                } else {
+                    camTarget = story.heliPos;
+                    camPos = story.heliLandPos + Vec3{-11.0f, 3.0f, 11.0f};
+                }
+            }
+            float gCam = world.H(camPos.x, camPos.z) + 0.8f;
+            if (camPos.y < gCam) camPos.y = gCam;
+            world.UpdateChunks(camTarget.x, camTarget.z, 1, false);
+        }
 
         saveTimer += dt;
         if (saveTimer > 30.0f) { saveTimer = 0; if (settings.autoSave) SaveCurrentWorld(); }
@@ -2848,10 +3062,10 @@ private:
                 } else if (boy.heldMesh.vao) shDraw(boy.heldMesh, boy.handRWorld);
             }
 
-            auto shSkinnedDraw = [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint, const Vec4&, bool ds) {
+            auto shSkinnedDraw = [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint, const Vec4&, bool ds, int boneCnt = 16) {
                 if (ds) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
                 shaders.skinnedShadow.SetM4("u_mvp", lightVP * M);
-                shaders.skinnedShadow.SetM4Array("u_bones[0]", bones, 16);
+                shaders.skinnedShadow.SetM4Array("u_bones[0]", bones, std::min(46, std::max(1, boneCnt)));
                 m.Draw();
                 if (ds) glEnable(GL_CULL_FACE);
             };
@@ -2862,7 +3076,7 @@ private:
             DrawSkinnedCharacterAndArmor(gShIdx, boy.skinMats, false,
                 [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds, float) {
                     ensureSkSh();
-                    shSkinnedDraw(m, M, bones, tex, tint, ds);
+                    shSkinnedDraw(m, M, bones, tex, tint, ds, 16);
                 });
             entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow,
                 [&](const GPUMesh& m, const Mat4& M, GLuint, const Vec4&) {
@@ -2871,8 +3085,20 @@ private:
                 },
                 [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds) {
                     ensureSkSh();
-                    shSkinnedDraw(m, M, bones, tex, tint, ds);
+                    shSkinnedDraw(m, M, bones, tex, tint, ds, 16);
                 });
+            if (StoryModeNow()) {
+                story.RenderAll(monsterBank, Frustum{}, simNow, day, true,
+                    [&](const Mat4&, const Vec4&, bool) {},
+                    [&](GLuint vao, GLsizei cnt, GLuint, const Mat4& M, const Mat4* bones, int boneCnt, const Vec4&, const Vec3&) {
+                        ensureSkSh();
+                        shaders.skinnedShadow.SetM4("u_mvp", lightVP * M);
+                        shaders.skinnedShadow.SetM4Array("u_bones[0]", bones, std::min(46, std::max(1, boneCnt)));
+                        glBindVertexArray(vao);
+                        glDrawElements(GL_TRIANGLES, cnt, GL_UNSIGNED_INT, nullptr);
+                        glBindVertexArray(0);
+                    });
+            }
             glEnable(GL_CULL_FACE);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
@@ -3105,6 +3331,7 @@ private:
                 shaders.skinnedObj.SetF1("u_hasTex", tex ? 1.0f : 0.0f);
                 shaders.skinnedObj.SetF1("u_alphaCut", alphaCut);
                 shaders.skinnedObj.SetV4("u_tint", tint);
+                shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
                 shaders.skinnedObj.SetM4("u_model", M);
                 shaders.skinnedObj.SetM4Array("u_bones[0]", bones, 16);
                 m.Draw();
@@ -3127,6 +3354,39 @@ private:
                 [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds) {
                     drawSkinnedFast(m, M, bones, tex, tint, ds, 0.0f);
                 });
+            if (StoryModeNow()) {
+                story.RenderAll(monsterBank, passFrustum, simNow, day, false,
+                    [&](const Mat4& M, const Vec4& col, bool additive) {
+                        if (skinnedBound) { skinnedBound = false; boundObjTex = 0xFFFFFFFFu; }
+                        glEnable(GL_BLEND);
+                        glBlendFunc(GL_SRC_ALPHA, additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+                        glUseProgram(shaders.unlit.prog);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, textures.white);
+                        shaders.unlit.SetI1("u_tex", 0);
+                        shaders.unlit.SetM4("u_mvp", passVP * M);
+                        shaders.unlit.SetV4("u_tint", col);
+                        objMeshes.unitCube.Draw();
+                        glDisable(GL_BLEND);
+                    },
+                    [&](GLuint vao, GLsizei cnt, GLuint tex, const Mat4& M, const Mat4* bones, int boneCnt, const Vec4& tint, const Vec3& em) {
+                        if (!skinnedBound) { initSkinnedFrame(); skinnedBound = true; }
+                        glDisable(GL_CULL_FACE);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D, tex ? tex : textures.white);
+                        shaders.skinnedObj.SetF1("u_hasTex", tex ? 1.0f : 0.0f);
+                        shaders.skinnedObj.SetF1("u_alphaCut", 0.0f);
+                        shaders.skinnedObj.SetV4("u_tint", tint);
+                        shaders.skinnedObj.SetV3("u_emissive", em);
+                        shaders.skinnedObj.SetM4("u_model", M);
+                        shaders.skinnedObj.SetM4Array("u_bones[0]", bones, std::min(46, std::max(1, boneCnt)));
+                        glBindVertexArray(vao);
+                        glDrawElements(GL_TRIANGLES, cnt, GL_UNSIGNED_INT, nullptr);
+                        glBindVertexArray(0);
+                        glEnable(GL_CULL_FACE);
+                    });
+                shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
+            }
             ensureObjProg();
 
             for (const auto& p : world.placed) {

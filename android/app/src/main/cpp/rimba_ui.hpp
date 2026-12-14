@@ -27,6 +27,9 @@ struct UIEvents {
     std::function<void()> onSave;
     std::function<void()> onSaveSettings;
     std::function<void()> onRespawn;
+    std::function<void()> onRetryDay;
+    std::function<void()> onNewGame;
+    std::function<void()> onSkipCinematic;
     std::function<void()> onQuit;
     std::function<void(int tag, const std::string& title, const std::string& init)> onPromptText;
     std::function<void()> onActionDown;
@@ -111,10 +114,25 @@ struct FontAtlas {
 class RimbaUI {
 public:
     enum HudWidget { HW_JOY = 0, HW_ACT, HW_JMP, HW_RUN, HW_SIT, HW_SNK, HW_HAND, HW_HB, HW_BARS, HW_COUNT };
-    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Credits, Playing, Pause, Bag, Death, HudEdit, Map };
+    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Credits, Playing, Pause, Bag, Death, HudEdit, Map, VictoryEnding };
     Screen screen = Screen::MainMenu;
     Screen returnFromSub = Screen::MainMenu;
     int selHudIdx = 0;
+
+    struct StoryHUDInfo {
+        bool storyActive = true;
+        bool dangerNight = false;
+        int day = 1;
+        bool bossActive = false;
+        float bossHp = 0, bossMaxHp = 1;
+        int bossPhase = 1;
+        bool cinematicActive = false;
+        bool canSkipCine = false;
+        std::string cineTitle, cineSub;
+        float waveBannerT = 0.0f;
+        std::string waveTitle, waveSub;
+        float endingFade = 0.0f;
+    };
 
     // Web-proportioned virtual space (~440p landscape mobile CSS scale)
     float virtW = 780.0f, virtH = 440.0f, uiScale = 1.0f;
@@ -474,7 +492,8 @@ public:
                 const Inventory& inv, const Boats& boats, const FishingSystem& fishing,
                 float gameT, int day, const std::string& wxWord, bool hasWorldContinue,
                 const std::string& curWorldName, const World& world, const Vec2& bedSpawn, bool hasBed,
-                const std::vector<WeatherSystem::ScreenDrop>* screenDrops = nullptr) {
+                const std::vector<WeatherSystem::ScreenDrop>* screenDrops = nullptr,
+                const StoryHUDInfo* storyHud = nullptr) {
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -511,7 +530,11 @@ public:
         hitboxes.clear();
 
         if (screen == Screen::Playing || screen == Screen::Pause || screen == Screen::Bag || screen == Screen::Death || screen == Screen::HudEdit || screen == Screen::Map) {
-            RenderHUD(sh, tx, ps, S, inv, boats, fishing, gameT, day, wxWord, screen == Screen::HudEdit);
+            if (!(storyHud && storyHud->cinematicActive && screen == Screen::Playing)) {
+                RenderHUD(sh, tx, ps, S, inv, boats, fishing, gameT, day, wxWord, screen == Screen::HudEdit, storyHud);
+            } else {
+                RenderStoryOverlay(sh, tx, *storyHud);
+            }
         }
         if (screen != Screen::Playing || cfmOpen) hitboxes.clear();
 
@@ -523,9 +546,14 @@ public:
         else if (screen == Screen::Credits) RenderCredits(sh, tx);
         else if (screen == Screen::Pause) RenderPause(sh, tx, curWorldName);
         else if (screen == Screen::Bag) RenderBagModal(sh, tx, inv, ps);
-        else if (screen == Screen::Death) RenderDeath(sh, tx, ps.gender);
+        else if (screen == Screen::Death) RenderDeath(sh, tx, day, storyHud ? storyHud->storyActive : false);
         else if (screen == Screen::HudEdit) RenderHudEditor(sh, tx, S);
         else if (screen == Screen::Map) RenderMap(sh, tx, ps, world, bedSpawn, hasBed);
+        else if (screen == Screen::VictoryEnding) RenderVictoryEnding(sh, tx);
+
+        if (storyHud && storyHud->endingFade > 0.01f && screen == Screen::Playing) {
+            DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0, 0, 0, Clamp01(storyHud->endingFade)});
+        }
 
         if (cfmOpen) RenderConfirm(sh, tx);
         if (introCurtainAlpha > 0.005f && tx.white) {
@@ -788,7 +816,8 @@ private:
 
     void RenderHUD(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps, const SettingsData& S,
                    const Inventory& inv, const Boats& boats, const FishingSystem& fishing,
-                   float gameT, int day, const std::string& wxWord, bool hudPreview = false) {
+                   float gameT, int day, const std::string& wxWord, bool hudPreview = false,
+                   const StoryHUDInfo* storyHud = nullptr) {
         Vec4 glassBg = CGSlate();
         Vec4 goldBd  = CGGold();
 
@@ -843,16 +872,24 @@ private:
             if (ow > 1.0f) DrawRect(sh, tx.rounded, bx + 26.0f, nextSubY + 5.0f, ow, 11.0f, ps.o2 < 25.0f ? CRed() : CGAqua());
         }
 
-        // 2. Top-Center Floating Telemetry & Time Strip
+        // 2. Top-Center Floating Telemetry & Story Day/Phase Strip
         auto* pS = editSettingsPtr;
+        bool isStory = storyHud && storyHud->storyActive;
+        bool isDanger = isStory && storyHud->dangerNight;
         if (S.clk) {
             float hr = std::fmod(gameT * 24.0f + 6.0f, 24.0f);
             int hh = int(hr), mm = std::min(59, int((hr - hh) * 60.0f));
-            char cbuf[96];
-            std::snprintf(cbuf, sizeof(cbuf), "HARI %d · %02d:%02d · %s", day, hh, mm, wxWord.c_str());
-            float cw = 216.0f, cx = (virtW - cw) * 0.5f, cy = safeT + 8.0f;
-            DrawRect(sh, tx.genshinPill, cx, cy, cw, 26.0f, {1,1,1,1});
-            DrawText(sh, tx, cbuf, cx + cw * 0.5f - 10.0f, cy + 5.5f, 11.5f, CCream(), 1);
+            char cbuf[112];
+            if (isStory) {
+                std::snprintf(cbuf, sizeof(cbuf), "DAY %02d/77 · %02d:%02d · %s",
+                              std::max(1, std::min(77, day)), hh, mm, isDanger ? "MALAM BAHAYA" : "SIANG AMAN");
+            } else {
+                std::snprintf(cbuf, sizeof(cbuf), "HARI %d · %02d:%02d · %s", day, hh, mm, wxWord.c_str());
+            }
+            float cw = isStory ? 248.0f : 216.0f, cx = (virtW - cw) * 0.5f, cy = safeT + 8.0f;
+            DrawRect(sh, tx.genshinPill, cx, cy, cw, 26.0f, isDanger ? Vec4{1.0f, 0.72f, 0.72f, 1.0f} : Vec4{1, 1, 1, 1});
+            DrawText(sh, tx, cbuf, cx + cw * 0.5f - 10.0f, cy + 5.5f, 11.2f,
+                     isDanger ? HexColor(0xffb4b4) : (isStory ? HexColor(0xdcf8d0) : CCream()), 1);
             DrawBtn(sh, tx, cx + cw - 24.0f, cy + 2.0f, 22.0f, 22.0f, "-", {0.10f,0.13f,0.20f,0.85f}, CGGold(), 13.0f, [&, pS]() {
                 if (pS) { pS->clk = false; ev.onSaveSettings(); }
             });
@@ -864,9 +901,28 @@ private:
             if (S.fps) DrawText(sh, tx, std::to_string(fpsDisplay) + " FPS", virtW * 0.5f, safeT + 35.0f, 10.5f, CGGold(), 1);
         }
 
+        // Story Danger Warning / Queen Boss Bar / Wave Transition Banner
+        if (storyHud && storyHud->bossActive && !hudPreview) {
+            float bw = 310.0f, bx0 = (virtW - bw) * 0.5f, by0 = safeT + 42.0f;
+            DrawBox(sh, tx, bx0, by0, bw, 28.0f, {0.12f, 0.02f, 0.04f, 0.88f}, {0.95f, 0.25f, 0.30f, 1.0f});
+            float r = Clamp01(storyHud->bossHp / std::max(1.0f, storyHud->bossMaxHp));
+            if (r > 0.005f) DrawRect(sh, tx.rounded, bx0 + 4.0f, by0 + 16.0f, (bw - 8.0f) * r, 8.0f, {0.92f, 0.14f, 0.22f, 1.0f});
+            char bt[64];
+            std::snprintf(bt, sizeof(bt), "THE QUEEN · FASE %d  (%d/%d)", storyHud->bossPhase, int(std::ceil(storyHud->bossHp)), int(storyHud->bossMaxHp));
+            DrawText(sh, tx, bt, virtW * 0.5f, by0 + 2.5f, 10.5f, CGold(), 1);
+        }
+        if (storyHud && storyHud->waveBannerT > 0.01f && !hudPreview) {
+            float ba = Clamp01(std::min(storyHud->waveBannerT * 1.4f, 1.0f));
+            float bw = 350.0f, bx0 = (virtW - bw) * 0.5f, by0 = safeT + (storyHud->bossActive ? 78.0f : 56.0f);
+            DrawBox(sh, tx, bx0, by0, bw, 46.0f, {0.06f, 0.08f, 0.14f, 0.82f * ba}, {0.92f, 0.78f, 0.42f, ba});
+            DrawText(sh, tx, storyHud->waveTitle, virtW * 0.5f, by0 + 6.0f, 14.0f, {0.95f, 0.84f, 0.48f, ba}, 1);
+            DrawText(sh, tx, storyHud->waveSub,   virtW * 0.5f, by0 + 26.0f, 10.5f, {0.92f, 0.94f, 0.98f, ba}, 1);
+        }
+
         // Feed toast cleanly below top strip
         if (feedTimer > 0.0f && !feedMsg.empty() && !hudPreview) {
-            DrawText(sh, tx, feedMsg, virtW * 0.5f, safeT + 50.0f, 14.0f, CGGold(), 1);
+            float fy = (storyHud && storyHud->waveBannerT > 0.01f) ? (safeT + 112.0f) : (safeT + 50.0f);
+            DrawText(sh, tx, feedMsg, virtW * 0.5f, fy, 14.0f, CGGold(), 1);
         }
 
         // 3. Top-Right Genshin Impact Circular Navigation Medallions (Map, 1P, Bag, Craft, Pause)
@@ -1190,10 +1246,13 @@ private:
         DrawBtn(sh, tx, x + 195, y + 87, 285, 29, nwPlayer, CPanel(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
 
         DrawText(sh, tx, "Mode Permainan:", x + 20, y + 128, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 122, 138, 29, "Survival", nwMode == 0 ? CGreen() : CPanel(), CCream(), 12.5f, [&]() { nwMode = 0; });
-        DrawBtn(sh, tx, x + 342, y + 122, 138, 29, "Kreatif (Kebal)", nwMode == 1 ? CGold() : CPanel(), CCream(), 12.0f, [&]() { nwMode = 1; });
-        DrawText(sh, tx, nwMode == 1 ? "Kebal serangan/lapar & bebas ambil semua item!" : "Bertahan hidup, kumpulkan bahan, lawan bahaya malam.",
-                 x + 195, y + 156, 10.5f, nwMode == 1 ? CGold() : HexColor(0xbcd6ef));
+        DrawBtn(sh, tx, x + 195, y + 122, 95, 29, "Story 77H", nwMode == 0 ? CGreen() : CPanel(), CCream(), 11.8f, [&]() { nwMode = 0; });
+        DrawBtn(sh, tx, x + 295, y + 122, 85, 29, "Klasik", nwMode == 2 ? CGAqua() : CPanel(), CCream(), 11.8f, [&]() { nwMode = 2; });
+        DrawBtn(sh, tx, x + 385, y + 122, 95, 29, "Kreatif", nwMode == 1 ? CGold() : CPanel(), CCream(), 11.8f, [&]() { nwMode = 1; });
+        DrawText(sh, tx, nwMode == 1 ? "Kebal serangan/lapar & bebas ambil semua item!"
+                       : (nwMode == 2 ? "Survival bebas tanpa progres cerita 77 hari."
+                                      : "Story 77 Hari: Siang aman, malam monster berevolusi, Boss Day 77!"),
+                 x + 195, y + 156, 10.2f, nwMode == 1 ? CGold() : HexColor(0xbcd6ef));
 
         DrawText(sh, tx, "Kesulitan:", x + 20, y + 181, 13.5f, CCream());
         const char* diffs[3] = {"Mudah", "Normal", "Sulit"};
@@ -1263,7 +1322,8 @@ private:
                 if (ry + 58 > bodyY && ry < bodyY + bodyH) {
                     DrawText(sh, tx, it.name, x + 22, ry + 6, 15.0f, CGold());
                     char sub[80];
-                    std::snprintf(sub, sizeof(sub), "Hari %d · %s · %s · %s", it.day, it.mode == 1 ? "Kreatif" : "Survival",
+                    const char* mLabel = (it.mode == 1) ? "Kreatif" : (it.mode == 2 ? "Survival Klasik" : "Story 77H");
+                    std::snprintf(sub, sizeof(sub), "Hari %d · %s · %s · %s", it.day, mLabel,
                                   diffs[Clamp(float(it.diff), 0, 2) > 1.5f ? 2 : Clamp(float(it.diff), 0, 2) > 0.5f ? 1 : 0], it.playerName.c_str());
                     DrawText(sh, tx, sub, x + 22, ry + 30, 12.2f, {0.82f, 0.92f, 1.0f, 0.92f});
                     std::string id = it.id, nm = it.name;
@@ -1442,7 +1502,13 @@ private:
             "· CubesAndPortals — Suara Zombie, Petir, Air & Musik (Lisensi MIT)",
             "· Luanti minetest_game & t-affeldt/regional_weather (CC BY-SA / CC0)",
             "· x_bows & hbhunger contributors — Panah & Makan (Open-Source)",
-            "· Wikimedia Commons — Cruise Ship Albatros Ship Horn (CC0 Public Domain)"
+            "· Wikimedia Commons — Cruise Ship Albatros Ship Horn (CC0 Public Domain)",
+            "",
+            "— STORY 77 DAYS: MODEL 3D & AUDIO OPEN-SOURCE —",
+            "· Quaternius — Monster, Knight, Demon, Dungeon Arch/Bars (CC0 1.0)",
+            "· Khovax Project — Frostfire Hound, Tolvakkor, Kalvrakkor, Gate (Unlicense)",
+            "· Gigantic Burger — AW101 Helicopter (CC-BY 4.0, skfb.ly/6XBwS)",
+            "· OpenGameArt (Wolfgang_, aquinn, trazzz123, rubberduck) — Audio CC0 1.0"
         };
         float bodyY = y + 52, bodyH = h - 102;
         BeginScroll(x + 12, bodyY, w - 24, bodyH);
@@ -2115,13 +2181,60 @@ private:
         }
     }
 
-    void RenderDeath(const ShaderBank& sh, const TextureBank& tx, int = 0) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.16f, 0.02f, 0.04f, 0.76f});
-        float w = 360, h = 210, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawText(sh, tx, "MAN KEHABISAN NYAWA!", virtW * 0.5f, y + 32, 19, CRed(), 1);
-        DrawText(sh, tx, "Kamu pingsan di alam liar.", virtW * 0.5f, y + 76, 14, CCream(), 1);
-        DrawBtn(sh, tx, x + 70, y + 136, 220, 44, "Bangun Kembali", CGold(), CCream(), 16, [&]() {
-            screen = Screen::Playing; if (ev.onRespawn) ev.onRespawn();
+    void RenderStoryOverlay(const ShaderBank& sh, const TextureBank& tx, const StoryHUDInfo& st) {
+        // Cinema letterbox bars top & bottom
+        float barH = 44.0f;
+        DrawRect(sh, tx.white, 0, 0, virtW, barH, {0.0f, 0.0f, 0.0f, 0.94f});
+        DrawRect(sh, tx.white, 0, virtH - barH, virtW, barH, {0.0f, 0.0f, 0.0f, 0.94f});
+        DrawText(sh, tx, st.cineTitle, virtW * 0.5f, 12.0f, 15.0f, CGGold(), 1);
+        DrawText(sh, tx, st.cineSub,   virtW * 0.5f, virtH - 31.0f, 13.0f, CCream(), 1);
+        if (st.canSkipCine) {
+            DrawBtn(sh, tx, virtW - safeR - 98.0f, virtH - barH - 36.0f, 84.0f, 28.0f, "Lewati >>",
+                    {0.08f, 0.10f, 0.16f, 0.78f}, CGGold(), 12.0f, [&]() { if (ev.onSkipCinematic) ev.onSkipCinematic(); });
+        }
+    }
+
+    void RenderDeath(const ShaderBank& sh, const TextureBank& tx, int day = 1, bool storyMode = true) {
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.14f, 0.02f, 0.04f, 0.82f});
+        float w = 420.0f, h = 236.0f, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        DrawBox(sh, tx, x, y, w, h, {0.08f, 0.03f, 0.04f, 0.92f}, {0.92f, 0.25f, 0.28f, 0.90f});
+        DrawText(sh, tx, storyMode ? ("KAMU GUGUR DI HARI KE-" + std::to_string(day)) : "KAMU KEHABISAN NYAWA!", virtW * 0.5f, y + 30.0f, 18.5f, CRed(), 1);
+        DrawText(sh, tx, storyMode ? "Pilih mengulang hari terakhir atau mulai petualangan baru:" : "Kamu pingsan di alam liar.",
+                 virtW * 0.5f, y + 72.0f, 12.8f, CCream(), 1);
+        if (storyMode) {
+            DrawBtn(sh, tx, x + 26.0f, y + 132.0f, 174.0f, 46.0f, "RETRY DAY", CGold(), CCream(), 15.0f, [&]() {
+                screen = Screen::Playing;
+                if (ev.onRetryDay) ev.onRetryDay(); else if (ev.onRespawn) ev.onRespawn();
+            });
+            DrawBtn(sh, tx, x + 220.0f, y + 132.0f, 174.0f, 46.0f, "NEW GAME", CRed(), CCream(), 15.0f, [&]() {
+                AskConfirm("Mulai ulang Story Mode dari Day 1?", [&]() {
+                    screen = Screen::Playing;
+                    if (ev.onNewGame) ev.onNewGame();
+                });
+            });
+            DrawText(sh, tx, "Retry Day menjaga semua progres sebelum hari ini", virtW * 0.5f, y + 194.0f, 10.5f, HexColor(0xd2c0a0), 1);
+        } else {
+            DrawBtn(sh, tx, x + 100.0f, y + 138.0f, 220.0f, 44.0f, "Bangun Kembali", CGold(), CCream(), 16.0f, [&]() {
+                screen = Screen::Playing; if (ev.onRespawn) ev.onRespawn();
+            });
+        }
+    }
+
+    void RenderVictoryEnding(const ShaderBank& sh, const TextureBank& tx) {
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.01f, 0.01f, 0.02f, 0.99f});
+        float cy = virtH * 0.5f;
+        DrawText(sh, tx, "LOSTBOY",                 virtW * 0.5f, cy - 92.0f, 34.0f, CGGold(), 1);
+        DrawText(sh, tx, "77 DAYS SURVIVED",        virtW * 0.5f, cy - 30.0f, 22.0f, CCream(), 1);
+        DrawText(sh, tx, "YOU ARE FINALLY GOING HOME.", virtW * 0.5f, cy + 16.0f, 16.5f, HexColor(0x98e6b4), 1);
+
+        DrawBtn(sh, tx, virtW * 0.5f - 210.0f, cy + 84.0f, 196.0f, 42.0f, "Menu Utama", CGold(), CCream(), 14.5f, [&]() {
+            if (ev.onSave) ev.onSave();
+            screen = Screen::MainMenu;
+            if (ev.onBackToMenu) ev.onBackToMenu();
+        });
+        DrawBtn(sh, tx, virtW * 0.5f + 14.0f, cy + 84.0f, 196.0f, 42.0f, "Main Lagi (Hari 1)", CPanel(), CCream(), 14.0f, [&]() {
+            screen = Screen::Playing;
+            if (ev.onNewGame) ev.onNewGame();
         });
     }
 

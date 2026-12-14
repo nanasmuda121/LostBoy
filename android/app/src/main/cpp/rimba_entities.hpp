@@ -489,7 +489,7 @@ public:
         }
     }
 
-    void SpawnAround(const PlayerState& ps, const World& world, float dayLight) {
+    void SpawnAround(const PlayerState& ps, const World& world, float dayLight, bool storySafeDay = false) {
         int animalCnt = 0, zombieCnt = 0;
         for (const auto& e : list) {
             if (e.type == EntityType::Zombie) zombieCnt++;
@@ -517,7 +517,7 @@ public:
             }
         }
 
-        bool nightNow = dayLight < 0.56f;
+        bool nightNow = dayLight < 0.44f && !storySafeDay;
         if (nightNow && zombieCnt < 4) {
             for (int tries = 0; tries < 5; ++tries) {
                 float ang = rng.Next() * kTau;
@@ -855,11 +855,11 @@ public:
         return false;
     }
 
-    int Step(float dt, PlayerState& ps, World& world, float dayLight, float rainK, bool busy, int difficulty, RimbaAudio& audio, float waveTime = 0.0f) {
+    int Step(float dt, PlayerState& ps, World& world, float dayLight, float rainK, bool busy, int difficulty, RimbaAudio& audio, float waveTime = 0.0f, bool storySafeDay = false) {
         spawnTimer -= dt;
         if (spawnTimer <= 0.0f) {
             spawnTimer = 2.4f;
-            SpawnAround(ps, world, dayLight);
+            SpawnAround(ps, world, dayLight, storySafeDay);
         }
 
         int playerHurtDmg = 0;
@@ -949,21 +949,31 @@ public:
 
             if (e.type == EntityType::Zombie) {
                 bool brightSun = (dayLight > 0.72f && rainK < 0.45f);
-                e.burning = brightSun && !world.IsInSunlightShade(e.x, e.z);
-                if (e.burning) {
-                    e.hp -= 5.8f * dt;
+                if (storySafeDay) {
+                    e.burning = true;
+                    e.hp -= 28.0f * dt;
                     if (e.hp <= 0.0f) {
                         std::string dummy;
-                        audio.Play3D("zombie_die", pd, 30.0f, 0.88f);
                         KillWithRagdoll(e, std::sin(e.ry), std::cos(e.ry), world, audio, dummy, false);
                         continue;
+                    }
+                } else {
+                    e.burning = brightSun && !world.IsInSunlightShade(e.x, e.z);
+                    if (e.burning) {
+                        e.hp -= 5.8f * dt;
+                        if (e.hp <= 0.0f) {
+                            std::string dummy;
+                            audio.Play3D("zombie_die", pd, 30.0f, 0.88f);
+                            KillWithRagdoll(e, std::sin(e.ry), std::cos(e.ry), world, audio, dummy, false);
+                            continue;
+                        }
                     }
                 }
                 float aggroR = 16.0f * sneakFactor;
                 if (e.angry) aggroR = 22.0f;
                 bool playerTarget = (pd < aggroR && ps.hp > 0 && !ps.sl && !ps.creative);
                 float shX = 0.0f, shZ = 0.0f;
-                bool seekShade = e.burning && !(playerTarget && pd < 5.5f) && world.FindNearestShade(e.x, e.z, 26.0f, shX, shZ);
+                bool seekShade = !storySafeDay && e.burning && !(playerTarget && pd < 5.5f) && world.FindNearestShade(e.x, e.z, 26.0f, shX, shZ);
                 if (seekShade) {
                     e.angry = false;
                     e.wanderYaw = std::atan2(shX - e.x, shZ - e.z);

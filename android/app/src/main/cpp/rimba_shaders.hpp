@@ -148,9 +148,9 @@ layout(location=0) in vec3 a_pos;
 layout(location=4) in vec4 a_joints;
 layout(location=5) in vec4 a_weights;
 uniform mat4 u_mvp;
-uniform mat4 u_bones[16];
+uniform mat4 u_bones[46];
 void main() {
-    ivec4 j = ivec4(a_joints + 0.5);
+    ivec4 j = clamp(ivec4(a_joints + 0.5), ivec4(0), ivec4(45));
     mat4 sk = u_bones[j.x] * a_weights.x
             + u_bones[j.y] * a_weights.y
             + u_bones[j.z] * a_weights.z
@@ -437,7 +437,7 @@ uniform mat4 u_model;
 uniform mat4 u_vp;
 uniform mat4 u_lightVP;
 uniform vec3 u_camPos;
-uniform mat4 u_bones[16];
+uniform mat4 u_bones[46];
 
 out vec3 v_wp;
 out vec3 v_nrm;
@@ -447,7 +447,7 @@ out vec3 v_shCoord;
 out float v_dist;
 
 void main() {
-    ivec4 j = ivec4(a_joints + 0.5);
+    ivec4 j = clamp(ivec4(a_joints + 0.5), ivec4(0), ivec4(45));
     mat4 sk = u_bones[j.x] * a_weights.x
             + u_bones[j.y] * a_weights.y
             + u_bones[j.z] * a_weights.z

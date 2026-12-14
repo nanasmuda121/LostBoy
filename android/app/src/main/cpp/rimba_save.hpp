@@ -40,6 +40,8 @@ struct WorldSave {
     float bdX = 0, bdZ = 0;
     float st = 100, tp = 36.6f, wet = 0;
     float wx[5]{};
+    uint32_t storyFlags = 0;
+    float nestX = 0, nestZ = 0, prisonX = 0, prisonZ = 0;
     Slot inv[Inventory::Size];
     Slot armor[4];
     std::vector<std::string> removed;
@@ -211,15 +213,16 @@ inline void SaveIndex(const std::vector<WorldEntry>& list) {
     WriteText(BaseDir() + "/lb_worlds.dat", out);
 }
 
-inline bool SaveWorld(const std::string& id, const WorldSave& d) {
+inline bool SaveWorldToPath(const std::string& path, const WorldSave& d) {
     std::string out;
     char buf[512];
     std::snprintf(buf, sizeof(buf),
         "seed=%u\np=%.3f,%.3f,%.2f,%.2f,%.2f\nT=%.5f\nday=%d\nhd=%d\ndiff=%d\ndc=%d\nwc=%d\ngender=%d\nmode=%d\n"
-        "sp=%.3f,%.3f\nbed=%d,%.3f,%.3f\nq=%.2f,%.2f,%.3f\nwx=%.4f,%.4f,%.4f,%.4f,%.4f\n",
+        "sp=%.3f,%.3f\nbed=%d,%.3f,%.3f\nq=%.2f,%.2f,%.3f\nwx=%.4f,%.4f,%.4f,%.4f,%.4f\nstf=%u\nlm=%.3f,%.3f,%.3f,%.3f\n",
         d.seed, d.px, d.pz, d.hp, d.hu, d.th, d.T, d.day, d.hd, d.diff, d.dc, d.wc, d.gender, d.mode,
         d.spX, d.spZ, d.hasBed ? 1 : 0, d.bdX, d.bdZ, d.st, d.tp, d.wet,
-        d.wx[0], d.wx[1], d.wx[2], d.wx[3], d.wx[4]);
+        d.wx[0], d.wx[1], d.wx[2], d.wx[3], d.wx[4],
+        d.storyFlags, d.nestX, d.nestZ, d.prisonX, d.prisonZ);
     out += buf;
     out += "n=" + CleanPipe(d.playerName) + "\n";
     for (int i = 0; i < Inventory::Size; ++i) {
@@ -241,11 +244,11 @@ inline bool SaveWorld(const std::string& id, const WorldSave& d) {
         std::snprintf(buf, sizeof(buf), "dr=%s,%d,%.3f,%.3f\n", dr.id.c_str(), dr.n, dr.x, dr.z);
         out += buf;
     }
-    return WriteText(BaseDir() + "/lb_w_" + id + ".dat", out);
+    return WriteText(path, out);
 }
 
-inline bool LoadWorld(const std::string& id, WorldSave& d) {
-    std::string txt = ReadText(BaseDir() + "/lb_w_" + id + ".dat");
+inline bool LoadWorldFromPath(const std::string& path, WorldSave& d) {
+    std::string txt = ReadText(path);
     if (txt.empty()) return false;
     d = WorldSave{};
     size_t pos = 0;
@@ -266,7 +269,9 @@ inline bool LoadWorld(const std::string& id, WorldSave& d) {
         else if (k == "dc") d.dc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "wc") d.wc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "gender") d.gender = 0;
-        else if (k == "mode") d.mode = std::max(0, std::min(1, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
+        else if (k == "mode") d.mode = std::max(0, std::min(2, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
+        else if (k == "stf") d.storyFlags = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 10));
+        else if (k == "lm") std::sscanf(v.c_str(), "%f,%f,%f,%f", &d.nestX, &d.nestZ, &d.prisonX, &d.prisonZ);
         else if (k == "n") d.playerName = v;
         else if (k == "sp") std::sscanf(v.c_str(), "%f,%f", &d.spX, &d.spZ);
         else if (k == "bed") { int b = 0; std::sscanf(v.c_str(), "%d,%f,%f", &b, &d.bdX, &d.bdZ); d.hasBed = (b != 0); }
@@ -306,8 +311,29 @@ inline bool LoadWorld(const std::string& id, WorldSave& d) {
     return true;
 }
 
+inline bool SaveWorld(const std::string& id, const WorldSave& d) {
+    return SaveWorldToPath(BaseDir() + "/lb_w_" + id + ".dat", d);
+}
+
+inline bool LoadWorld(const std::string& id, WorldSave& d) {
+    return LoadWorldFromPath(BaseDir() + "/lb_w_" + id + ".dat", d);
+}
+
+inline bool SaveDaySnapshot(const std::string& id, const WorldSave& d) {
+    return SaveWorldToPath(BaseDir() + "/lb_w_" + id + "_day.dat", d);
+}
+
+inline bool LoadDaySnapshot(const std::string& id, WorldSave& d) {
+    return LoadWorldFromPath(BaseDir() + "/lb_w_" + id + "_day.dat", d);
+}
+
+inline void ClearDaySnapshot(const std::string& id) {
+    std::remove((BaseDir() + "/lb_w_" + id + "_day.dat").c_str());
+}
+
 inline void DeleteWorld(const std::string& id) {
     std::remove((BaseDir() + "/lb_w_" + id + ".dat").c_str());
+    std::remove((BaseDir() + "/lb_w_" + id + "_day.dat").c_str());
     auto list = LoadIndex();
     list.erase(std::remove_if(list.begin(), list.end(), [&](const WorldEntry& w) { return w.id == id; }), list.end());
     SaveIndex(list);
