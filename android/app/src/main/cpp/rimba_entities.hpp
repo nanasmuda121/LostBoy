@@ -77,12 +77,14 @@ struct WorldEntity {
     // Articulated death ragdoll (Verlet nodes + rigid core truss + flailing limbs)
     bool dead = false;
     float deadTimer = 0.0f;
+    uint8_t variant = 0;
     Vec3 rdPos[16]{};
     Vec3 rdPrev[16]{};
     RagdollLink rdLinks[28]{};
     int rdNodeCount = 0;
     int rdLinkCount = 0;
     Vec3 rdTorsoRestOff{}; // Offset from quad/bird core center to entity root origin
+    Vec3 rdRefDir[6]{};    // Initial direction vectors at rest so death transition has zero snap/fold
 
     // Independent UAL2 animation player for custom rigged Zombies
     AnimPlayer anim;
@@ -91,6 +93,7 @@ struct WorldEntity {
 class EntityManager {
 public:
     EntityMeshSet meshes[5]{};
+    std::vector<EntityMeshSet> zombieExtras;
     std::vector<GLuint> customTexPool;
     const AnimBank* animBankPtr = nullptr;
     std::vector<WorldEntity> list;
@@ -121,6 +124,8 @@ public:
 
         for (GLuint t : customTexPool) if (t) glDeleteTextures(1, &t);
         customTexPool.clear();
+        for (auto& zv : zombieExtras) zv.Destroy();
+        zombieExtras.clear();
 
         for (uint32_t ti = 0; ti < numTex; ++ti) {
             uint16_t nlen = 0, w = 0, h = 0;
@@ -161,12 +166,22 @@ public:
             if (ni && !readBytes(idx.data(), size_t(ni) * sizeof(uint32_t))) return false;
 
             int etIdx = -1;
+            bool isZombieExtra = false;
             if (mname == "zombie") etIdx = int(EntityType::Zombie);
+            else if (mname.rfind("zombie_", 0) == 0) isZombieExtra = true;
             else if (mname == "cow") etIdx = int(EntityType::Cow);
             else if (mname == "chicken") etIdx = int(EntityType::Chicken);
             else if (mname == "horse") etIdx = int(EntityType::Horse);
 
-            if (etIdx >= 0 && ni > 0) {
+            if (isZombieExtra && ni > 0) {
+                EntityMeshSet em;
+                em.skinnedMesh.Upload(verts.data(), verts.size(), idx.data(), idx.size());
+                em.customTex = (texIdx >= 0 && texIdx < int(customTexPool.size())) ? customTexPool[texIdx] : 0;
+                em.pivs = std::move(pv);
+                em.doubleSided = (dsFlag != 0);
+                em.hasCustom = true;
+                zombieExtras.push_back(std::move(em));
+            } else if (etIdx >= 0 && ni > 0) {
                 EntityMeshSet& em = meshes[etIdx];
                 em.skinnedMesh.Upload(verts.data(), verts.size(), idx.data(), idx.size());
                 em.customTex = (texIdx >= 0 && texIdx < int(customTexPool.size())) ? customTexPool[texIdx] : 0;
@@ -180,8 +195,18 @@ public:
 
     void DestroyGL() {
         for (int i = 0; i < 5; ++i) meshes[i].Destroy();
+        for (auto& zv : zombieExtras) zv.Destroy();
+        zombieExtras.clear();
         for (GLuint t : customTexPool) if (t) glDeleteTextures(1, &t);
         customTexPool.clear();
+    }
+
+    const EntityMeshSet& MeshFor(const WorldEntity& e) const {
+        if (e.type == EntityType::Zombie && !zombieExtras.empty()) {
+            uint32_t idx = uint32_t(e.variant) % uint32_t(1 + zombieExtras.size());
+            return (idx == 0) ? meshes[int(EntityType::Zombie)] : zombieExtras[idx - 1];
+        }
+        return meshes[int(e.type)];
     }
 
     void Reset() {
@@ -519,7 +544,10 @@ public:
         e.soundCd = 1.8f + rng.Next() * 7.0f;
         e.hoofAccum = 0.0f;
         e.anim.Reset();
-        if (t == EntityType::Zombie) e.anim.cur = "Zombie_Idle_Loop";
+        if (t == EntityType::Zombie) {
+            e.anim.cur = "Zombie_Idle_Loop";
+            e.variant = zombieExtras.empty() ? 0 : uint8_t(rng.RangeInt(0, 1 + int(zombieExtras.size())));
+        }
         switch (t) {
             case EntityType::Zombie:  e.hp = e.maxHp = 14.0f; e.radius = 0.48f; break;
             case EntityType::Sheep:   e.hp = e.maxHp = 12.0f; e.radius = 0.55f; break;
@@ -587,7 +615,7 @@ public:
         };
         Vec3 baseVel{e.vx + kbX * 3.8f, 1.8f, e.vz + kbZ * 3.8f};
         Vec3 topVel{e.vx + kbX * 5.8f + std::cos(e.ry) * spin, 2.8f, e.vz + kbZ * 5.8f - std::sin(e.ry) * spin};
-        const EntityMeshSet& m = meshes[int(e.type)];
+        const EntityMeshSet& m = MeshFor(e);
 
         if (e.type == EntityType::Zombie) {
             Vec3 restP[16] = {
@@ -637,47 +665,72 @@ public:
             };
             for (auto& pr : pairs) AddRagdollLink(e, pr[0], pr[1]);
         } else if (e.type == EntityType::Chicken) {
-            // Core tetrahedral frame: 0=rear, 1=front, 2=up, 3=right + 4=head, 5=wingL, 6=wingR, 7=footL, 8=footR
-            Vec3 loc[9] = {
-                {0,0.30f,-0.12f}, {0,0.30f,0.12f}, {0,0.46f,0}, {0.10f,0.30f,0},
-                {0,0.52f,0.18f}, {-0.22f,0.32f,0}, {0.22f,0.32f,0}, {-0.05f,0.03f,0}, {0.05f,0.03f,0}
+            // 5-node rigid octahedron core (0=rear, 1=front, 2=top, 3=left, 4=right) + single ball-joint head, wings & legs!
+            float by = (m.hasCustom && m.pivs.size() >= 6) ? m.pivs[0].y : 0.28f;
+            float tipBiasX = (rng.Next() < 0.5f ? -1.0f : 1.0f) * (1.2f + rng.Next() * 0.9f);
+            Vec3 sideVel = topVel + Vec3{std::cos(e.ry) * tipBiasX, 0.7f, -std::sin(e.ry) * tipBiasX};
+            Vec3 loc[10] = {
+                {0, by, -0.13f}, {0, by, 0.13f}, {0, by + 0.16f, 0}, {-0.09f, by, 0}, {0.09f, by, 0},
+                {0, 0.50f, 0.21f}, {-0.23f, by - 0.02f, 0}, {0.23f, by - 0.02f, 0}, {-0.045f, 0.03f, 0}, {0.045f, 0.03f, 0}
             };
-            e.rdTorsoRestOff = {0, 0.30f, 0};
-            for (int k = 0; k < 9; ++k) setNode(k, root.TransformPoint(loc[k]), k < 7 ? topVel : baseVel);
-            e.rdNodeCount = 9;
+            e.rdTorsoRestOff = {0, by, 0};
+            if (m.hasCustom && m.pivs.size() >= 6) {
+                e.rdRefDir[0] = (loc[5] - m.pivs[1]).Normalized();
+                e.rdRefDir[1] = (loc[6] - m.pivs[2]).Normalized();
+                e.rdRefDir[2] = (loc[7] - m.pivs[3]).Normalized();
+                e.rdRefDir[3] = (loc[8] - m.pivs[4]).Normalized();
+                e.rdRefDir[4] = (loc[9] - m.pivs[5]).Normalized();
+            }
+            for (int k = 0; k < 10; ++k) setNode(k, root.TransformPoint(loc[k]), k < 8 ? sideVel : baseVel);
+            e.rdNodeCount = 10;
             uint8_t pairs[][2] = {
-                {0,1},{0,2},{0,3},{1,2},{1,3},{2,3},
-                {1,4},{2,4}, {2,5},{0,5}, {2,6},{0,6}, {0,7},{1,7}, {0,8},{1,8}
+                {0,1},{0,2},{0,3},{0,4},{1,2},{1,3},{1,4},{2,3},{2,4},{3,4},
+                {1,5}, {3,6}, {4,7}, {3,8}, {4,9}
             };
             for (auto& pr : pairs) AddRagdollLink(e, pr[0], pr[1]);
         } else {
-            // Quadruped (Horse, Cow, Sheep): rigid 5-point torso frame + head + 4 hooves + tail
-            float bodyY = (e.type == EntityType::Sheep) ? 0.62f : (e.type == EntityType::Cow ? 0.88f : 0.96f);
-            float fz = (e.type == EntityType::Sheep) ? 0.34f : (e.type == EntityType::Cow ? 0.44f : 0.56f);
-            float bz = (e.type == EntityType::Sheep) ? -0.34f : (e.type == EntityType::Cow ? -0.76f : -0.60f);
-            float hw = (e.type == EntityType::Sheep) ? 0.20f : (e.type == EntityType::Cow ? 0.22f : 0.20f);
-            float headY = (e.type == EntityType::Sheep) ? 0.78f : (e.type == EntityType::Cow ? 1.05f : 1.24f);
-            float headZ = fz + 0.32f;
-            float tailZ = bz - 0.32f;
-            float tipBiasX = (rng.Next() < 0.5f ? -1.0f : 1.0f) * (1.8f + rng.Next() * 1.4f);
+            // Quadruped (Horse, Cow, Sheep): rigid 5-point torso box + floppy head, hooves & tail!
+            bool customQuad = (m.hasCustom && (e.type == EntityType::Cow || e.type == EntityType::Horse) && m.pivs.size() >= 7);
+            float bodyY = customQuad ? m.pivs[0].y : 0.62f;
+            float fz = customQuad ? m.pivs[2].z : 0.34f;
+            float bz = customQuad ? m.pivs[4].z : -0.34f;
+            float cz = 0.5f * (fz + bz);
+            float hw = customQuad ? std::abs(m.pivs[2].x) : 0.20f;
+            Vec3 headTip = (e.type == EntityType::Sheep) ? Vec3{0, 0.74f, 0.78f}
+                         : (e.type == EntityType::Cow)   ? Vec3{0, 1.20f, 1.02f}
+                                                         : Vec3{0, 1.38f, 0.94f};
+            Vec3 headNeck = customQuad ? m.pivs[1] : Vec3{0, 0.76f, 0.42f};
+            Vec3 tailTip = customQuad ? (m.pivs[6] + Vec3{0, -0.45f, -0.24f}) : Vec3{0, 0.37f, -0.66f};
+            float hoofBz = customQuad ? (bz - 0.10f) : bz;
+            float tipBiasX = (rng.Next() < 0.5f ? -1.0f : 1.0f) * (2.3f + rng.Next() * 1.4f);
             Vec3 sideTopVel = topVel + Vec3{std::cos(e.ry) * tipBiasX, 0.9f, -std::sin(e.ry) * tipBiasX};
             Vec3 loc[12] = {
-                {0, bodyY, bz}, {0, bodyY, fz}, {0, bodyY + 0.28f, (fz + bz) * 0.5f},
-                {-hw, bodyY, (fz + bz) * 0.5f}, {hw, bodyY, (fz + bz) * 0.5f},
-                {0, headY, (fz + headZ) * 0.5f}, {0, headY - 0.04f, headZ},
-                {-hw, 0.06f, fz}, {hw, 0.06f, fz}, {-hw, 0.06f, bz}, {hw, 0.06f, bz},
-                {0, bodyY - 0.25f, tailZ}
+                {0, bodyY, bz}, {0, bodyY, fz}, {0, bodyY + 0.30f, cz},
+                {-hw, bodyY, cz}, {hw, bodyY, cz},
+                headNeck, headTip,
+                {-hw, 0.05f, fz}, {hw, 0.05f, fz}, {-hw, 0.05f, hoofBz}, {hw, 0.05f, hoofBz},
+                tailTip
             };
-            e.rdTorsoRestOff = {0, bodyY, (fz + bz) * 0.5f};
+            e.rdTorsoRestOff = {0, bodyY, cz};
+            if (customQuad) {
+                e.rdRefDir[0] = (headTip - m.pivs[1]).Normalized();
+                for (int leg = 0; leg < 4; ++leg) e.rdRefDir[1 + leg] = (loc[7 + leg] - m.pivs[2 + leg]).Normalized();
+                e.rdRefDir[5] = (tailTip - m.pivs[6]).Normalized();
+            }
             for (int k = 0; k < 12; ++k) {
                 Vec3 iv = (k >= 2 && k <= 6) ? sideTopVel : baseVel;
+                if (k >= 7 && k <= 10) {
+                    float legSide = (k == 7 || k == 9) ? -1.0f : 1.0f;
+                    iv += Vec3{std::cos(e.ry) * legSide * 1.15f, 0.2f, -std::sin(e.ry) * legSide * 1.15f};
+                }
                 setNode(k, root.TransformPoint(loc[k]), iv);
             }
             e.rdNodeCount = 12;
+            // Rigid 5-point torso frame + single ball-joint head/tail + flexible leg hinges (no over-constrained box)
             uint8_t pairs[][2] = {
                 {0,1},{0,2},{0,3},{0,4},{1,2},{1,3},{1,4},{2,3},{2,4},{3,4},
                 {1,5},{2,5},{5,6},
-                {1,7},{3,7}, {1,8},{4,8}, {0,9},{3,9}, {0,10},{4,10},
+                {3,7},{1,7}, {4,8},{1,8}, {3,9},{0,9}, {4,10},{0,10},
                 {0,11}
             };
             for (auto& pr : pairs) AddRagdollLink(e, pr[0], pr[1]);
@@ -721,6 +774,14 @@ public:
                 if (world.BoatDeck(p.x, p.z) < -1e8f && gnd < wy) gnd = wy;
                 float minY = gnd + ((e.type == EntityType::Chicken) ? 0.04f : 0.07f);
                 if (p.y < minY) p.y = minY;
+            }
+            // Keep non-zombie core box (0=rear, 1=front, 2=top, 3=left, 4=right) from inverting inside-out on impact
+            if (e.type != EntityType::Zombie && e.rdNodeCount >= 5) {
+                Vec3 mid = (e.rdPos[0] + e.rdPos[1]) * 0.5f;
+                Vec3 upN = Cross(e.rdPos[1] - e.rdPos[0], e.rdPos[4] - e.rdPos[3]).Normalized();
+                Vec3 d2 = e.rdPos[2] - mid;
+                float proj = Dot(d2, upN);
+                if (proj < 0.05f) e.rdPos[2] += upN * (0.14f - proj);
             }
         }
         // Keep root pos centered over ragdoll body for frustum culling & drop alignment
@@ -1146,32 +1207,32 @@ private:
             } else if ((e.type == EntityType::Cow || e.type == EntityType::Horse) && m.pivs.size() >= 7) {
                 const Vec3* pv = m.pivs.data();
                 Vec3 coreC = (p[0] + p[1]) * 0.5f;
-                Quat qBody = Quat::FromAxes(p[4] - p[3], {0,1,0}, p[1] - p[0]);
-                Mat4 bMat = Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff - pv[0]), qBody, {1,1,1});
-                bones[0] = bMat * Mat4::Translate(-pv[0]);
+                Quat qBody = Quat::FromAxes(p[4] - p[3], p[2] - coreC, p[1] - p[0]);
+                Mat4 bMat = Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff), qBody, {1,1,1});
+                bones[0] = bMat;
                 Vec3 wP1 = bMat.TransformPoint(pv[1]);
-                bones[1] = Mat4::TRS(wP1, Quat::FromTo(qBody.Rotate({0, 0.1f, 1.0f}), p[6] - wP1) * qBody, {1,1,1}) * Mat4::Translate(-pv[1]);
+                bones[1] = Mat4::TRS(wP1, Quat::FromTo(qBody.Rotate(e.rdRefDir[0]), p[6] - wP1) * qBody, {1,1,1}) * Mat4::Translate(-pv[1]);
                 for (int leg = 0; leg < 4; ++leg) {
                     Vec3 ws = bMat.TransformPoint(pv[2 + leg]);
-                    Quat ql = Quat::FromTo(qBody.Rotate({0, -1, 0}), p[7 + leg] - ws) * qBody;
+                    Quat ql = Quat::FromTo(qBody.Rotate(e.rdRefDir[1 + leg]), p[7 + leg] - ws) * qBody;
                     bones[2 + leg] = Mat4::TRS(ws, ql, {1,1,1}) * Mat4::Translate(-pv[2 + leg]);
                 }
                 Vec3 wTail = bMat.TransformPoint(pv[6]);
-                bones[6] = Mat4::TRS(wTail, Quat::FromTo(qBody.Rotate({0, -1, -0.5f}), p[11] - wTail) * qBody, {1,1,1}) * Mat4::Translate(-pv[6]);
+                bones[6] = Mat4::TRS(wTail, Quat::FromTo(qBody.Rotate(e.rdRefDir[5]), p[11] - wTail) * qBody, {1,1,1}) * Mat4::Translate(-pv[6]);
             } else if (e.type == EntityType::Chicken && m.pivs.size() >= 6) {
                 const Vec3* pv = m.pivs.data();
                 Vec3 coreC = (p[0] + p[1]) * 0.5f;
-                Quat qBody = Quat::FromAxes(p[3] - coreC, {0,1,0}, p[1] - p[0]);
-                Mat4 bMat = Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff - pv[0]), qBody, {1,1,1});
-                bones[0] = bMat * Mat4::Translate(-pv[0]);
+                Quat qBody = Quat::FromAxes(p[4] - p[3], p[2] - coreC, p[1] - p[0]);
+                Mat4 bMat = Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff), qBody, {1,1,1});
+                bones[0] = bMat;
                 Vec3 wH = bMat.TransformPoint(pv[1]);
-                bones[1] = Mat4::TRS(wH, Quat::FromTo(qBody.Rotate({0,1,0.3f}), p[4] - wH) * qBody, {1,1,1}) * Mat4::Translate(-pv[1]);
+                bones[1] = Mat4::TRS(wH, Quat::FromTo(qBody.Rotate(e.rdRefDir[0]), p[5] - wH) * qBody, {1,1,1}) * Mat4::Translate(-pv[1]);
                 Vec3 wWL = bMat.TransformPoint(pv[2]), wWR = bMat.TransformPoint(pv[3]);
-                bones[2] = Mat4::TRS(wWL, Quat::FromTo(qBody.Rotate({-1,0,0}), p[5] - wWL) * qBody, {1,1,1}) * Mat4::Translate(-pv[2]);
-                bones[3] = Mat4::TRS(wWR, Quat::FromTo(qBody.Rotate({1,0,0}),  p[6] - wWR) * qBody, {1,1,1}) * Mat4::Translate(-pv[3]);
+                bones[2] = Mat4::TRS(wWL, Quat::FromTo(qBody.Rotate(e.rdRefDir[1]), p[6] - wWL) * qBody, {1,1,1}) * Mat4::Translate(-pv[2]);
+                bones[3] = Mat4::TRS(wWR, Quat::FromTo(qBody.Rotate(e.rdRefDir[2]), p[7] - wWR) * qBody, {1,1,1}) * Mat4::Translate(-pv[3]);
                 Vec3 wLL = bMat.TransformPoint(pv[4]), wLR = bMat.TransformPoint(pv[5]);
-                bones[4] = Mat4::TRS(wLL, Quat::FromTo(qBody.Rotate({0,-1,0}), p[7] - wLL) * qBody, {1,1,1}) * Mat4::Translate(-pv[4]);
-                bones[5] = Mat4::TRS(wLR, Quat::FromTo(qBody.Rotate({0,-1,0}), p[8] - wLR) * qBody, {1,1,1}) * Mat4::Translate(-pv[5]);
+                bones[4] = Mat4::TRS(wLL, Quat::FromTo(qBody.Rotate(e.rdRefDir[3]), p[8] - wLL) * qBody, {1,1,1}) * Mat4::Translate(-pv[4]);
+                bones[5] = Mat4::TRS(wLR, Quat::FromTo(qBody.Rotate(e.rdRefDir[4]), p[9] - wLR) * qBody, {1,1,1}) * Mat4::Translate(-pv[5]);
             }
             drawSkinned(m.skinnedMesh, Mat4::Identity(), bones, tex, tint, m.doubleSided);
             return;
@@ -1211,7 +1272,7 @@ private:
 
     template <typename DrawStdFn, typename DrawSkinnedFn>
     void RenderOne(WorldEntity& e, float dt, float now, DrawStdFn&& drawStd, DrawSkinnedFn&& drawSkinned, bool shadowOnly) const {
-        const EntityMeshSet& m = meshes[int(e.type)];
+        const EntityMeshSet& m = MeshFor(e);
         float ph = e.walkPhase;
         float stride = Clamp01(e.speed / 2.6f);
         Vec4 tint = {1.0f, 1.0f, 1.0f, 1.0f};

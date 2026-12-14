@@ -17,8 +17,10 @@ import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.text.InputType;
+import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -57,6 +59,7 @@ public class LostBoyActivity extends NativeActivity {
 
     private final Object videoLock = new Object();
     private final VideoSlot[] videoSlots = new VideoSlot[]{new VideoSlot(), new VideoSlot()};
+    private float maxRefreshHz = 0.0f;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,6 +70,7 @@ public class LostBoyActivity extends NativeActivity {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+        requestMaxRefreshRate();
         applyImmersive();
     }
 
@@ -90,6 +94,7 @@ public class LostBoyActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        requestMaxRefreshRate();
         synchronized (videoLock) {
             for (VideoSlot s : videoSlots) {
                 try {
@@ -112,7 +117,70 @@ public class LostBoyActivity extends NativeActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) applyImmersive();
+        if (hasFocus) {
+            requestMaxRefreshRate();
+            applyImmersive();
+        }
+    }
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        super.surfaceCreated(holder);
+        applySurfaceFrameRate(holder);
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        super.surfaceChanged(holder, format, width, height);
+        applySurfaceFrameRate(holder);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void requestMaxRefreshRate() {
+        try {
+            Display disp = (Build.VERSION.SDK_INT >= 30) ? getDisplay() : null;
+            if (disp == null) {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                if (wm != null) disp = wm.getDefaultDisplay();
+            }
+            if (disp == null) return;
+            Display.Mode cur = disp.getMode();
+            Display.Mode best = cur;
+            Display.Mode[] modes = disp.getSupportedModes();
+            if (modes != null) {
+                for (Display.Mode m : modes) {
+                    if (m.getPhysicalWidth() == cur.getPhysicalWidth()
+                            && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                            && m.getRefreshRate() > best.getRefreshRate() + 0.1f) {
+                        best = m;
+                    }
+                }
+            }
+            maxRefreshHz = best.getRefreshRate();
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredDisplayModeId = best.getModeId();
+            if (Build.VERSION.SDK_INT >= 21) {
+                lp.preferredRefreshRate = best.getRefreshRate();
+            }
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void applySurfaceFrameRate(SurfaceHolder holder) {
+        if (holder == null) return;
+        try {
+            Surface sf = holder.getSurface();
+            if (sf == null || !sf.isValid()) return;
+            if (maxRefreshHz <= 1.0f) requestMaxRefreshRate();
+            float targetHz = (maxRefreshHz > 1.0f) ? maxRefreshHz : 120.0f;
+            if (Build.VERSION.SDK_INT >= 31) {
+                sf.setFrameRate(targetHz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ALWAYS);
+            } else if (Build.VERSION.SDK_INT >= 30) {
+                sf.setFrameRate(targetHz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void applyImmersive() {

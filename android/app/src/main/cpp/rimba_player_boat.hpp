@@ -26,7 +26,7 @@ struct PlayerState {
 };
 
 struct SkinnedPlayerModel {
-    enum BodyPart { PART_HEAD = 0, PART_UPPER, PART_HANDS, PART_HIPS, PART_LEGS, PART_FEET, PART_COUNT };
+    enum BodyPart { PART_HEAD = 0, PART_TORSO, PART_ARMS, PART_HANDS, PART_HIPS, PART_LEGS, PART_FEET, PART_TORSO_LOW, PART_COUNT };
     SkinnedGPUMesh mesh;
     SkinnedGPUMesh parts[PART_COUNT];
     bool hasParts = false;
@@ -190,7 +190,7 @@ public:
                 pm.alphaCut = (acut != 0);
                 pm.mesh.Upload(verts.data(), verts.size(), idx.data(), idx.size());
 
-                // Partition base character into 6 modular body slots so equipped 3D armor cleanly REPLACES covered limbs
+                // Partition base character into 8 modular body slots so armor replaces covered parts seamlessly & 1P hides upper torso/collar cleanly
                 std::vector<uint32_t> partIdx[SkinnedPlayerModel::PART_COUNT];
                 auto domBone = [&](uint32_t vi) {
                     const SkinnedVertex& v = verts[vi];
@@ -204,16 +204,23 @@ public:
                     int b0 = domBone(i0), b1 = domBone(i1), b2 = domBone(i2);
                     int b = (b1 == b2) ? b1 : b0;
                     float cy = (verts[i0].pos.y + verts[i1].pos.y + verts[i2].pos.y) / 3.0f;
-                    int slot = SkinnedPlayerModel::PART_UPPER;
+                    float cz = (verts[i0].pos.z + verts[i1].pos.z + verts[i2].pos.z) / 3.0f;
+                    int slot = SkinnedPlayerModel::PART_TORSO;
                     if (b == B_HEAD) slot = SkinnedPlayerModel::PART_HEAD;
-                    else if (b == B_SPINE || b == B_ARM_L || b == B_ARM_R) slot = SkinnedPlayerModel::PART_UPPER;
-                    else if (b == B_FORE_L || b == B_FORE_R) slot = (cy < wristY) ? SkinnedPlayerModel::PART_HANDS : SkinnedPlayerModel::PART_UPPER;
+                    else if (b == B_SPINE) slot = SkinnedPlayerModel::PART_TORSO;
+                    else if (b == B_ARM_L || b == B_ARM_R) slot = SkinnedPlayerModel::PART_ARMS;
+                    else if (b == B_FORE_L || b == B_FORE_R) slot = (cy < wristY) ? SkinnedPlayerModel::PART_HANDS : SkinnedPlayerModel::PART_ARMS;
                     else if (b == B_HIPS) slot = SkinnedPlayerModel::PART_HIPS;
                     else if (b == B_LEG_L || b == B_KNEE_L || b == B_LEG_R || b == B_KNEE_R) slot = SkinnedPlayerModel::PART_LEGS;
                     else if (b == B_FOOT_L || b == B_FOOT_R) slot = SkinnedPlayerModel::PART_FEET;
                     partIdx[slot].push_back(i0);
                     partIdx[slot].push_back(i1);
                     partIdx[slot].push_back(i2);
+                    if (slot == SkinnedPlayerModel::PART_TORSO && cy < 1.18f && cz > -0.15f) {
+                        partIdx[SkinnedPlayerModel::PART_TORSO_LOW].push_back(i0);
+                        partIdx[SkinnedPlayerModel::PART_TORSO_LOW].push_back(i1);
+                        partIdx[SkinnedPlayerModel::PART_TORSO_LOW].push_back(i2);
+                    }
                 }
                 pm.hasParts = true;
                 for (int p = 0; p < SkinnedPlayerModel::PART_COUNT; ++p) {
@@ -557,29 +564,29 @@ public:
             }
         }
 
-        // First-person realistic view: keep arms/tools visible & pitch-responsive, avoid chest clipping when looking down at legs/feet
+        // First-person realistic view: keep arms/tools extended naturally in front-lower frame & pitch-responsive without chest clipping
         if (firstPerson && s.sl <= 0.0f && s.hp > 0.0f) {
             float pitchDeg = Clamp(camPitch * kRad2Deg, -45.0f, 65.0f);
             float lookDown = Clamp01((camPitch - 0.15f) / 0.85f);
             if (lookDown > 0.0f) {
                 curPose.rot[B_SPINE] = curPose.rot[B_SPINE] * Quat::EulerDeg(-9.0f * lookDown, 0, 0);
             }
-            if (s.boatIdx < 0 && !s.sw && swingT <= 0.0f) {
-                float bob = std::sin(s.wk) * Clamp01(sp) * 4.5f + std::sin(now * 1.9f) * 1.5f;
-                float armTilt = Clamp(pitchDeg * 0.42f, -24.0f, 22.0f);
+            if (s.boatIdx < 0 && !s.sw && swingT <= 0.0f && !spyglass && bowAimBlend < 0.05f) {
+                float bob = std::sin(s.wk) * Clamp01(sp) * 4.2f + std::sin(now * 1.9f) * 1.4f;
+                float armTilt = Clamp(pitchDeg * 0.40f, -22.0f, 20.0f);
                 if (rodOverride) {
                     curPose.rot[B_ARM_R] = curPose.rot[B_ARM_R] * Quat::EulerDeg(armTilt * 0.65f, 0, 0);
                     if (rodTwoHand) curPose.rot[B_ARM_L] = curPose.rot[B_ARM_L] * Quat::EulerDeg(armTilt * 0.65f, 0, 0);
                 } else if (hasHeld) {
-                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-42.0f + bob + armTilt, 12.0f, -10.0f);
-                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-74.0f + bob * 0.4f, 0, 0);
-                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-28.0f - bob * 0.6f + armTilt * 0.4f, -10.0f, 10.0f);
-                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-64.0f, 0, 0);
+                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-50.0f + bob + armTilt * 0.45f, 12.0f, -10.0f);
+                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-44.0f + bob * 0.35f, 6.0f, 0);
+                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-36.0f - bob * 0.55f + armTilt * 0.35f, -12.0f, 10.0f);
+                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-42.0f, -6.0f, 0);
                 } else {
-                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-34.0f + bob + armTilt * 0.55f, 10.0f, -10.0f);
-                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-68.0f + bob * 0.3f, 0, 0);
-                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-34.0f - bob + armTilt * 0.55f, -10.0f, 10.0f);
-                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-68.0f - bob * 0.3f, 0, 0);
+                    curPose.rot[B_ARM_R]  = Quat::EulerDeg(-42.0f + bob + armTilt * 0.40f, 12.0f, -10.0f);
+                    curPose.rot[B_FORE_R] = Quat::EulerDeg(-44.0f + bob * 0.3f, 6.0f, 0);
+                    curPose.rot[B_ARM_L]  = Quat::EulerDeg(-42.0f - bob + armTilt * 0.40f, -12.0f, 10.0f);
+                    curPose.rot[B_FORE_L] = Quat::EulerDeg(-44.0f - bob * 0.3f, -6.0f, 0);
                 }
             }
         }

@@ -21,7 +21,9 @@ public:
     };
     struct ArmorModel {
         SkinnedGPUMesh mesh;
+        SkinnedGPUMesh fpsMesh;
         GLuint tex = 0;
+        bool hasFpsMesh = false;
         bool valid = false;
     };
 
@@ -33,7 +35,10 @@ public:
         for (auto& kv : statics) kv.second.mesh.Destroy();
         statics.clear();
         for (int g = 0; g < 2; ++g) {
-            for (auto& kv : armor[g]) kv.second.mesh.Destroy();
+            for (auto& kv : armor[g]) {
+                kv.second.mesh.Destroy();
+                kv.second.fpsMesh.Destroy();
+            }
             armor[g].clear();
         }
         for (auto& kv : textures) {
@@ -119,6 +124,35 @@ public:
                 RefitArmorMesh(verts, key, gid);
                 ArmorModel& am = armor[gid][key];
                 am.mesh.Upload(verts.data(), verts.size(), idx.data(), idx.size());
+                if (key == "baju_besi") {
+                    // Build 1P chestplate variant: keeps sleeves, bracers & lower belt while hiding neck/upper-chest collar that clips the camera!
+                    auto domBone = [&](uint32_t vi) {
+                        const SkinnedVertex& v = verts[vi];
+                        int bi = 0;
+                        for (int k = 1; k < 4; ++k) if (v.w[k] > v.w[bi]) bi = k;
+                        return int(v.j[bi]);
+                    };
+                    std::vector<uint32_t> fpsIdx;
+                    fpsIdx.reserve(idx.size());
+                    for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+                        uint32_t i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
+                        int b0 = domBone(i0), b1 = domBone(i1), b2 = domBone(i2);
+                        int b = (b1 == b2) ? b1 : b0;
+                        float cy = (verts[i0].pos.y + verts[i1].pos.y + verts[i2].pos.y) / 3.0f;
+                        float ax = (std::abs(verts[i0].pos.x) + std::abs(verts[i1].pos.x) + std::abs(verts[i2].pos.x)) / 3.0f;
+                        bool isArm = (b == 3 || b == 4 || b == 5 || b == 6);
+                        bool isLowWaist = (b == 0 && cy < 1.03f);
+                        if ((isArm && !(cy > 1.37f && ax < 0.175f)) || isLowWaist) {
+                            fpsIdx.push_back(i0);
+                            fpsIdx.push_back(i1);
+                            fpsIdx.push_back(i2);
+                        }
+                    }
+                    if (!fpsIdx.empty()) {
+                        am.fpsMesh.Upload(verts.data(), verts.size(), fpsIdx.data(), fpsIdx.size());
+                        am.hasFpsMesh = true;
+                    }
+                }
                 am.tex = knightTex;
                 am.valid = true;
             }
@@ -145,33 +179,38 @@ public:
         for (auto& v : verts) {
             int b = domBone(v);
             if (key == "helm_besi") {
-                scaleXZ(v, 0.0f, -0.045f, 0.94f, 0.94f);
-                shift(v, {0.0f, -0.01f, 0.010f});
+                scaleXZ(v, 0.0f, -0.045f, 1.02f, 1.00f);
+                shift(v, {0.0f, -0.025f, 0.014f});
             } else if (key == "baju_besi") {
                 if (b == 0 || b == 1) {
-                    scaleXZ(v, 0.0f, 0.010f, 0.68f, 0.74f);
-                    shift(v, {0.0f, -0.02f, -0.015f});
-                } else if (b == 3 || b == 4 || b == 5 || b == 6) {
-                    float sd = (b == 3 || b == 4) ? -1.0f : 1.0f;
-                    scaleXZ(v, sd * 0.148f, -0.032f, 0.76f, 0.72f);
-                    shift(v, {sd * 0.024f, -0.018f, 0.015f});
+                    scaleXZ(v, 0.0f, 0.010f, 0.68f, 0.72f);
+                    shift(v, {0.0f, -0.022f, -0.018f});
+                } else if (b == 3 || b == 5) {
+                    float sd = (b == 3) ? -1.0f : 1.0f;
+                    scaleXZ(v, sd * 0.134f, -0.038f, 0.80f, 0.76f);
+                    shift(v, {sd * 0.078f, -0.024f, 0.006f});
+                } else if (b == 4 || b == 6) {
+                    float sd = (b == 4) ? -1.0f : 1.0f;
+                    scaleXZ(v, sd * 0.194f, -0.015f, 0.82f, 0.80f);
+                    shift(v, {sd * 0.064f, -0.030f, -0.002f});
                 }
             } else if (key == "celana_besi") {
                 if (b == 0) {
-                    scaleXZ(v, 0.0f, -0.01f, 0.90f, 0.88f);
+                    scaleXZ(v, 0.0f, -0.020f, 1.05f, 1.02f);
+                    shift(v, {0.0f, -0.015f, -0.010f});
                 } else if (b == 7 || b == 10) {
                     float sd = (b == 7) ? -1.0f : 1.0f;
-                    scaleXZ(v, sd * 0.095f, -0.012f, 0.95f, 0.90f);
-                    shift(v, {sd * 0.015f, -0.020f, 0.0f});
+                    scaleXZ(v, sd * 0.094f, -0.011f, 0.98f, 0.95f);
+                    shift(v, {sd * 0.028f, -0.018f, -0.015f});
                 } else if (b == 8 || b == 11) {
                     float sd = (b == 8) ? -1.0f : 1.0f;
-                    scaleXZ(v, sd * 0.090f, -0.024f, 0.90f, 0.86f);
-                    shift(v, {sd * 0.020f, -0.020f, 0.0f});
+                    scaleXZ(v, sd * 0.090f, -0.017f, 0.94f, 0.92f);
+                    shift(v, {sd * 0.030f, -0.018f, -0.018f});
                 }
             } else if (key == "sepatu_besi") {
                 float sd = (b == 9) ? -1.0f : 1.0f;
-                scaleXZ(v, sd * 0.095f, 0.01f, 0.78f, 0.92f);
-                shift(v, {sd * 0.028f, 0.0f, 0.0f});
+                scaleXZ(v, sd * 0.107f, 0.006f, 0.92f, 1.05f);
+                shift(v, {sd * 0.030f, 0.0f, 0.006f});
             }
         }
     }

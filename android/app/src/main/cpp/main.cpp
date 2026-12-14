@@ -225,7 +225,7 @@ public:
         eglQuerySurface(display, surface, EGL_HEIGHT, &winH);
         touchScaleX = (rawWinW > 0 && winW > 0) ? (float(winW) / float(rawWinW)) : 1.0f;
         touchScaleY = (rawWinH > 0 && winH > 0) ? (float(winH) / float(rawWinH)) : 1.0f;
-        eglSwapInterval(display, 1);
+        eglSwapInterval(display, 0);
 
         if (!shaders.CompileCoreShaders()) return false;
         textures.BuildCore();
@@ -2332,9 +2332,9 @@ private:
                 ps.ry = yaw;
                 fovDeg = 16.0f;
             } else if (bowCamBlend > 0.005f) {
-                fovDeg = Lerp(FirstPersonNow() ? 74.0f : fovDeg, 50.0f, bowCamBlend * Lerp(0.25f, 0.95f, Smooth(bowCharge)));
+                fovDeg = Lerp(FirstPersonNow() ? 78.0f : fovDeg, 50.0f, bowCamBlend * Lerp(0.25f, 0.95f, Smooth(bowCharge)));
             } else if (FirstPersonNow()) {
-                fovDeg = 74.0f;
+                fovDeg = 78.0f;
             }
             ui.hudSpyglass = spyglassActive;
             ui.hudBowDrawing = bowDrawing;
@@ -2582,8 +2582,19 @@ private:
         }
         if (FirstPersonNow()) {
             float cp = std::cos(pitch);
-            float eyeFwd = (ps.boatIdx >= 0 || ps.mountIdx >= 0) ? 0.16f : Lerp(0.11f, 0.22f, Clamp01(pitch / 1.15f));
-            camPos = {playerPivot.x + std::sin(yaw) * eyeFwd, playerPivot.y + 0.03f, playerPivot.z + std::cos(yaw) * eyeFwd};
+            Vec3 eyeBoneW = boy.boneWorld[B_HEAD].TransformPoint({0.0f, 0.145f, 0.04f});
+            Vec3 baseRootW{ps.x, ps.y, ps.z};
+            if (ps.boatIdx >= 0 && ps.boatIdx < int(world.placed.size())) {
+                const auto& bp = world.placed[ps.boatIdx];
+                Mat4 boatM = Mat4::TRS({bp.x, bp.y, bp.z}, Quat::EulerDeg(bp.bs.pitch * kRad2Deg, bp.ry * kRad2Deg, bp.bs.roll * kRad2Deg), {1,1,1});
+                baseRootW = boatM.TransformPoint((bp.id == "kapal_camp") ? Vec3{0.0f, 0.74f, 1.50f} : Vec3{0.0f, 0.74f, -1.03f});
+            }
+            float lookDownFrac = Clamp01(pitch / 1.15f);
+            float eyeFwd = (ps.boatIdx >= 0 || ps.mountIdx >= 0) ? 0.18f : Lerp(0.16f, 0.27f, lookDownFrac);
+            Vec3 headXZ{eyeBoneW.x, 0.0f, eyeBoneW.z};
+            Vec3 rootXZ{baseRootW.x, 0.0f, baseRootW.z};
+            Vec3 anchorXZ = Lerp(rootXZ, headXZ, (ps.sneakA > 0.05f || ps.sitA > 0.05f || ps.sw || ps.boatIdx >= 0) ? 0.85f : 0.35f);
+            camPos = {anchorXZ.x + std::sin(yaw) * eyeFwd, eyeBoneW.y, anchorXZ.z + std::cos(yaw) * eyeFwd};
             camTarget = camPos + Vec3{std::sin(yaw) * cp, -std::sin(pitch), std::cos(yaw) * cp};
             camArmDist = 0.5f;
         } else {
@@ -2695,11 +2706,14 @@ private:
                     }
                 };
                 if (!isFps && !hasHelm) drawPart(SkinnedPlayerModel::PART_HEAD);
-                if (!hasVest)           drawPart(SkinnedPlayerModel::PART_UPPER);
+                if (!hasVest) {
+                    drawPart(isFps ? SkinnedPlayerModel::PART_TORSO_LOW : SkinnedPlayerModel::PART_TORSO);
+                    drawPart(SkinnedPlayerModel::PART_ARMS);
+                }
                 drawPart(SkinnedPlayerModel::PART_HANDS);
-                if (!hasVest)           drawPart(SkinnedPlayerModel::PART_HIPS);
-                if (!hasPants)          drawPart(SkinnedPlayerModel::PART_LEGS);
-                if (!hasBoots)          drawPart(SkinnedPlayerModel::PART_FEET);
+                if (!hasVest && !hasPants) drawPart(SkinnedPlayerModel::PART_HIPS);
+                if (!hasPants)             drawPart(SkinnedPlayerModel::PART_LEGS);
+                if (!hasBoots)             drawPart(SkinnedPlayerModel::PART_FEET);
             } else {
                 drawSkinnedFn(pm.mesh, boy.rootWorld, activeSkinMats, pm.tex, {1,1,1,1}, pm.doubleSided, pm.alphaCut ? 0.45f : 0.0f);
             }
@@ -2707,7 +2721,8 @@ private:
         for (int a = 0; a < 4; ++a) {
             if (isFps && a == 0) continue;
             if (const auto* am = slotM[a]) {
-                drawSkinnedFn(am->mesh, boy.rootWorld, activeSkinMats, am->tex, {1,1,1,1}, true, 0.0f);
+                const SkinnedGPUMesh& mUse = (isFps && a == 1 && am->hasFpsMesh) ? am->fpsMesh : am->mesh;
+                drawSkinnedFn(mUse, boy.rootWorld, activeSkinMats, am->tex, {1,1,1,1}, true, 0.0f);
             }
         }
     }
@@ -3704,7 +3719,6 @@ void android_main(android_app* state) {
 
     auto prev = std::chrono::steady_clock::now();
     while (true) {
-        auto frameStart = std::chrono::steady_clock::now();
         int events;
         android_poll_source* source;
         bool activeRender = (g_app.surface != EGL_NO_SURFACE && !g_app.paused);
@@ -3721,15 +3735,9 @@ void android_main(android_app* state) {
         auto now = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(now - prev).count();
         prev = now;
-        dt = Clamp(dt, 0.001f, 0.05f);
+        dt = Clamp(dt, 0.0002f, 0.05f);
         if (activeRender) {
             g_app.TickAndRender(dt);
-            // Smooth 60 FPS cap (eliminates runaway 120Hz/144Hz GPU+CPU thermal throttling!)
-            constexpr auto kFrameBudget = std::chrono::microseconds(16667);
-            auto elapsed = std::chrono::steady_clock::now() - frameStart;
-            if (elapsed < kFrameBudget) {
-                std::this_thread::sleep_until(frameStart + kFrameBudget);
-            }
         }
     }
 }
