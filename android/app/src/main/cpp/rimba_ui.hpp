@@ -47,6 +47,7 @@ struct UIEvents {
     std::function<void()> onInteract;
     std::function<void()> onCloseBag;
     std::function<bool()> onNearCraftTable;
+    std::function<void()> onBackToMenu;
 };
 
 struct FontAtlas {
@@ -110,7 +111,7 @@ struct FontAtlas {
 class RimbaUI {
 public:
     enum HudWidget { HW_JOY = 0, HW_ACT, HW_JMP, HW_RUN, HW_SIT, HW_SNK, HW_HAND, HW_HB, HW_BARS, HW_COUNT };
-    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Playing, Pause, Bag, Death, HudEdit, Map };
+    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Credits, Playing, Pause, Bag, Death, HudEdit, Map };
     Screen screen = Screen::MainMenu;
     Screen returnFromSub = Screen::MainMenu;
     int selHudIdx = 0;
@@ -380,7 +381,7 @@ public:
     GLuint QuadVAO() const { return quadVao; }
 
     void RenderIntroOverlay(const ShaderBank& sh, const TextureBank& tx,
-                            bool showLoadingCorner, float timeNow,
+                            bool showLoadingUi, float loadProgress, bool assetsReady, float timeNow,
                             bool showPressPrompt, float pressAlpha,
                             const Vec4& curtainCol) const {
         if (!quadVao || !sh.ui.prog) return;
@@ -391,13 +392,59 @@ public:
         sh.ui.SetV2("u_screen", virtW, virtH);
         glBindVertexArray(quadVao);
 
-        if (showLoadingCorner && tx.circleSoft && tx.white) {
-            float rx = virtW - safeR - 138.0f, ry = virtH - safeB - 34.0f;
-            float pulse = 0.55f + 0.45f * std::sin(timeNow * 5.2f);
-            DrawRect(sh, tx.rounded, rx, ry, 122.0f, 24.0f, {0.03f, 0.06f, 0.11f, 0.52f});
-            DrawRect(sh, tx.circleSoft, rx + 7.0f, ry + 5.0f, 14.0f, 14.0f, {0.42f, 0.88f, 1.0f, 0.35f + 0.55f * pulse});
-            DrawRect(sh, tx.circle, rx + 10.5f, ry + 8.5f, 7.0f, 7.0f, {0.72f, 0.96f, 1.0f, 0.65f + 0.35f * pulse});
-            DrawText(sh, tx, "Memuat aset...", rx + 26.0f, ry + 5.5f, 10.8f, {0.92f, 0.96f, 1.0f, 0.88f});
+        if (showLoadingUi && tx.white) {
+            // Subtle bottom gradient strip for sharp readability over the underwater video
+            const int kStrips = 8;
+            float gh = 148.0f + safeB;
+            for (int i = 0; i < kStrips; ++i) {
+                float u = float(i) / float(kStrips);
+                float a = u * u * 0.62f;
+                float sy = virtH - gh + (gh / float(kStrips)) * float(i);
+                DrawRect(sh, tx.white, 0.0f, sy, virtW, (gh / float(kStrips)) + 1.0f, {0.02f, 0.06f, 0.12f, a});
+            }
+
+            // Top creator credit badge & version indicator
+            DrawText(sh, tx, "LOSTBOY", safeL + 20.0f, safeT + 14.0f, 15.5f, CGGold());
+            DrawText(sh, tx, "Dibuat oleh NanasMuda", safeL + 20.0f, safeT + 34.0f, 11.2f, {0.56f, 0.90f, 1.0f, 0.96f});
+
+            // Rotating Survival FAQ & Tips (cardless crisp overlay)
+            static const char* kTips[5] = {
+                "TIPS: Tekan Lari atau Endap untuk atur gerak & hindari perhatian Zombie di malam hari.",
+                "FAQ: Cara simpan titik spawn? Buat Tenda & tidurlah saat malam untuk menyimpan posisi.",
+                "TIPS: Buat Meja Kerja (Crafting 3x3) untuk merakit Kapal Cruiser, Busur, Tombak & Peta.",
+                "FAQ: Zombie akan terbakar sinar matahari siang kecuali ia berteduh di bawah pohon/tenda.",
+                "TIPS: Tahan tombol Selam saat berenang di laut dan pantau bilah oksigen sebelum habis."
+            };
+            int tipIdx = int(std::floor(timeNow / 3.2f)) % 5;
+            float tipLocal = std::fmod(std::max(0.0f, timeNow), 3.2f);
+            float tipAlpha = Clamp01(tipLocal / 0.35f) * Clamp01((3.2f - tipLocal) / 0.35f);
+            float cx = virtW * 0.5f;
+            float tipY = virtH - safeB - 96.0f;
+            DrawText(sh, tx, kTips[tipIdx], cx, tipY, 11.4f, {1.0f, 0.96f, 0.84f, 0.95f * tipAlpha}, 1);
+
+            // Yellow-bluish progress bar (0% -> 100%)
+            float barW = std::min(430.0f, virtW - safeL - safeR - 64.0f);
+            float barH = 11.0f;
+            float bx = cx - barW * 0.5f;
+            float by = virtH - safeB - 58.0f;
+            float p = Clamp01(loadProgress);
+            int pct = Clamp(int(std::round(p * 100.0f)), 0, 100);
+            char loadLbl[64];
+            std::snprintf(loadLbl, sizeof(loadLbl), "%s %d%%", assetsReady ? "Menyiapkan Dunia..." : "Memuat Aset & Audio...", pct);
+            DrawText(sh, tx, loadLbl, bx + barW * 0.5f, by - 17.5f, 10.6f, {0.92f, 0.96f, 1.0f, 0.92f}, 1);
+
+            GLuint rt = tx.rounded ? tx.rounded : tx.white;
+            DrawRect(sh, rt, bx - 1.5f, by - 1.5f, barW + 3.0f, barH + 3.0f, {0.93f, 0.80f, 0.40f, 0.92f});
+            DrawRect(sh, rt, bx, by, barW, barH, {0.05f, 0.14f, 0.24f, 0.88f});
+            float fw = std::max(8.0f, barW * p);
+            if (p > 0.005f) {
+                GLuint fillT = tx.lostboyBtn ? tx.lostboyBtn : rt;
+                DrawRect(sh, fillT, bx, by, fw, barH, {1.25f, 1.15f, 0.78f, 0.98f}, {0, 0, p, 1});
+                if (tx.circleSoft) DrawRect(sh, tx.circleSoft, bx + fw - 7.0f, by - 2.5f, 14.0f, barH + 5.0f, {1.0f, 0.92f, 0.55f, 0.72f});
+            }
+
+            // Bottom centered creator signature
+            DrawText(sh, tx, "Dibuat oleh NanasMuda", cx, virtH - safeB - 34.0f, 12.2f, CGold(), 1);
         }
 
         if (showPressPrompt && pressAlpha > 0.01f && tx.white) {
@@ -473,6 +520,7 @@ public:
         else if (screen == Screen::WorldList) RenderWorldList(sh, tx);
         else if (screen == Screen::Settings) RenderSettings(sh, tx, S);
         else if (screen == Screen::Help) RenderHelp(sh, tx);
+        else if (screen == Screen::Credits) RenderCredits(sh, tx);
         else if (screen == Screen::Pause) RenderPause(sh, tx, curWorldName);
         else if (screen == Screen::Bag) RenderBagModal(sh, tx, inv, ps);
         else if (screen == Screen::Death) RenderDeath(sh, tx, ps.gender);
@@ -606,14 +654,27 @@ private:
     void DrawBtn(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, float h,
                  const std::string& label, const Vec4& bg, const Vec4& fg, float fontSize, std::function<void()> onClick) {
         bool flash = (btnFlashT > 0.0f && std::abs(x - btnFlashX) < 3.0f && std::abs(y - btnFlashY) < 3.0f);
-        Vec4 drawBg = flash ? CGreen() : bg;
-        Vec4 drawFg = flash ? CDark() : fg;
-        DrawRect(sh, tx.rounded, x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f, flash ? Vec4{0.35f, 1.0f, 0.52f, 1.0f} : CGGold());
-        DrawRect(sh, tx.rounded, x, y, w, h, drawBg);
-        if (drawBg.x + drawBg.y + drawBg.z < 1.25f) {
-            DrawRect(sh, tx.genshinPill, x, y, w, h, {1, 1, 1, 0.36f});
+        if (flash) {
+            DrawRect(sh, tx.rounded, x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f, {0.35f, 1.0f, 0.52f, 1.0f});
+            DrawRect(sh, tx.rounded, x, y, w, h, CGreen());
+            DrawText(sh, tx, label, x + w * 0.5f, y + (h - fontSize * 1.15f) * 0.5f, fontSize, CDark(), 1);
+        } else if (tx.lostboyBtn) {
+            // Yellow-bluish LostBoy crest button (warm gold accent on primary, deeper blue-gold on neutral, warm ruby tint on destructive)
+            bool isDanger = (bg.x > 0.72f && bg.y < 0.45f && bg.z < 0.35f);
+            bool isAccent = (bg.y > 0.65f && !isDanger);
+            bool isDim    = (bg.x < 0.25f && bg.y < 0.14f && bg.z < 0.08f);
+            Vec4 tint = isDanger ? Vec4{1.28f, 0.74f, 0.76f, 0.96f}
+                      : isAccent ? Vec4{1.22f, 1.14f, 0.78f, 1.00f}
+                      : isDim    ? Vec4{0.62f, 0.68f, 0.76f, 0.78f}
+                                 : Vec4{1.00f, 1.02f, 1.06f, 0.96f};
+            Vec4 txtCol = isDim ? Vec4{0.78f, 0.84f, 0.90f, 0.78f} : Vec4{1.0f, 0.97f, 0.86f, 1.0f};
+            DrawRect(sh, tx.lostboyBtn, x, y, w, h, tint);
+            DrawText(sh, tx, label, x + w * 0.5f, y + (h - fontSize * 1.15f) * 0.5f, fontSize, txtCol, 1);
+        } else {
+            DrawRect(sh, tx.rounded, x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f, CGGold());
+            DrawRect(sh, tx.rounded, x, y, w, h, bg);
+            DrawText(sh, tx, label, x + w * 0.5f, y + (h - fontSize * 1.15f) * 0.5f, fontSize, fg, 1);
         }
-        DrawText(sh, tx, label, x + w * 0.5f, y + (h - fontSize * 1.15f) * 0.5f, fontSize, drawFg, 1);
         PushHit(x, y, w, h, std::move(onClick));
     }
 
@@ -1075,84 +1136,81 @@ private:
         }
     }
 
-    void RenderMainMenu(const ShaderBank& sh, const TextureBank& tx, bool hasCont, const SettingsData& S) {
-        // Side-Docked Genshin Champagne-Gold & Obsidian Glass Menu with New LostBoy Winged-Sword Logo
-        float railW = 286.0f, rx = safeL + 16.0f, ry = safeT + 10.0f, rh = virtH - safeT - safeB - 20.0f;
-        DrawBox(sh, tx, rx, ry, railW, rh, CGSlate(), CGGold());
+    void RenderMainMenu(const ShaderBank& sh, const TextureBank& tx, bool hasCont, const SettingsData& /*S*/) {
+        // Cardless Left-Aligned Yellow-Bluish Menu over the Looping Main Menu Background Video!
+        // Note: the LostBoy winged-sword logo is already baked cleanly in the upper-left video area.
+        float btnX = safeL + 24.0f, btnW = 216.0f;
+        float topY = std::max(safeT + 114.0f, virtH * 0.305f);
+        float availH = (virtH - safeB - 14.0f) - topY;
+        float stepY = std::min(39.5f, availH / 7.0f);
+        float bh = std::max(30.0f, stepY - 6.0f);
 
-        GLuint logoTex = tx.GetUIIcon("logo");
-        if (logoTex && logoTex != tx.white && logoTex != tx.GetIcon("hand")) {
-            float lw = 236.0f, lh = lw * (233.0f / 512.0f); // 236 x 107
-            DrawRect(sh, logoTex, rx + (railW - lw) * 0.5f, ry + 4.0f, lw, lh, {1, 1, 1, 1});
-            DrawText(sh, tx, "SURVIVAL · EKSPLORASI LAUT", rx + railW * 0.5f, ry + 111.0f, 10.2f, CGGold(), 1);
-        } else {
-            DrawBox(sh, tx, rx + 12.0f, ry + 12.0f, railW - 24.0f, 66.0f, CSlot(), CGGold());
-            DrawText(sh, tx, "LOSTBOY", rx + railW * 0.5f, ry + 16.0f, 25.0f, CCream(), 1);
-            DrawText(sh, tx, "SURVIVAL · EKSPLORASI LAUT", rx + railW * 0.5f, ry + 48.0f, 10.5f, CGGold(), 1);
-        }
-
-        float by = ry + 129.0f, stepY = std::min(46.0f, (rh - 135.0f) / 6.0f), bh = std::max(35.0f, stepY - 7.0f);
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 0, railW - 32.0f, bh, "Lanjutkan Terakhir", hasCont ? CGreen() : CSlot(), hasCont ? CDark() : CPanel(), 14.0f, [&]() {
+        DrawBtn(sh, tx, btnX, topY + stepY * 0, btnW, bh, "Lanjutkan Terakhir", hasCont ? CGreen() : CSlot(), CCream(), 13.5f, [&]() {
             if (!hasCont) return;
             auto list = SaveSys::LoadIndex();
             if (!list.empty() && ev.onContinueWorld) ev.onContinueWorld(list[0].id);
         });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 1, railW - 32.0f, bh, "+ Buat Dunia Baru", CGold(), CDark(), 14.0f, [&]() {
+        DrawBtn(sh, tx, btnX, topY + stepY * 1, btnW, bh, "+ Buat Dunia Baru", CGold(), CCream(), 13.5f, [&]() {
             nwGender = 0;
             if (nwPlayer == "Woman" || nwPlayer == "Girl" || nwPlayer == "Boy") nwPlayer = "Man";
             screen = Screen::NewWorld;
         });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 2, railW - 32.0f, bh, "Daftar Dunia", {0.11f,0.14f,0.21f,0.88f}, CCream(), 14.0f, [&]() { scrollY = 0; worldListDirty = true; screen = Screen::WorldList; });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 3, railW - 32.0f, bh, "Pengaturan", {0.11f,0.14f,0.21f,0.88f}, CCream(), 14.0f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Settings; });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 4, railW - 32.0f, bh, "Panduan Bermain", {0.11f,0.14f,0.21f,0.88f}, CCream(), 14.0f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Help; });
-        DrawBtn(sh, tx, rx + 16.0f, by + stepY * 5, railW - 32.0f, bh, "Keluar", CRed(), CCream(), 14.0f, ev.onQuit);
+        DrawBtn(sh, tx, btnX, topY + stepY * 2, btnW, bh, "Daftar Dunia", CPanel(), CCream(), 13.5f, [&]() { scrollY = 0; worldListDirty = true; screen = Screen::WorldList; });
+        DrawBtn(sh, tx, btnX, topY + stepY * 3, btnW, bh, "Pengaturan", CPanel(), CCream(), 13.5f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Settings; });
+        DrawBtn(sh, tx, btnX, topY + stepY * 4, btnW, bh, "Panduan Bermain", CPanel(), CCream(), 13.5f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Help; });
+        DrawBtn(sh, tx, btnX, topY + stepY * 5, btnW, bh, "Kredit", CPanel(), CCream(), 13.5f, [&]() { returnFromSub = Screen::MainMenu; scrollY = 0; screen = Screen::Credits; });
+        DrawBtn(sh, tx, btnX, topY + stepY * 6, btnW, bh, "Keluar", CRed(), CCream(), 13.5f, ev.onQuit);
 
-        // Top-right floating Survivor Profile Chip on open vista
-        float cx = virtW - safeR - 188.0f, cy = safeT + 14.0f;
-        DrawRect(sh, tx.genshinPill, cx, cy, 174.0f, 34.0f, {1, 1, 1, 1});
-        DrawText(sh, tx, "KARAKTER: MAN", cx + 87.0f, cy + 9.5f, 11.5f, CGGold(), 1);
+        // Top-right clean survivor badge (no card framing menu buttons)
+        float cx = virtW - safeR - 184.0f, cy = safeT + 14.0f;
+        DrawRect(sh, tx.genshinPill, cx, cy, 170.0f, 32.0f, {1, 1, 1, 0.92f});
+        DrawText(sh, tx, "KARAKTER: MAN", cx + 85.0f, cy + 8.5f, 11.2f, CGGold(), 1);
+
+        // Bottom-right Main Menu Creator Credit watermark ("Dibuat oleh NanasMuda")
+        float crX = virtW - safeR - 18.0f, crY = virtH - safeB - 38.0f;
+        DrawText(sh, tx, "Dibuat oleh NanasMuda", crX, crY, 13.0f, CGold(), 2);
+        DrawText(sh, tx, "LostBoy · Open-Source Audio & Animasi", crX, crY + 17.0f, 9.6f, {0.82f, 0.93f, 1.0f, 0.88f}, 2);
     }
 
     void RenderHeader(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, const std::string& title, std::function<void()> onClose) {
-        DrawBox(sh, tx, x + 10, y + 8, w - 20, 36, CSlot(), CGold());
-        DrawText(sh, tx, title, x + w * 0.5f, y + 16, 15.5f, CGold(), 1);
-        DrawBtn(sh, tx, x + w - 42, y + 11, 30, 30, "X", CRed(), CCream(), 14, std::move(onClose));
+        DrawText(sh, tx, title, x + w * 0.5f, y + 14, 16.5f, CGold(), 1);
+        DrawRect(sh, tx.white, x + 20, y + 40, w - 40, 1.5f, {0.93f, 0.80f, 0.42f, 0.55f});
+        DrawBtn(sh, tx, x + w - 46, y + 8, 32, 30, "X", CRed(), CCream(), 13.5f, std::move(onClose));
     }
 
     void RenderNewWorld(const ShaderBank& sh, const TextureBank& tx) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
-        float w = 480, h = std::min(404.0f, virtH - 12.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.72f});
+        float w = 500, h = std::min(404.0f, virtH - 12.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         RenderHeader(sh, tx, x, y, w, "DUNIA BARU LOSTBOY", [&]() { screen = Screen::MainMenu; });
 
         DrawText(sh, tx, "Nama Dunia:", x + 20, y + 58, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 52, 265, 29, nwWorld, CSlot(), CGold(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(1, "Nama Dunia", nwWorld); });
+        DrawBtn(sh, tx, x + 195, y + 52, 285, 29, nwWorld, CPanel(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(1, "Nama Dunia", nwWorld); });
 
         DrawText(sh, tx, "Nama Karakter:", x + 20, y + 93, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 87, 265, 29, nwPlayer, CSlot(), CGold(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
+        DrawBtn(sh, tx, x + 195, y + 87, 285, 29, nwPlayer, CPanel(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
 
         DrawText(sh, tx, "Mode Permainan:", x + 20, y + 128, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 122, 128, 29, "Survival", nwMode == 0 ? CGreen() : CPanel(), nwMode == 0 ? CDark() : CCream(), 12.5f, [&]() { nwMode = 0; });
-        DrawBtn(sh, tx, x + 332, y + 122, 128, 29, "Kreatif (Kebal)", nwMode == 1 ? CGold() : CPanel(), nwMode == 1 ? CDark() : CCream(), 12.0f, [&]() { nwMode = 1; });
+        DrawBtn(sh, tx, x + 195, y + 122, 138, 29, "Survival", nwMode == 0 ? CGreen() : CPanel(), CCream(), 12.5f, [&]() { nwMode = 0; });
+        DrawBtn(sh, tx, x + 342, y + 122, 138, 29, "Kreatif (Kebal)", nwMode == 1 ? CGold() : CPanel(), CCream(), 12.0f, [&]() { nwMode = 1; });
         DrawText(sh, tx, nwMode == 1 ? "Kebal serangan/lapar & bebas ambil semua item!" : "Bertahan hidup, kumpulkan bahan, lawan bahaya malam.",
-                 x + 195, y + 156, 10.5f, nwMode == 1 ? CGold() : HexColor(0xc5b89e));
+                 x + 195, y + 156, 10.5f, nwMode == 1 ? CGold() : HexColor(0xbcd6ef));
 
         DrawText(sh, tx, "Kesulitan:", x + 20, y + 181, 13.5f, CCream());
         const char* diffs[3] = {"Mudah", "Normal", "Sulit"};
         for (int i = 0; i < 3; ++i) {
-            DrawBtn(sh, tx, x + 195 + i * 90, y + 175, 84, 29, diffs[i], nwDiff == i ? CGreen() : CPanel(), nwDiff == i ? CDark() : CCream(), 12.5f, [&, i]() { nwDiff = i; });
+            DrawBtn(sh, tx, x + 195 + i * 97, y + 175, 91, 29, diffs[i], nwDiff == i ? CGold() : CPanel(), CCream(), 12.5f, [&, i]() { nwDiff = i; });
         }
 
         DrawText(sh, tx, "Siang/Malam:", x + 20, y + 216, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 332, y + 210, 128, 29, nwDC ? "Aktif" : "Mati", nwDC ? CGreen() : CPanel(), nwDC ? CDark() : CCream(), 13.0f, [&]() { nwDC = !nwDC; });
+        DrawBtn(sh, tx, x + 342, y + 210, 138, 29, nwDC ? "Aktif" : "Mati", nwDC ? CGold() : CPanel(), CCream(), 13.0f, [&]() { nwDC = !nwDC; });
 
         DrawText(sh, tx, "Perubahan Cuaca:", x + 20, y + 251, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 332, y + 245, 128, 29, nwWC ? "Aktif" : "Mati", nwWC ? CGreen() : CPanel(), nwWC ? CDark() : CCream(), 13.0f, [&]() { nwWC = !nwWC; });
+        DrawBtn(sh, tx, x + 342, y + 245, 138, 29, nwWC ? "Aktif" : "Mati", nwWC ? CGold() : CPanel(), CCream(), 13.0f, [&]() { nwWC = !nwWC; });
 
         DrawText(sh, tx, "Seed (opsional):", x + 20, y + 286, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195, y + 280, 265, 29, nwSeed.empty() ? "(Acak)" : nwSeed, CSlot(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(3, "Seed Dunia", nwSeed); });
+        DrawBtn(sh, tx, x + 195, y + 280, 285, 29, nwSeed.empty() ? "(Acak)" : nwSeed, CPanel(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(3, "Seed Dunia", nwSeed); });
 
-        DrawBtn(sh, tx, x + 120, y + h - 54.0f, 240, 42, "Mulai Main", nwMode == 1 ? CGold() : CGreen(), CDark(), 16, [&]() {
+        DrawBtn(sh, tx, x + 130, y + h - 54.0f, 240, 42, "Mulai Main", CGold(), CCream(), 16, [&]() {
             screen = Screen::Playing;
             if (ev.onStartNew) ev.onStartNew(nwWorld, nwPlayer, nwDiff, nwMode, nwDC, nwWC, nwSeed, 0);
         });
@@ -1184,9 +1242,8 @@ private:
     }
 
     void RenderWorldList(const ShaderBank& sh, const TextureBank& tx) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
-        float w = 540, h = std::min(410.0f, virtH - 20.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.72f});
+        float w = std::min(580.0f, virtW - 36.0f), h = std::min(410.0f, virtH - 20.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         RenderHeader(sh, tx, x, y, w, "DAFTAR DUNIA", [&]() { screen = Screen::MainMenu; });
 
         if (worldListDirty) {
@@ -1194,50 +1251,49 @@ private:
             worldListDirty = false;
         }
         const auto& list = cachedWorlds;
-        float bodyY = y + 52, bodyH = h - 110;
+        float bodyY = y + 50, bodyH = h - 108;
         BeginScroll(x + 12, bodyY, w - 24, bodyH);
         const char* diffs[3] = {"Mudah", "Normal", "Sulit"};
         float ry = bodyY + 4 - scrollY;
         if (list.empty()) {
-            DrawText(sh, tx, "Belum ada dunia tersimpan.", x + w * 0.5f, ry + 30, 15, CCream(), 1);
+            DrawText(sh, tx, "Belum ada dunia tersimpan.", x + w * 0.5f, ry + 36, 15, CCream(), 1);
             maxScroll = 0;
         } else {
             for (const auto& it : list) {
-                if (ry + 62 > bodyY && ry < bodyY + bodyH) {
-                    DrawBox(sh, tx, x + 16, ry, w - 32, 58, CSlot(), CPanel());
-                    DrawText(sh, tx, it.name, x + 28, ry + 7, 14.5f, CGold());
+                if (ry + 58 > bodyY && ry < bodyY + bodyH) {
+                    DrawText(sh, tx, it.name, x + 22, ry + 6, 15.0f, CGold());
                     char sub[80];
                     std::snprintf(sub, sizeof(sub), "Hari %d · %s · %s · %s", it.day, it.mode == 1 ? "Kreatif" : "Survival",
                                   diffs[Clamp(float(it.diff), 0, 2) > 1.5f ? 2 : Clamp(float(it.diff), 0, 2) > 0.5f ? 1 : 0], it.playerName.c_str());
-                    DrawText(sh, tx, sub, x + 28, ry + 32, 12.5f, CCream());
+                    DrawText(sh, tx, sub, x + 22, ry + 30, 12.2f, {0.82f, 0.92f, 1.0f, 0.92f});
                     std::string id = it.id, nm = it.name;
-                    DrawBtn(sh, tx, x + w - 172, ry + 11, 70, 34, "Main", CGreen(), CDark(), 13.5f, [&, id]() {
+                    DrawBtn(sh, tx, x + w - 178, ry + 9, 74, 34, "Main", CGold(), CCream(), 13.5f, [&, id]() {
                         screen = Screen::Playing; if (ev.onContinueWorld) ev.onContinueWorld(id);
                     });
-                    DrawBtn(sh, tx, x + w - 94, ry + 11, 70, 34, "Hapus", CRed(), CCream(), 13.5f, [&, id, nm]() {
+                    DrawBtn(sh, tx, x + w - 96, ry + 9, 74, 34, "Hapus", CRed(), CCream(), 13.5f, [&, id, nm]() {
                         AskConfirm("Hapus dunia \"" + nm + "\"?", [&, id]() {
                             if (ev.onDeleteWorld) ev.onDeleteWorld(id);
                             worldListDirty = true;
                         });
                     });
+                    DrawRect(sh, tx.white, x + 20, ry + 54, w - 40, 1.0f, {0.93f, 0.80f, 0.42f, 0.22f});
                 }
-                ry += 64.0f;
+                ry += 60.0f;
             }
-            maxScroll = std::max(0.0f, float(list.size()) * 64.0f - bodyH + 10.0f);
+            maxScroll = std::max(0.0f, float(list.size()) * 60.0f - bodyH + 10.0f);
         }
         EndScroll();
         DrawScrollBar(sh, tx, x + w - 11, bodyY + 2, bodyH - 4);
-        DrawBtn(sh, tx, x + (w - 220) * 0.5f, y + h - 48, 220, 38, "+ Buat Dunia Baru", CGreen(), CDark(), 14.5f, [&]() { screen = Screen::NewWorld; });
+        DrawBtn(sh, tx, x + (w - 220) * 0.5f, y + h - 48, 220, 38, "+ Buat Dunia Baru", CGold(), CCream(), 14.5f, [&]() { screen = Screen::NewWorld; });
     }
 
     void RenderSettings(const ShaderBank& sh, const TextureBank& tx, const SettingsData& S) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
-        float w = 550, h = std::min(412.0f, virtH - 20.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.74f});
+        float w = std::min(580.0f, virtW - 36.0f), h = std::min(412.0f, virtH - 20.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         RenderHeader(sh, tx, x, y, w, "PENGATURAN LOSTBOY", [&]() { screen = returnFromSub; });
 
         sliders.clear();
-        float bodyY = y + 52, bodyH = h - 108;
+        float bodyY = y + 50, bodyH = h - 106;
         BeginScroll(x + 12, bodyY, w - 24, bodyH);
         float ry = bodyY + 4 - scrollY;
 
@@ -1247,30 +1303,30 @@ private:
         };
         auto tog = [&](const char* lbl, bool v, std::function<void()> flip) {
             if (ry + 36 > bodyY && ry < bodyY + bodyH) {
-                DrawBox(sh, tx, x + 16, ry, w - 32, 34, CSlot(), CPanel());
-                DrawText(sh, tx, lbl, x + 28, ry + 8, 13.5f, CCream());
-                DrawBtn(sh, tx, x + w - 110, ry + 4, 84, 26, v ? "Aktif" : "Mati", v ? CGreen() : CPanel(), v ? CDark() : CCream(), 12.5f, std::move(flip));
+                DrawText(sh, tx, lbl, x + 26, ry + 8, 13.5f, CCream());
+                DrawBtn(sh, tx, x + w - 114, ry + 3, 88, 28, v ? "Aktif" : "Mati", v ? CGold() : CSlot(), CCream(), 12.5f, std::move(flip));
+                DrawRect(sh, tx.white, x + 22, ry + 35, w - 44, 1.0f, {0.93f, 0.80f, 0.42f, 0.16f});
             }
             ry += 38.0f;
         };
         auto sld = [&](int sid, const char* lbl, float v, float mn, float mx) {
             if (ry + 36 > bodyY && ry < bodyY + bodyH) {
-                DrawBox(sh, tx, x + 16, ry, w - 32, 34, CSlot(), CPanel());
-                DrawText(sh, tx, lbl, x + 28, ry + 8, 13.5f, CCream());
+                DrawText(sh, tx, lbl, x + 26, ry + 8, 13.5f, CCream());
                 float sx = x + w - 206, sw = 172, sy = ry + 12;
-                DrawRect(sh, tx.white, sx, sy, sw, 10, CDark());
+                DrawRect(sh, tx.rounded, sx, sy, sw, 10, {0.06f, 0.15f, 0.25f, 0.90f});
                 float u = Clamp01((v - mn) / (mx - mn));
-                DrawRect(sh, tx.white, sx, sy, sw * u, 10, CAmber());
+                DrawRect(sh, tx.rounded, sx, sy, sw * u, 10, CGAqua());
                 DrawRect(sh, tx.circle, sx + sw * u - 10, sy - 5, 20, 20, CGold());
                 sliders.push_back({sid, sx - 10, ry, sw + 20, 34, mn, mx});
+                DrawRect(sh, tx.white, x + 22, ry + 35, w - 44, 1.0f, {0.93f, 0.80f, 0.42f, 0.16f});
             }
             ry += 38.0f;
         };
         auto chc = [&](const char* lbl, const char* valTxt, std::function<void()> next) {
             if (ry + 36 > bodyY && ry < bodyY + bodyH) {
-                DrawBox(sh, tx, x + 16, ry, w - 32, 34, CSlot(), CPanel());
-                DrawText(sh, tx, lbl, x + 28, ry + 8, 13.5f, CCream());
-                DrawBtn(sh, tx, x + w - 166, ry + 4, 140, 26, valTxt, CAmber(), CDark(), 12.5f, std::move(next));
+                DrawText(sh, tx, lbl, x + 26, ry + 8, 13.5f, CCream());
+                DrawBtn(sh, tx, x + w - 168, ry + 3, 142, 28, valTxt, CGold(), CCream(), 12.5f, std::move(next));
+                DrawRect(sh, tx.white, x + 22, ry + 35, w - 44, 1.0f, {0.93f, 0.80f, 0.42f, 0.16f});
             }
             ry += 38.0f;
         };
@@ -1314,9 +1370,8 @@ private:
     }
 
     void RenderHelp(const ShaderBank& sh, const TextureBank& tx) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
-        float w = 560, h = std::min(410.0f, virtH - 20.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.74f});
+        float w = std::min(580.0f, virtW - 36.0f), h = std::min(410.0f, virtH - 20.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         RenderHeader(sh, tx, x, y, w, "CARA MAIN LOSTBOY", [&]() { screen = returnFromSub; });
 
         static const std::vector<std::string> lines = {
@@ -1345,7 +1400,9 @@ private:
             "· Buat Peta Dunia untuk memunculkan tombol Peta di kanan atas.",
             "· Tahan Teropong untuk memperbesar jarak pandang dan mengintip pulau.",
             "· Tahan Busur Panah untuk membidik, lalu lepas untuk menembak Anak Panah.",
-            "· Buat Lentera Badai (tahan hujan), Tombak Besi, & Kompas arah pulang."
+            "· Buat Lentera Badai (tahan hujan), Tombak Besi, & Kompas arah pulang.",
+            "· Buat Tali dari 3 Serat untuk mengikat, menarik, & menambatkan hewan ke pohon/benda.",
+            "· Buat Kargo Kapal di Meja 3x3 & pasang di belakang kapal untuk mengangkut hingga 4 hewan!"
         };
         float bodyY = y + 52, bodyH = h - 66;
         BeginScroll(x + 12, bodyY, w - 24, bodyH);
@@ -1362,18 +1419,57 @@ private:
         DrawScrollBar(sh, tx, x + w - 11, bodyY + 2, bodyH - 4);
     }
 
+    void RenderCredits(const ShaderBank& sh, const TextureBank& tx) {
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.76f});
+        float w = std::min(580.0f, virtW - 36.0f), h = std::min(410.0f, virtH - 20.0f), x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        RenderHeader(sh, tx, x, y, w, "KREDIT & PEMBUAT", [&]() { screen = returnFromSub; });
+
+        static const std::vector<std::string> lines = {
+            "— KREATOR & PENGEMBANG —",
+            "· Dibuat oleh NanasMuda",
+            "· LostBoy Survival & Eksplorasi Laut (Android C++ / OpenGL ES 3)",
+            "",
+            "— ANIMASI 3D OPEN-SOURCE —",
+            "· Quaternius — Universal Animation Library 1 & 2 (Lisensi CC0 1.0)",
+            "",
+            "— EFEK SUARA, MUSIK & SUARA HEWAN OPEN-SOURCE —",
+            "· Kenney — Audio / Impact / Interface Sounds (Lisensi CC0 1.0)",
+            "· ElCeejo — animalia: Domba, Sapi, Kuda & Ayam (Lisensi MIT)",
+            "· CubesAndPortals — Suara Zombie, Petir, Air & Musik (Lisensi MIT)",
+            "· Luanti minetest_game & t-affeldt/regional_weather (CC BY-SA / CC0)",
+            "· x_bows & hbhunger contributors — Panah & Makan (Open-Source)",
+            "· Wikimedia Commons — Cruise Ship Albatros Ship Horn (CC0 Public Domain)"
+        };
+        float bodyY = y + 52, bodyH = h - 102;
+        BeginScroll(x + 12, bodyY, w - 24, bodyH);
+        float ry = bodyY + 6 - scrollY;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const auto& l = lines[i];
+            if (ry + 24 > bodyY && ry < bodyY + bodyH) {
+                bool isHdr = !l.empty() && l[0] == '\xe2';
+                bool isCreator = (i == 1);
+                DrawText(sh, tx, l, x + 24, ry, isCreator ? 15.0f : (isHdr ? 14.0f : 12.6f),
+                         isCreator ? CGold() : (isHdr ? CGAqua() : CCream()));
+            }
+            ry += 23.0f;
+        }
+        maxScroll = std::max(0.0f, float(lines.size()) * 23.0f - bodyH + 14.0f);
+        EndScroll();
+        DrawScrollBar(sh, tx, x + w - 11, bodyY + 2, bodyH - 4);
+        DrawBtn(sh, tx, x + (w - 180) * 0.5f, y + h - 44, 180, 34, "Kembali", CGold(), CCream(), 14.0f, [&]() { screen = returnFromSub; });
+    }
+
     void RenderPause(const ShaderBank& sh, const TextureBank& tx, const std::string& wName) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.6f});
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.72f});
         float w = 340, h = 382, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
         RenderHeader(sh, tx, x, y, w, "JEDA · LOSTBOY", [&]() { screen = Screen::Playing; });
-        DrawBtn(sh, tx, x + 25, y + 56, 290, 42, "Lanjutkan", CGreen(), CDark(), 15, [&]() { screen = Screen::Playing; });
-        DrawBtn(sh, tx, x + 25, y + 108, 290, 42, "Simpan Game", CAmber(), CDark(), 15, [&]() { if (ev.onSave) ev.onSave(); ShowFeed("Game tersimpan"); });
+        DrawBtn(sh, tx, x + 25, y + 56, 290, 42, "Lanjutkan", CGold(), CCream(), 15, [&]() { screen = Screen::Playing; });
+        DrawBtn(sh, tx, x + 25, y + 108, 290, 42, "Simpan Game", CGold(), CCream(), 15, [&]() { if (ev.onSave) ev.onSave(); ShowFeed("Game tersimpan"); });
         DrawBtn(sh, tx, x + 25, y + 160, 290, 42, "Pengaturan", CPanel(), CCream(), 15, [&]() { returnFromSub = Screen::Pause; scrollY = 0; screen = Screen::Settings; });
         DrawBtn(sh, tx, x + 25, y + 212, 290, 42, "Cara Main", CPanel(), CCream(), 15, [&]() { returnFromSub = Screen::Pause; scrollY = 0; screen = Screen::Help; });
-        DrawBtn(sh, tx, x + 25, y + 264, 290, 42, "Kembali ke Menu", CPanel(), CCream(), 15, [&]() { if (ev.onSave) ev.onSave(); screen = Screen::MainMenu; });
+        DrawBtn(sh, tx, x + 25, y + 264, 290, 42, "Kembali ke Menu", CPanel(), CCream(), 15, [&]() { if (ev.onSave) ev.onSave(); screen = Screen::MainMenu; if (ev.onBackToMenu) ev.onBackToMenu(); });
         DrawBtn(sh, tx, x + 25, y + 316, 290, 42, "Hapus Dunia Ini", CRed(), CCream(), 15, [&, wName]() {
-            AskConfirm("Hapus dunia \"" + wName + "\" selamanya?", [&]() { if (ev.onDeleteWorld) ev.onDeleteWorld("__CURRENT__"); screen = Screen::MainMenu; });
+            AskConfirm("Hapus dunia \"" + wName + "\" selamanya?", [&]() { if (ev.onDeleteWorld) ev.onDeleteWorld("__CURRENT__"); screen = Screen::MainMenu; if (ev.onBackToMenu) ev.onBackToMenu(); });
         });
     }
 
@@ -2016,12 +2112,11 @@ private:
     }
 
     void RenderDeath(const ShaderBank& sh, const TextureBank& tx, int = 0) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.22f,0,0,0.72f});
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.16f, 0.02f, 0.04f, 0.76f});
         float w = 360, h = 210, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawBox(sh, tx, x, y, w, h, CWood(), CRed());
         DrawText(sh, tx, "MAN KEHABISAN NYAWA!", virtW * 0.5f, y + 32, 19, CRed(), 1);
         DrawText(sh, tx, "Kamu pingsan di alam liar.", virtW * 0.5f, y + 76, 14, CCream(), 1);
-        DrawBtn(sh, tx, x + 70, y + 136, 220, 44, "Bangun Kembali", CGreen(), CDark(), 16, [&]() {
+        DrawBtn(sh, tx, x + 70, y + 136, 220, 44, "Bangun Kembali", CGold(), CCream(), 16, [&]() {
             screen = Screen::Playing; if (ev.onRespawn) ev.onRespawn();
         });
     }
@@ -2248,14 +2343,14 @@ private:
     }
 
     void RenderConfirm(const ShaderBank& sh, const TextureBank& tx) {
-        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0,0,0,0.65f});
-        float w = 390, h = 180, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
-        DrawBox(sh, tx, x, y, w, h, CWood(), CGold());
-        DrawText(sh, tx, cfmMsg, virtW * 0.5f, y + 46, 14.5f, CCream(), 1);
-        DrawBtn(sh, tx, x + 46, y + 114, 128, 42, "Tidak", CPanel(), CCream(), 15, [&]() {
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.80f});
+        float w = 410, h = 172, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        DrawText(sh, tx, cfmMsg, virtW * 0.5f, y + 40, 14.8f, CCream(), 1);
+        DrawRect(sh, tx.white, x + 36, y + 78, w - 72, 1.2f, {0.93f, 0.80f, 0.42f, 0.36f});
+        DrawBtn(sh, tx, x + 52, y + 106, 132, 42, "Tidak", CPanel(), CCream(), 15, [&]() {
             cfmOpen = false; auto cb = cfmNo; cfmYes = nullptr; cfmNo = nullptr; if (cb) cb();
         });
-        DrawBtn(sh, tx, x + 216, y + 114, 128, 42, "Ya", CGreen(), CDark(), 15, [&]() {
+        DrawBtn(sh, tx, x + 226, y + 106, 132, 42, "Ya", CGold(), CCream(), 15, [&]() {
             cfmOpen = false; auto cb = cfmYes; cfmYes = nullptr; cfmNo = nullptr; if (cb) cb();
         });
     }

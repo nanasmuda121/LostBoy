@@ -54,7 +54,16 @@ struct WorldEntity {
     bool angry = false;
     bool mounted = false;
     bool burning = false;
+    bool leashed = false;
+    bool hitched = false;
+    Vec3 hitchPos{};
+    std::string hitchObjKey;
+    int boatIdx = -1;
+    Vec2 boatLocal{};
+    float boatPitch = 0.0f, boatRoll = 0.0f;
     float speed = 0;
+    float soundCd = 4.0f;
+    float hoofAccum = 0.0f;
 
     // Independent UAL2 animation player for custom rigged Zombies
     AnimPlayer anim;
@@ -178,6 +187,179 @@ public:
         return nullptr;
     }
 
+    WorldEntity* FindLeashed() {
+        for (auto& e : list) if (e.leashed) return &e;
+        return nullptr;
+    }
+
+    const WorldEntity* FindLeashedConst() const {
+        for (const auto& e : list) if (e.leashed) return &e;
+        return nullptr;
+    }
+
+    WorldEntity* FindNearestTiedOrTame(const Vec3& pos, float maxDist, bool onlyTied) {
+        WorldEntity* best = nullptr;
+        float bestD2 = maxDist * maxDist;
+        for (auto& e : list) {
+            if (e.type == EntityType::Zombie || e.mounted || e.boatIdx >= 0) continue;
+            if (onlyTied && !e.leashed && !e.hitched) continue;
+            float dx = e.x - pos.x, dz = e.z - pos.z;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < bestD2) { bestD2 = d2; best = &e; }
+        }
+        return best;
+    }
+
+    int CountOnBoat(int bi) const {
+        int c = 0;
+        for (const auto& e : list) if (e.boatIdx == bi) ++c;
+        return c;
+    }
+
+    Vec3 NeckPos(const WorldEntity& e) const {
+        float sy = std::sin(e.ry), cy = std::cos(e.ry);
+        switch (e.type) {
+            case EntityType::Horse:   return {e.x + sy * 0.56f, e.y + 1.24f, e.z + cy * 0.56f};
+            case EntityType::Cow:     return {e.x + sy * 0.52f, e.y + 0.96f, e.z + cy * 0.52f};
+            case EntityType::Sheep:   return {e.x + sy * 0.36f, e.y + 0.72f, e.z + cy * 0.36f};
+            case EntityType::Chicken: return {e.x + sy * 0.16f, e.y + 0.42f, e.z + cy * 0.16f};
+            default:                  return {e.x, e.y + 1.0f, e.z};
+        }
+    }
+
+    bool BoardOnBoat(WorldEntity& e, int bi, const PlacedObj& boat, RimbaAudio& audio, std::string& outToast) {
+        if (e.type == EntityType::Zombie) return false;
+        int cap = boat.hasCargo ? 4 : 1;
+        bool used[4]{};
+        for (const auto& other : list) {
+            if (other.boatIdx != bi) continue;
+            if (!boat.hasCargo) { used[0] = true; break; }
+            static const float kC[4][2] = {{-0.58f, -5.45f}, {0.58f, -5.45f}, {-0.58f, -6.90f}, {0.58f, -6.90f}};
+            int bestS = 0; float bd = 1e9f;
+            for (int k = 0; k < 4; ++k) {
+                float dd = std::hypot(other.boatLocal.x - kC[k][0], other.boatLocal.y - kC[k][1]);
+                if (dd < bd) { bd = dd; bestS = k; }
+            }
+            used[bestS] = true;
+        }
+        int pick = -1;
+        for (int k = 0; k < cap; ++k) if (!used[k]) { pick = k; break; }
+        if (pick < 0) {
+            outToast = boat.hasCargo ? "Kargo kapal penuh! (Maks 4 hewan)" : "Kapal penuh! Pasang Kargo Kapal untuk muat lebih banyak";
+            return false;
+        }
+        static const float kCargoSlots[4][2] = {{-0.58f, -5.45f}, {0.58f, -5.45f}, {-0.58f, -6.90f}, {0.58f, -6.90f}};
+        Vec2 loc = boat.hasCargo ? Vec2{kCargoSlots[pick][0], kCargoSlots[pick][1]} : Vec2{0.0f, -2.55f};
+        e.boatIdx = bi;
+        e.boatLocal = loc;
+        e.leashed = false;
+        e.hitched = false;
+        e.mounted = false;
+        e.fleeing = false;
+        e.speed = 0.0f; e.vx = e.vz = e.vy = 0.0f;
+        Mat4 BM = Mat4::TRS({boat.x, boat.y, boat.z}, Quat::EulerDeg(boat.bs.pitch * kRad2Deg, boat.ry * kRad2Deg, boat.bs.roll * kRad2Deg), {1,1,1});
+        Vec3 wp = BM.TransformPoint({loc.x, 0.57f, loc.y});
+        e.x = wp.x; e.y = wp.y; e.z = wp.z; e.ry = boat.ry;
+        e.boatPitch = boat.bs.pitch; e.boatRoll = boat.bs.roll;
+        audio.Play(VoiceKey(e.type, "idle"), 0.85f);
+        outToast = TypeName(e.type) + (boat.hasCargo ? " dinaikkan ke kargo kapal!" : " dinaikkan ke kapal!");
+        return true;
+    }
+
+    int UnloadFromBoat(int bi, const PlacedObj& boat, const World& world, RimbaAudio& audio) {
+        int unloaded = 0;
+        float sy = std::sin(boat.ry), cy = std::cos(boat.ry);
+        Vec3 dropOrigin{
+            boat.x - sy * (boat.hasCargo ? 8.8f : 4.2f),
+            boat.y,
+            boat.z - cy * (boat.hasCargo ? 8.8f : 4.2f)
+        };
+        float bestX = dropOrigin.x, bestZ = dropOrigin.z, bestScore = -1e9f;
+        for (int r = 1; r <= 7; ++r) {
+            for (int k = 0; k < 12; ++k) {
+                float a = k * (kTau / 12.0f);
+                float tx = boat.x - sy * (boat.hasCargo ? 6.2f : 2.8f) + std::cos(a) * float(r) * 1.4f;
+                float tz = boat.z - cy * (boat.hasCargo ? 6.2f : 2.8f) + std::sin(a) * float(r) * 1.4f;
+                float h = world.H(tx, tz);
+                if (h < -0.55f || !world.CanOccupy(tx, tz, h)) continue;
+                float sc = h - float(r) * 0.12f;
+                if (h >= 0.05f) sc += 2.0f;
+                if (sc > bestScore) { bestScore = sc; bestX = tx; bestZ = tz; }
+            }
+            if (bestScore > 1.2f) break;
+        }
+        int slotIdx = 0;
+        for (auto& e : list) {
+            if (e.boatIdx != bi) continue;
+            float ang = slotIdx * 1.75f;
+            float rad = 0.65f * float(slotIdx > 0 ? 1 : 0);
+            e.boatIdx = -1;
+            e.boatPitch = e.boatRoll = 0.0f;
+            e.x = bestX + std::cos(ang) * rad;
+            e.z = bestZ + std::sin(ang) * rad;
+            e.y = std::max(world.H(e.x, e.z), -0.35f);
+            e.vy = 0.0f; e.speed = 0.0f;
+            e.leashed = false; e.hitched = false;
+            ++slotIdx;
+            ++unloaded;
+        }
+        if (unloaded > 0) audio.Play("pick");
+        return unloaded;
+    }
+
+    void ResolveCollisions(PlayerState& ps, const World& world) {
+        const float playerR = 0.36f;
+        // 1. Solid entity-entity separation (horses, cows, sheep, chickens, zombies never fuse inside each other)
+        for (size_t i = 0; i < list.size(); ++i) {
+            WorldEntity& a = list[i];
+            if (a.mounted || a.boatIdx >= 0) continue;
+            for (size_t j = i + 1; j < list.size(); ++j) {
+                WorldEntity& b = list[j];
+                if (b.mounted || b.boatIdx >= 0) continue;
+                if (std::abs((a.y + 0.6f) - (b.y + 0.6f)) > 1.35f) continue;
+                float dx = a.x - b.x, dz = a.z - b.z;
+                float minD = (a.radius + b.radius) * 0.90f;
+                float d2 = dx * dx + dz * dz;
+                if (d2 < minD * minD) {
+                    float d = std::sqrt(d2);
+                    float nx = (d > 0.001f) ? dx / d : 1.0f;
+                    float nz = (d > 0.001f) ? dz / d : 0.0f;
+                    float push = (minD - d) * 0.5f;
+                    float ax = a.x + nx * push, az = a.z + nz * push;
+                    float bx = b.x - nx * push, bz = b.z - nz * push;
+                    if (world.CanOccupy(ax, az, a.y)) { a.x = ax; a.z = az; }
+                    if (world.CanOccupy(bx, bz, b.y)) { b.x = bx; b.z = bz; }
+                }
+            }
+        }
+        // 2. Solid player <-> entity collision (animals and zombies physically block walking through them!)
+        if (ps.boatIdx < 0 && !ps.sl) {
+            for (auto& e : list) {
+                if (e.mounted || (ps.mountIdx == e.id)) continue;
+                if (std::abs((ps.y + 0.72f) - (e.y + 0.65f)) > 1.35f) continue;
+                float dx = ps.x - e.x, dz = ps.z - e.z;
+                float minD = playerR + e.radius;
+                float d2 = dx * dx + dz * dz;
+                if (d2 < minD * minD) {
+                    float d = std::sqrt(d2);
+                    float nx = (d > 0.001f) ? dx / d : 0.0f;
+                    float nz = (d > 0.001f) ? dz / d : 1.0f;
+                    float overlap = minD - d;
+                    if (e.boatIdx >= 0) {
+                        ps.x += nx * overlap; ps.z += nz * overlap;
+                    } else {
+                        float npx = ps.x + nx * overlap * 0.70f;
+                        float npz = ps.z + nz * overlap * 0.70f;
+                        float nex = e.x - nx * overlap * 0.30f;
+                        float nez = e.z - nz * overlap * 0.30f;
+                        ps.x = npx; ps.z = npz;
+                        if (world.CanOccupy(nex, nez, e.y)) { e.x = nex; e.z = nez; }
+                    }
+                }
+            }
+        }
+    }
+
     void SpawnAround(const PlayerState& ps, const World& world, float dayLight) {
         int animalCnt = 0, zombieCnt = 0;
         for (const auto& e : list) {
@@ -230,6 +412,8 @@ public:
         e.ry = rng.Next() * kTau;
         e.wanderYaw = e.ry;
         e.stateTimer = 1.0f + rng.Next() * 3.0f;
+        e.soundCd = 1.8f + rng.Next() * 7.0f;
+        e.hoofAccum = 0.0f;
         e.anim.Reset();
         if (t == EntityType::Zombie) e.anim.cur = "Zombie_Idle_Loop";
         switch (t) {
@@ -259,6 +443,22 @@ public:
         return best;
     }
 
+    static const char* VoiceKey(EntityType t, const char* kind) {
+        switch (t) {
+            case EntityType::Zombie:
+                return std::strcmp(kind, "die") == 0 ? "zombie_die" : (std::strcmp(kind, "hurt") == 0 ? "zombie_hurt" : "zombie_idle");
+            case EntityType::Sheep:
+                return std::strcmp(kind, "die") == 0 ? "sheep_die" : (std::strcmp(kind, "hurt") == 0 ? "sheep_hurt" : "sheep_idle");
+            case EntityType::Cow:
+                return std::strcmp(kind, "die") == 0 ? "cow_die" : (std::strcmp(kind, "hurt") == 0 ? "cow_hurt" : "cow_idle");
+            case EntityType::Horse:
+                return std::strcmp(kind, "die") == 0 ? "horse_die" : (std::strcmp(kind, "hurt") == 0 ? "horse_hurt" : "horse_idle");
+            case EntityType::Chicken:
+                return std::strcmp(kind, "die") == 0 ? "chicken_die" : (std::strcmp(kind, "hurt") == 0 ? "chicken_hurt" : "chicken_idle");
+        }
+        return "sheep_idle";
+    }
+
     bool DamageEntity(WorldEntity& e, float dmg, float kbX, float kbZ, World& world, RimbaAudio& audio, std::string& outToast) {
         e.hp -= dmg;
         e.hitFlash = 0.28f;
@@ -266,6 +466,10 @@ public:
         e.vz += kbZ * 4.5f;
         e.vy = std::max(e.vy, 2.4f);
         audio.Play("hit");
+        if (e.hp > 0.0f) {
+            audio.Play(VoiceKey(e.type, "hurt"), 0.92f, 0.94f + rng.Next() * 0.12f);
+            e.soundCd = std::max(e.soundCd, 2.2f);
+        }
 
         if (e.type == EntityType::Zombie) {
             e.angry = true;
@@ -304,7 +508,8 @@ public:
                     break;
             }
             outToast = TypeName(e.type) + " dikalahkan!";
-            audio.Play("pick");
+            audio.Play(VoiceKey(e.type, "die"), 0.95f, 0.94f + rng.Next() * 0.12f);
+            audio.Play("pick", 0.65f);
             int deadId = e.id;
             list.erase(std::remove_if(list.begin(), list.end(), [deadId](const WorldEntity& x) { return x.id == deadId; }), list.end());
             return true;
@@ -312,7 +517,7 @@ public:
         return false;
     }
 
-    int Step(float dt, PlayerState& ps, World& world, float dayLight, float rainK, bool busy, int difficulty, RimbaAudio& audio) {
+    int Step(float dt, PlayerState& ps, World& world, float dayLight, float rainK, bool busy, int difficulty, RimbaAudio& audio, float waveTime = 0.0f) {
         spawnTimer -= dt;
         if (spawnTimer <= 0.0f) {
             spawnTimer = 2.4f;
@@ -326,7 +531,7 @@ public:
             auto& e = list[i];
             float pd = std::hypot(e.x - ps.x, e.z - ps.z);
 
-            if (!e.mounted && pd > 74.0f) {
+            if (!e.mounted && e.boatIdx < 0 && !e.leashed && !e.hitched && pd > 74.0f) {
                 list.erase(list.begin() + i);
                 continue;
             }
@@ -334,6 +539,35 @@ public:
             if (e.hitFlash > 0) e.hitFlash = std::max(0.0f, e.hitFlash - dt);
             if (e.attackCd > 0) e.attackCd = std::max(0.0f, e.attackCd - dt);
             if (e.attackAnimT > 0) e.attackAnimT = std::max(0.0f, e.attackAnimT - dt);
+
+            // Sync tethered animals hitched to cut trees
+            if (e.hitched && !e.hitchObjKey.empty() && world.removed.count(e.hitchObjKey) > 0) {
+                e.hitched = false;
+                e.hitchObjKey.clear();
+            }
+
+            if (e.boatIdx >= 0) {
+                if (e.boatIdx >= int(world.placed.size()) || world.placed[e.boatIdx].id != "perahu") {
+                    e.boatIdx = -1; e.boatPitch = e.boatRoll = 0.0f;
+                } else {
+                    const PlacedObj& b = world.placed[e.boatIdx];
+                    Mat4 BM = Mat4::TRS({b.x, b.y, b.z}, Quat::EulerDeg(b.bs.pitch * kRad2Deg, b.ry * kRad2Deg, b.bs.roll * kRad2Deg), {1,1,1});
+                    Vec3 wp = BM.TransformPoint({e.boatLocal.x, 0.57f, e.boatLocal.y});
+                    e.x = wp.x; e.y = wp.y; e.z = wp.z;
+                    e.ry = b.ry + std::sin(waveTime * 0.45f + float(e.id) * 1.7f) * 0.28f;
+                    e.boatPitch = b.bs.pitch;
+                    e.boatRoll = b.bs.roll;
+                    e.moving = false; e.speed = 0.0f;
+                    e.walkPhase += dt * 1.5f;
+                    e.grazeAmt = 0.15f + 0.15f * std::sin(waveTime + float(e.id));
+                    e.soundCd -= dt;
+                    if (e.soundCd <= 0.0f) {
+                        e.soundCd = 9.0f + rng.Next() * 12.0f;
+                        if (pd < 32.0f) audio.Play3D(VoiceKey(e.type, "idle"), pd, 32.0f, 0.78f, 0.08f);
+                    }
+                    continue;
+                }
+            }
 
             if (e.mounted) {
                 e.x = ps.x;
@@ -344,6 +578,18 @@ public:
                 e.moving = ps.mv > 0.12f;
                 e.walkPhase += dt * (e.moving ? (4.0f + ps.mv * (ps.runNow ? 6.2f : 3.8f)) : 1.5f);
                 e.grazeAmt = 0.0f;
+                if (e.moving && e.type == EntityType::Horse) {
+                    e.hoofAccum += e.speed * dt;
+                    if (e.hoofAccum >= 1.95f) {
+                        e.hoofAccum = 0.0f;
+                        audio.Play("horse_hoof", ps.runNow ? 0.62f : 0.44f);
+                    }
+                }
+                e.soundCd -= dt;
+                if (e.soundCd <= 0.0f) {
+                    e.soundCd = 11.0f + rng.Next() * 14.0f;
+                    audio.Play("horse_idle", 0.55f, 0.95f + rng.Next() * 0.10f);
+                }
                 continue;
             }
 
@@ -357,7 +603,7 @@ public:
                 if (e.burning) {
                     e.hp -= 5.8f * dt;
                     if (e.hp <= 0.0f) {
-                        audio.Play("hit");
+                        audio.Play3D("zombie_die", pd, 30.0f, 0.88f);
                         world.SpawnDrop("busuk", 1, {e.x, e.y + 0.5f, e.z}, {0, 2.0f, 0});
                         list.erase(list.begin() + i);
                         continue;
@@ -383,6 +629,7 @@ public:
                         e.attackCd = 1.85f;
                         e.attackAnimT = 0.72f;
                         if (animBankPtr) e.anim.CrossFade("Zombie_Scratch", 0.08f, 1.8f, true);
+                        audio.Play3D("zombie_attack", pd, 24.0f, 0.95f);
                         int dmg = 5 + difficulty * 2;
                         playerHurtDmg += dmg;
                     }
@@ -415,13 +662,25 @@ public:
                     }
                     e.anim.speed = zSp;
                 }
+            } else if (e.leashed) {
+                e.fleeing = false;
+                float ld = std::hypot(dxP, dzP);
+                if (ld > 2.15f) {
+                    wantMove = true;
+                    e.wanderYaw = std::atan2(dxP, dzP);
+                    targetSpd = Clamp((ld - 1.9f) * 2.8f, 2.2f, 7.6f);
+                } else {
+                    wantMove = false;
+                    targetSpd = 0.0f;
+                }
+                e.grazeAmt = 0.0f;
             } else {
                 if (e.fleeing) {
                     e.stateTimer -= dt;
                     wantMove = true;
                     targetSpd = (e.type == EntityType::Horse) ? 5.0f : (e.type == EntityType::Chicken ? 3.8f : 4.2f);
                     if (e.stateTimer <= 0.0f) e.fleeing = false;
-                } else if (e.type == EntityType::Chicken && pd < 5.5f * sneakFactor && ps.mv > 0.3f) {
+                } else if (e.type == EntityType::Chicken && !e.hitched && pd < 5.5f * sneakFactor && ps.mv > 0.3f) {
                     e.fleeing = true;
                     e.stateTimer = 2.2f;
                     e.wanderYaw = std::atan2(-dxP, -dzP);
@@ -433,10 +692,18 @@ public:
                         e.stateTimer = 2.2f + rng.Next() * 4.0f;
                         if (rng.Next() < 0.55f) {
                             e.moving = true;
-                            e.wanderYaw += (rng.Next() - 0.5f) * 2.2f;
+                            if (e.hitched && std::hypot(e.x - e.hitchPos.x, e.z - e.hitchPos.z) > 2.6f) {
+                                e.wanderYaw = std::atan2(e.hitchPos.x - e.x, e.hitchPos.z - e.z);
+                            } else {
+                                e.wanderYaw += (rng.Next() - 0.5f) * 2.2f;
+                            }
                         } else {
                             e.moving = false;
                         }
+                    }
+                    if (e.hitched && std::hypot(e.x - e.hitchPos.x, e.z - e.hitchPos.z) > 3.25f) {
+                        e.moving = true;
+                        e.wanderYaw = std::atan2(e.hitchPos.x - e.x, e.hitchPos.z - e.z);
                     }
                     wantMove = e.moving;
                     targetSpd = wantMove ? (e.type == EntityType::Horse ? 1.95f : 1.35f) : 0.0f;
@@ -444,14 +711,14 @@ public:
                 }
             }
 
-            if (wantMove) {
+            if (wantMove && !e.leashed) {
                 float aheadX = e.x + std::sin(e.wanderYaw) * 1.8f;
                 float aheadZ = e.z + std::cos(e.wanderYaw) * 1.8f;
-                if (world.H(aheadX, aheadZ) < 0.15f) e.wanderYaw += kPi * 0.72f;
+                if (world.H(aheadX, aheadZ) < 0.15f && world.BoatDeck(aheadX, aheadZ) < -1e8f) e.wanderYaw += kPi * 0.72f;
             }
 
             float turnDiff = WrapAngle(e.wanderYaw - e.ry);
-            e.ry += turnDiff * std::min(1.0f, dt * (e.fleeing || e.angry ? 7.0f : 4.0f));
+            e.ry += turnDiff * std::min(1.0f, dt * (e.fleeing || e.angry || e.leashed ? 7.0f : 4.0f));
             float dv = (targetSpd * (wantMove ? 1.0f : 0.0f) - e.speed);
             e.speed += dv * std::min(1.0f, dt * 6.0f);
 
@@ -463,15 +730,41 @@ public:
             float nx = e.x + moveVx * dt;
             float nz = e.z + moveVz * dt;
             float nh = world.H(nx, nz);
-            if (nh > -0.15f && world.CanOccupy(nx, nz, e.y)) {
+            bool onDeckMove = (world.BoatDeck(nx, nz) > -1e8f);
+            bool canStepWater = e.leashed || onDeckMove || nh > -0.15f;
+            if (canStepWater && world.CanOccupy(nx, nz, e.y)) {
                 e.x = nx; e.z = nz;
-            } else if (e.fleeing || e.angry) {
+            } else if (e.fleeing || e.angry || e.leashed) {
                 e.wanderYaw += 0.9f * dt * 6.0f;
             } else {
                 e.moving = false;
             }
 
-            float gnd = world.H(e.x, e.z);
+            // Elastic rope pull bounds for leashed and hitched animals
+            if (e.leashed) {
+                float rdx = e.x - ps.x, rdz = e.z - ps.z;
+                float rd = std::hypot(rdx, rdz);
+                if (rd > 5.4f) {
+                    float pullX = ps.x + rdx * (5.4f / rd);
+                    float pullZ = ps.z + rdz * (5.4f / rd);
+                    if (world.CanOccupy(pullX, pullZ, e.y)) { e.x = pullX; e.z = pullZ; }
+                }
+            } else if (e.hitched) {
+                float rdx = e.x - e.hitchPos.x, rdz = e.z - e.hitchPos.z;
+                float rd = std::hypot(rdx, rdz);
+                if (rd > 3.85f) {
+                    float pullX = e.hitchPos.x + rdx * (3.85f / rd);
+                    float pullZ = e.hitchPos.z + rdz * (3.85f / rd);
+                    if (world.CanOccupy(pullX, pullZ, e.y)) { e.x = pullX; e.z = pullZ; }
+                }
+            }
+
+            float gnd = world.Ground(e.x, e.z, e.y);
+            if (e.leashed || world.H(e.x, e.z) < -0.55f) {
+                float waveY = WaterSystem::WaveHeightWorld(e.x, e.z, waveTime, world.seed);
+                float swimFloor = waveY - 0.55f;
+                if (world.BoatDeck(e.x, e.z) < -1e8f && gnd < swimFloor) gnd = swimFloor;
+            }
             if (e.y > gnd + 0.02f || e.vy > 0.0f) {
                 e.vy -= 18.0f * dt;
                 e.y += e.vy * dt;
@@ -481,7 +774,25 @@ public:
             }
 
             e.walkPhase += dt * (e.speed > 0.25f ? (2.2f + e.speed * 2.1f) : 1.6f);
+
+            // Real open-source ambient voice playback attenuated by distance + horse hoofsteps
+            e.soundCd -= dt;
+            if (e.soundCd <= 0.0f) {
+                bool activeChasing = (e.type == EntityType::Zombie && e.angry) || e.fleeing;
+                e.soundCd = activeChasing ? (3.2f + rng.Next() * 4.5f) : (7.0f + rng.Next() * 11.5f);
+                if (pd < 32.0f) {
+                    audio.Play3D(VoiceKey(e.type, "idle"), pd, 32.0f, e.type == EntityType::Zombie ? 0.90f : 0.78f, 0.08f);
+                }
+            }
+            if (e.type == EntityType::Horse && e.speed > 1.2f && pd < 22.0f) {
+                e.hoofAccum += e.speed * dt;
+                if (e.hoofAccum >= 1.95f) {
+                    e.hoofAccum = 0.0f;
+                    audio.Play3D("horse_hoof", pd, 22.0f, 0.48f, 0.07f);
+                }
+            }
         }
+        ResolveCollisions(ps, world);
         return playerHurtDmg;
     }
 
@@ -518,7 +829,10 @@ private:
         }
         float hop = (e.type == EntityType::Chicken && stride > 0.1f) ? std::abs(std::sin(ph * 2.0f)) * 0.06f : 0.0f;
 
-        Mat4 root = Mat4::TRS({e.x, e.y + hop, e.z}, Quat::EulerDeg(0, e.ry * kRad2Deg, 0), {1, 1, 1});
+        Mat4 root = Mat4::TRS({e.x, e.y + hop, e.z},
+                              e.boatIdx >= 0 ? (Quat::EulerDeg(e.boatPitch * kRad2Deg, e.ry * kRad2Deg, e.boatRoll * kRad2Deg))
+                                             : Quat::EulerDeg(0, e.ry * kRad2Deg, 0),
+                              {1, 1, 1});
         GLuint tex = shadowOnly ? 0 : m.customTex;
 
         // 1. Continuous GPU-Skinned Entities (Zombie + Cow + Horse + Chicken -> zero seams/holes!)

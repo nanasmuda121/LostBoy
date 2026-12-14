@@ -25,6 +25,7 @@ struct PlacedObj {
     std::string id;
     float x = 0, y = 0, z = 0, ry = 0, fuel = 1.0f, dw = 0, wt = 0;
     bool isOut = false;
+    bool hasCargo = false;
     BoatPhysics bs;
 };
 
@@ -137,6 +138,10 @@ public:
                     if (std::abs(locX) < 0.50f && locZ > 0.34f && locZ < 1.26f) return p.y + 0.90f;
                     return p.y + 0.57f;
                 }
+            }
+            if (p.hasCargo) {
+                if (locZ >= -8.06f && locZ <= -4.28f && std::abs(locX) <= 1.36f) return p.y + 0.57f;
+                if (locZ >= -4.28f && locZ <= -3.35f && std::abs(locX) <= 0.64f) return p.y + 0.57f;
             }
         }
         return -1e9f;
@@ -378,6 +383,14 @@ public:
                         if (std::abs(locX) < 0.52f && locZ > 0.34f && locZ < 1.26f && y < p.y + 0.96f) return false;
                         if (std::hypot(locX, locZ - 1.60f) < 0.26f) return false;
                     }
+                } else if (p.hasCargo && locZ >= -8.20f && locZ <= -4.22f) {
+                    if (y < p.y + 0.50f) {
+                        if (std::abs(locX) <= 1.48f) return false;
+                    } else if (y < p.y + 1.22f) {
+                        if (std::abs(locX) >= 1.18f && std::abs(locX) <= 1.48f) return false;
+                        if (locZ <= -7.82f && std::abs(locX) <= 1.48f) return false;
+                        if (locZ >= -4.48f && std::abs(locX) >= 0.66f && std::abs(locX) <= 1.48f) return false;
+                    }
                 }
             }
         }
@@ -457,6 +470,12 @@ public:
                             x = p.x + locX * cy + locZ * sy;
                             z = p.z - locX * sy + locZ * cy;
                         }
+                    } else if (p.hasCargo && locZ >= -8.20f && locZ <= -4.22f && y < p.y + 0.52f) {
+                        if (std::abs(locX) <= 1.48f) {
+                            locX = (locX >= 0.0f) ? 1.52f : -1.52f;
+                            x = p.x + locX * cy + locZ * sy;
+                            z = p.z - locX * sy + locZ * cy;
+                        }
                     }
                 }
             }
@@ -465,13 +484,16 @@ public:
 
     bool IsBoatClear(int selfIdx, float bx, float bz, float bry, float boatY, std::string& outReason) const {
         float sy = std::sin(bry), cy = std::cos(bry);
-        static const float pts[13][2] = {
+        static const float pts[18][2] = {
             { 0.0f,  4.65f}, {-0.65f,  3.3f}, { 0.65f,  3.3f},
             {-1.18f,  1.8f}, { 1.18f,  1.8f}, {-1.38f,  0.2f},
             { 1.38f,  0.2f}, {-1.34f, -1.6f}, { 1.34f, -1.6f},
-            {-1.18f, -3.45f}, { 1.18f, -3.45f}, { 0.0f, -3.50f}, { 0.0f, 0.0f}
+            {-1.18f, -3.45f}, { 1.18f, -3.45f}, { 0.0f, -3.50f}, { 0.0f, 0.0f},
+            {-1.40f, -4.45f}, { 1.40f, -4.45f}, {-1.40f, -8.12f}, { 1.40f, -8.12f}, { 0.0f, -8.20f}
         };
-        for (const auto& lp : pts) {
+        int ptCount = (selfIdx >= 0 && selfIdx < int(placed.size()) && placed[selfIdx].hasCargo) ? 18 : 13;
+        for (int pi = 0; pi < ptCount; ++pi) {
+            const auto& lp = pts[pi];
             float wx = bx + sy * lp[1] + cy * lp[0];
             float wz = bz + cy * lp[1] - sy * lp[0];
             if (H(wx, wz) >= -0.45f) { outReason = "Kandas! Ada daratan"; return false; }
@@ -500,6 +522,10 @@ public:
                         outReason = "Menabrak kapal lain!";
                         return false;
                     }
+                    if (p.hasCargo && lz >= -8.22f && lz <= -4.20f && std::abs(lx) <= 1.50f) {
+                        outReason = "Menabrak kargo kapal!";
+                        return false;
+                    }
                 } else {
                     float rr = (p.id == "tenda" ? 2.4f : 0.9f);
                     if ((wx - p.x)*(wx - p.x) + (wz - p.z)*(wz - p.z) < rr * rr) {
@@ -510,6 +536,43 @@ public:
             }
         }
         return true;
+    }
+
+    struct HitchAnchor { bool found = false; Vec3 pos{}; std::string objKey; std::string label; };
+    HitchAnchor FindNearestHitchAnchor(float px, float pz, float maxDist = 3.8f) const {
+        HitchAnchor best;
+        float bestD2 = maxDist * maxDist;
+        int pcx = int(std::floor(px / ChunkSize)), pcz = int(std::floor(pz / ChunkSize));
+        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+            auto it = chunks.find(ChunkKey(pcx + dx, pcz + dz));
+            if (it == chunks.end()) continue;
+            for (const auto& o : it->second.objs) {
+                if (o.type == ObjType::Grass) continue;
+                float d2 = (o.x - px)*(o.x - px) + (o.z - pz)*(o.z - pz);
+                if (d2 < bestD2) {
+                    bestD2 = d2;
+                    best.found = true;
+                    best.objKey = o.key;
+                    float hOff = (o.type == ObjType::Rock || o.type == ObjType::Ore || o.type == ObjType::Bush) ? 0.55f * o.scale : 1.05f;
+                    best.pos = {o.x, o.y + hOff, o.z};
+                    best.label = (o.type == ObjType::Rock || o.type == ObjType::Ore) ? "Batu"
+                               : (o.type == ObjType::Bush ? "Semak" : (o.type == ObjType::Cactus ? "Kaktus" : "Pohon"));
+                }
+            }
+        }
+        for (const auto& p : placed) {
+            if (p.id == "perahu") continue;
+            float d2 = (p.x - px)*(p.x - px) + (p.z - pz)*(p.z - pz);
+            if (d2 < bestD2) {
+                bestD2 = d2;
+                best.found = true;
+                best.objKey.clear();
+                best.pos = {p.x, p.y + (p.id == "tenda" ? 0.9f : 0.72f), p.z};
+                const ItemDef* def = GameData::Get().FindItem(p.id);
+                best.label = def ? def->name : "Benda";
+            }
+        }
+        return best;
     }
 
     void UpdateChunks(float px, float pz, int viewRadius, bool immediate) {
@@ -579,6 +642,9 @@ public:
     }
 
     std::string PlacementFailReason(float x, float z, const std::string& id, float ry) const {
+        if (id == "kargo_kapal") {
+            return "Dekati bagian belakang Kapal Nelayan untuk memasang Kargo!";
+        }
         if (id == "perahu") {
             float sy = std::sin(ry), cy = std::cos(ry);
             float along[6] = {-3.6f,-1.8f,0,1.8f,3.6f,4.8f};
@@ -634,6 +700,29 @@ public:
         const ItemDef* it = GameData::Get().FindItem(heldId);
         if (!it || it->kind != ItemKind::Put) { ghostId.clear(); ghostValid = false; return; }
         ghostId = heldId;
+        if (heldId == "kargo_kapal") {
+            int bestBi = -1; float bd2 = 72.25f;
+            for (int i = 0; i < int(placed.size()); ++i) {
+                const auto& p = placed[i];
+                if (p.id != "perahu" || p.hasCargo) continue;
+                float sy = std::sin(p.ry), cy = std::cos(p.ry);
+                float cx = p.x - sy * 3.0f, cz = p.z - cy * 3.0f;
+                float d2 = std::min((p.x - pos.x)*(p.x - pos.x) + (p.z - pos.z)*(p.z - pos.z),
+                                    (cx - pos.x)*(cx - pos.x) + (cz - pos.z)*(cz - pos.z));
+                if (d2 < bd2) { bd2 = d2; bestBi = i; }
+            }
+            if (bestBi >= 0) {
+                const auto& b = placed[bestBi];
+                ghostPos = {b.x, b.y, b.z};
+                ghostRotY = b.ry;
+                ghostValid = true;
+            } else {
+                ghostPos = {pos.x + fwd.x * 4.5f, -0.9f, pos.z + fwd.y * 4.5f};
+                ghostRotY = ry;
+                ghostValid = false;
+            }
+            return;
+        }
         if (heldId == "perahu") {
             ghostPos = {pos.x + fwd.x * 5.8f, -0.9f, pos.z + fwd.y * 5.8f};
             ghostRotY = ry;

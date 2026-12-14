@@ -55,9 +55,11 @@ jobs:
           name: LostBoy v1.6.${{ github.run_number }} (Android APK)
           body: |
             LostBoy Android Release APK (`com.lostboy.nanas`)
-            - Single Playable Character: removed Woman character option and assets so Man is the sole playable character (`PlayerModels.bin` & `UserModels.bin` trimmed)
-            - 4-State Full-Screen Video Intro Sequence (`SPLASH` → `LOADING` → `PRESS_TO_PLAY` → `ENTER_MAIN_MENU`) with active audio & dual-slot preloading
-            - Captain's Helm Seat & 2-Bone IK Steering + Green Active/Press Feedback on Genshin HUD Buttons
+            - Looping Main Menu Video (`main_menu_bg.mp4`) + Loading Progress Bar/FAQ + Credits by NanasMuda
+            - Cardless LostBoy Yellow-Bluish Button Theme across menus & world lists
+            - 100% Genuine Open-Source CC0/MIT Game SFX, Ambient Loops & Real Animal/Zombie Voices
+            - New Items: Rope (`tali` to leash/lead/hitch animals) & Ship Cargo Trailer (`kargo_kapal` carrying up to 4 animals across seas)
+            - Solid Animal & Zombie Collisions, Generous Stamina, and Hunger/Thirst Survival Alerts
           files: build-output/LostBoy-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

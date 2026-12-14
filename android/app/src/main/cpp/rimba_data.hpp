@@ -174,6 +174,8 @@ private:
         Add("api", "Api Unggun", ItemKind::Put);
         Add("tenda", "Tenda", ItemKind::Put);
         Add("perahu", "Kapal Nelayan", ItemKind::Put);
+        Add("kargo_kapal", "Kargo Kapal", ItemKind::Put);
+        Add("tali", "Tali", ItemKind::Material);
         Add("meja_kerja", "Meja Kerja", ItemKind::Put);
         Add("helm_besi", "Helm Kesatria", ItemKind::Armor, 0, 0, "helm", 3);
         Add("baju_besi", "Zirah Kesatria", ItemKind::Armor, 0, 0, "baju", 6);
@@ -203,8 +205,10 @@ private:
         AddGrid("celana_besi",1, {{"besi","besi","besi"}, {"besi","","besi"}, {"besi","","besi"}});
         AddGrid("sepatu_besi",1, {{"besi","","besi"}, {"besi","","besi"}});
         AddGrid("api",        1, {{"","kayu",""}, {"kayu","serat","kayu"}, {"batu","batu","batu"}});
+        AddGrid("tali",       1, {{"serat","serat"}, {"serat",""}});
         AddGrid("tenda",      1, {{"","kayu",""}, {"serat","serat","serat"}, {"kayu","","kayu"}});
         AddGrid("perahu",     1, {{"kayu","serat","kayu"}, {"kayu","kayu","kayu"}});
+        AddGrid("kargo_kapal",1, {{"kayu","tali","kayu"}, {"kayu","besi","kayu"}, {"kayu","kayu","kayu"}});
 
         objects[int(ObjType::Tree)] = {ObjType::Tree, 6, "axe", 0.6f, 99.0f, true, {"kayu"}, 3, 4, 3, 0};
         objects[int(ObjType::Birch)] = {ObjType::Birch, 5, "axe", 0.4f, 99.0f, true, {"kayu"}, 3, 4, 3, 0};
@@ -249,7 +253,7 @@ private:
         AddGrid("pancing3", 1, {{"","","besi"}, {"","besi","kulit"}, {"besi","","wol"}});
 
         weights["kayu"] = 1.0f; weights["batu"] = 1.6f; weights["besi"] = 2.4f;
-        weights["tenda"] = 6.0f; weights["perahu"] = 14.0f; weights["api"] = 3.0f; weights["meja_kerja"] = 3.0f;
+        weights["tenda"] = 6.0f; weights["perahu"] = 14.0f; weights["kargo_kapal"] = 10.0f; weights["tali"] = 0.25f; weights["api"] = 3.0f; weights["meja_kerja"] = 3.0f;
         weights["serat"] = 0.2f; weights["beri"] = 0.15f; weights["kaktus"] = 0.4f; weights["obor"] = 0.6f;
         weights["lentera"] = 0.8f; weights["anak_panah"] = 0.08f; weights["peta"] = 0.15f; weights["kompas"] = 0.35f; weights["teropong"] = 0.6f;
     }

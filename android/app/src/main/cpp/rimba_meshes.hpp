@@ -358,7 +358,7 @@ struct ObjectMeshBank {
     GPUMesh trunkTree, trunkBirch, trunkAutumn, trunkPine;
     GPUMesh crownTree, crownBirch, crownAutumn, crownPine;
     GPUMesh cactus[3], rock, ore, bushWood, bushLeaves, bushBerries, grassMesh;
-    GPUMesh boatHull, boatGlass, boatWheel, torchBody, lanternMesh, arrowMesh, bowStringSeg, fireLogs, fireGlowDisc, tentMesh, craftTable;
+    GPUMesh boatHull, boatGlass, boatWheel, boatCargo, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
 
     void BuildAll() {
@@ -846,6 +846,37 @@ struct ObjectMeshBank {
             }
             mb.AddBlob({0, 0, 0}, {0.055f, 0.055f, 0.055f}, 0, 1, HexColor(0xdcb452), 4, 6);
             mb.Upload(boatWheel);
+
+            // Towed Livestock & Expedition Cargo Barge (attached at Cruiser stern z = -4.25..-8.10)
+            mb.Clear();
+            Vec4 ropeC = HexColor(0xc8a060), redHull = HexColor(0x82241f);
+            // Twin buoyant marine pontoons + hull collar
+            for (int sd : {-1, 1}) {
+                mb.AddBox(Mat4::TRS({sd * 1.06f, 0.28f, -6.18f}, Quat::Identity(), {0.58f, 0.40f, 3.85f}), redHull);
+                mb.AddBox(Mat4::TRS({sd * 1.06f, 0.44f, -4.18f}, Quat::EulerDeg(-22, 0, 0), {0.54f, 0.30f, 0.42f}), navy);
+                mb.AddBox(Mat4::TRS({sd * 1.28f, 0.56f, -6.18f}, Quat::Identity(), {0.16f, 0.24f, 3.92f}), navy);
+            }
+            // Teak cargo deck + front connecting gangplank bridge to cruiser stern
+            mb.AddBox(Mat4::TRS({0.0f, 0.52f, -6.18f}, Quat::Identity(), {2.76f, 0.12f, 3.86f}), teak, 1.0f);
+            mb.AddBox(Mat4::TRS({0.0f, 0.52f, -3.82f}, Quat::Identity(), {1.26f, 0.10f, 1.04f}), HexColor(0xb2824c), 1.0f);
+            // Twin heavy braided tow hawsers + corner mooring bollards
+            for (int sd : {-1, 1}) {
+                mb.AddCylinder({sd * 0.72f, 0.62f, -3.32f}, {sd * 0.36f, -0.04f, -0.96f}, 1.03f, 0.036f, 0.036f, 6, ropeC);
+                mb.AddCylinder({sd * 1.24f, 0.58f, -4.38f}, {0, 1, 0}, 0.68f, 0.055f, 0.055f, 7, steel);
+                mb.AddCylinder({sd * 1.24f, 0.58f, -7.96f}, {0, 1, 0}, 0.68f, 0.055f, 0.055f, 7, steel);
+                mb.AddCylinder({sd * 1.28f, 0.58f, -5.58f}, {0, 1, 0}, 0.64f, 0.045f, 0.045f, 6, teak);
+                mb.AddCylinder({sd * 1.28f, 0.58f, -6.78f}, {0, 1, 0}, 0.64f, 0.045f, 0.045f, 6, teak);
+                // Side slatted oak livestock corral rails
+                mb.AddBox(Mat4::TRS({sd * 1.30f, 0.86f, -6.18f}, Quat::Identity(), {0.09f, 0.09f, 3.68f}), HexColor(0xc89858));
+                mb.AddBox(Mat4::TRS({sd * 1.30f, 1.14f, -6.18f}, Quat::Identity(), {0.10f, 0.09f, 3.72f}), HexColor(0xdcb46e));
+                // Front side rails flanking central gangway opening
+                mb.AddBox(Mat4::TRS({sd * 0.98f, 0.96f, -4.35f}, Quat::Identity(), {0.68f, 0.42f, 0.10f}), teak);
+            }
+            // Rear transom gate & spare hay bale / supply crate
+            mb.AddBox(Mat4::TRS({0.0f, 0.86f, -8.02f}, Quat::Identity(), {2.58f, 0.09f, 0.10f}), HexColor(0xc89858));
+            mb.AddBox(Mat4::TRS({0.0f, 1.14f, -8.02f}, Quat::Identity(), {2.62f, 0.10f, 0.10f}), HexColor(0xdcb46e));
+            mb.AddBox(Mat4::TRS({0.0f, 0.64f, -8.02f}, Quat::Identity(), {2.54f, 0.18f, 0.10f}), navy);
+            mb.Upload(boatCargo);
         }
 
         // Torch (twisted bark shaft + rope wrap + charred twigs + coal head)
@@ -881,11 +912,14 @@ struct ObjectMeshBank {
             mb.Upload(arrowMesh);
         }
 
-        // Dynamic Unit Bowstring Segment (+Y length 1.0)
+        // Dynamic Unit Bowstring & Rope Segment (+Y length 1.0)
         {
             MeshBuilder mb;
             mb.AddCylinder({0, 0, 0}, {0, 1, 0}, 1.0f, 0.006f, 0.006f, 5, HexColor(0xf4f0e4));
             mb.Upload(bowStringSeg);
+            mb.Clear();
+            mb.AddCylinder({0, 0, 0}, {0, 1, 0}, 1.0f, 0.024f, 0.024f, 6, HexColor(0xd4aa68));
+            mb.Upload(ropeSeg);
         }
 
         // Campfire (stone ring + burning crossed logs + embers + ash)
@@ -1020,8 +1054,8 @@ struct ObjectMeshBank {
         for (auto& c : cactus) c.Destroy();
         rock.Destroy(); ore.Destroy();
         bushWood.Destroy(); bushLeaves.Destroy(); bushBerries.Destroy(); grassMesh.Destroy();
-        boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy();
-        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
+        boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy(); boatCargo.Destroy();
+        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); ropeSeg.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();
     }

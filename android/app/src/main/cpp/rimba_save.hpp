@@ -26,7 +26,7 @@ struct WorldEntry {
     int64_t timestamp = 0;
 };
 
-struct PlacedSave { std::string id; float x = 0, z = 0, ry = 0, fuel = 1.0f; };
+struct PlacedSave { std::string id; float x = 0, z = 0, ry = 0, fuel = 1.0f; int flags = 0; };
 struct DropSave { std::string id; int n = 1; float x = 0, z = 0; };
 
 struct WorldSave {
@@ -234,7 +234,7 @@ inline bool SaveWorld(const std::string& id, const WorldSave& d) {
     }
     for (const auto& r : d.removed) out += "rm=" + r + "\n";
     for (const auto& pl : d.placed) {
-        std::snprintf(buf, sizeof(buf), "pl=%s,%.3f,%.3f,%.4f,%.3f\n", pl.id.c_str(), pl.x, pl.z, pl.ry, pl.fuel);
+        std::snprintf(buf, sizeof(buf), "pl=%s,%.3f,%.3f,%.4f,%.3f,%d\n", pl.id.c_str(), pl.x, pl.z, pl.ry, pl.fuel, pl.flags);
         out += buf;
     }
     for (const auto& dr : d.drops) {
@@ -291,7 +291,7 @@ inline bool LoadWorld(const std::string& id, WorldSave& d) {
             size_t c1 = v.find(',');
             if (c1 != std::string::npos) {
                 PlacedSave ps; ps.id = v.substr(0, c1);
-                std::sscanf(v.substr(c1 + 1).c_str(), "%f,%f,%f,%f", &ps.x, &ps.z, &ps.ry, &ps.fuel);
+                std::sscanf(v.substr(c1 + 1).c_str(), "%f,%f,%f,%f,%d", &ps.x, &ps.z, &ps.ry, &ps.fuel, &ps.flags);
                 d.placed.push_back(ps);
             }
         } else if (k == "dr") {

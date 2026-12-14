@@ -12,7 +12,7 @@ namespace rimba {
 
 class TextureBank {
 public:
-    GLuint white = 0, rounded = 0, circle = 0, genshinCircle = 0, genshinPill = 0, grillGrad = 0;
+    GLuint white = 0, rounded = 0, circle = 0, genshinCircle = 0, genshinPill = 0, lostboyBtn = 0, grillGrad = 0;
     GLuint grass = 0, rock = 0, sand = 0, snow = 0, macro = 0, water = 0, plank = 0;
     GLuint barkTree = 0, barkBirch = 0, barkAutumn = 0, barkPine = 0;
     GLuint leaf = 0, needle = 0, bushLeaf = 0;
@@ -29,6 +29,7 @@ public:
         if (!rounded) rounded = BakeRounded(64);
         if (!circle) circle = BakeCircle(64);
         if (!circleSoft) circleSoft = BakeCircleSoft(64);
+        if (!lostboyBtn) lostboyBtn = BakeLostBoyBtn(256, 64);
     }
 
     void BuildWorldTextures(bool ultra = true) {
@@ -100,7 +101,7 @@ public:
 
     void DestroyAll() {
         auto del = [](GLuint& t) { if (t) { glDeleteTextures(1, &t); t = 0; } };
-        del(white); del(rounded); del(circle); del(genshinCircle); del(genshinPill); del(grillGrad);
+        del(white); del(rounded); del(circle); del(genshinCircle); del(genshinPill); del(lostboyBtn); del(grillGrad);
         del(grass); del(rock); del(sand); del(snow); del(macro); del(water); del(plank);
         del(barkTree); del(barkBirch); del(barkAutumn); del(barkPine);
         del(leaf); del(needle); del(bushLeaf);
@@ -290,6 +291,55 @@ private:
                 if (sheen > 0.0f && d < rad - 2.0f) BlendPixel(col, 255, 248, 225, sheen * 0.06f * cov);
                 float rim = Clamp01((1.6f - std::abs(d - (rad - 1.2f))) * 1.4f);
                 if (rim > 0.0f) BlendPixel(col, 238, 217, 162, rim * 0.90f * cov);
+            }
+            p[y * w + x] = col;
+        }
+        return UploadRGBA(p.data(), w, h, false, false);
+    }
+
+    // Yellow-bluish LostBoy metallic crest button matching winged-sword logo
+    static GLuint BakeLostBoyBtn(int w, int h) {
+        std::vector<uint32_t> p(w * h, 0);
+        float rad = 11.0f;
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            float dx = std::max({0.0f, (rad + 2.5f) - x, float(x) - (w - rad - 3.5f)});
+            float dy = std::max({0.0f, (rad + 2.5f) - y, float(y) - (h - rad - 3.5f)});
+            float d = std::sqrt(dx * dx + dy * dy);
+            uint32_t col = 0;
+            if (d < rad + 2.6f && d >= rad) {
+                float sa = Clamp01((rad + 2.6f - d) / 2.6f) * 0.48f;
+                BlendPixel(col, 4, 10, 20, sa);
+            }
+            if (d < rad + 1.0f) {
+                float cov = Clamp01(rad + 1.0f - d);
+                float u = float(x) / float(w - 1);
+                float v = float(y) / float(h - 1);
+                // Smooth royal-cerulean blue core blending into warm sunlit gold gleam on diagonal edges
+                float diag = Clamp01(u * 0.65f + (1.0f - v) * 0.55f);
+                uint8_t br = uint8_t(Lerp(18.0f, 52.0f, diag));
+                uint8_t bg = uint8_t(Lerp(64.0f, 128.0f, diag));
+                uint8_t bb = uint8_t(Lerp(112.0f, 172.0f, diag));
+                // Warm golden-yellow lower-mid sweep for unmistakably yellow-bluish logo harmony
+                float goldSweep = Clamp01(1.0f - std::abs(v - 0.82f) * 2.4f) * (0.28f + 0.14f * u);
+                br = uint8_t(Lerp(float(br), 226.0f, goldSweep));
+                bg = uint8_t(Lerp(float(bg), 178.0f, goldSweep));
+                bb = uint8_t(Lerp(float(bb), 68.0f,  goldSweep * 0.75f));
+                BlendPixel(col, br, bg, bb, 0.90f * cov);
+
+                // Upper luminous cyan-gold bevel sheen
+                float sheen = Clamp01((0.40f - v) / 0.40f);
+                if (sheen > 0.0f && d < rad - 1.5f) {
+                    BlendPixel(col, 245, 232, 168, sheen * 0.16f * cov);
+                }
+                // Crisp outer metallic champagne-gold / yellow-cyan rim
+                float rim = Clamp01((1.8f - std::abs(d - (rad - 1.1f))) * 1.4f);
+                if (rim > 0.0f) {
+                    float warm = 0.55f + 0.45f * std::sin(u * kPi);
+                    BlendPixel(col, uint8_t(Lerp(232.0f, 250.0f, warm)), uint8_t(Lerp(192.0f, 218.0f, warm)), uint8_t(Lerp(88.0f, 118.0f, warm)), rim * 0.96f * cov);
+                }
+                // Subtle inner cyan hairline accent
+                float inRim = Clamp01((1.1f - std::abs(d - (rad - 3.6f))) * 1.6f);
+                if (inRim > 0.0f) BlendPixel(col, 88, 218, 255, inRim * 0.34f * cov);
             }
             p[y * w + x] = col;
         }
@@ -1009,6 +1059,24 @@ private:
                 uint32_t c = (row == 0) ? 0xc89a64 : (row < 3) ? 0x3b7290 : (row == 3 ? 0xe8e2cc : 0x7a2c24);
                 r.Rect(c, x0, 20 + row, x1 - x0, 1);
             }
+        });
+        MakeIcon("tali", [](PixelCanvas& r) {
+            r.Disc(16, 16, 11.0f, 9.0f, 0x8f6632);
+            r.Disc(16, 16, 8.8f, 7.0f, 0xc99c58);
+            r.Disc(16, 16, 5.2f, 4.0f, 0x201812);
+            r.Line(7, 11, 24, 21, 0xe8c47e, 2);
+            r.Line(8, 22, 25, 11, 0x6b4a22, 2);
+            r.Rect(0xd8b26a, 14, 22, 5, 5);
+        });
+        MakeIcon("kargo_kapal", [](PixelCanvas& r) {
+            r.Rect(0x6b4423, 5, 19, 22, 7);
+            r.Rect(0xc89652, 6, 17, 20, 3);
+            r.Rect(0x8e5c2c, 6, 10, 2, 8);
+            r.Rect(0x8e5c2c, 15, 10, 2, 8);
+            r.Rect(0x8e5c2c, 24, 10, 2, 8);
+            r.Rect(0xd4a45e, 6, 11, 20, 2);
+            r.Rect(0xd4a45e, 6, 14, 20, 2);
+            r.Line(1, 18, 6, 18, 0xe6c87e, 2);
         });
         MakeIcon("meja_kerja", [](PixelCanvas& r) {
             r.Rect(0x523117, 4, 4, 24, 24);

@@ -286,6 +286,13 @@ public:
             mb.AddBox(Mat4::TRS({0,-0.04f,0.10f}, Quat::Identity(), {0.14f,0.04f,0.14f}), HexColor(0x2d2d34));
             mb.AddBox(Mat4::TRS({0,0.06f,0.10f}, Quat::Identity(), {0.10f,0.16f,0.10f}), HexColor(0xffbe46));
             mb.AddBox(Mat4::TRS({0,0.16f,0.10f}, Quat::Identity(), {0.15f,0.035f,0.15f}), gold);
+        } else if (id == "tali") {
+            mb.AddTorusRing(Mat4::TRS({0, -0.02f, 0.08f}, Quat::EulerDeg(82, 0, 0), {1,1,1}), 0.075f, 0.020f, 12, 6, HexColor(0xc89e5a));
+            mb.AddTorusRing(Mat4::TRS({0.01f, -0.03f, 0.09f}, Quat::EulerDeg(68, 18, 0), {1,1,1}), 0.068f, 0.018f, 12, 6, HexColor(0xdcb472));
+        } else if (id == "kargo_kapal") {
+            mb.AddBox(Mat4::TRS({0, -0.02f, 0.12f}, Quat::Identity(), {0.22f, 0.05f, 0.26f}), wood);
+            for (int sd : {-1, 1}) mb.AddBox(Mat4::TRS({sd * 0.10f, 0.03f, 0.12f}, Quat::Identity(), {0.02f, 0.08f, 0.26f}), HexColor(0xd4a45e));
+            mb.AddBox(Mat4::TRS({0, 0.03f, 0.00f}, Quat::Identity(), {0.22f, 0.08f, 0.02f}), HexColor(0xd4a45e));
         } else if (id == "gelas" || id == "gelasA") {
             mb.AddCylinder({0,-0.05f,0.06f}, {0,1,0}, 0.10f, 0.044f, 0.048f, 10, HexColor(id == "gelas" ? 0xf4f3ef : 0xbfe3f5));
             if (id == "gelasA") mb.AddCylinder({0,-0.03f,0.06f}, {0,1,0}, 0.07f, 0.04f, 0.043f, 10, HexColor(0x4aa3f0));

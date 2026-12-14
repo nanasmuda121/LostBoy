@@ -124,6 +124,7 @@ public:
     Vec2 bedSpawn{};
 
     float actionCd = 0, walkAccum = 0, saveTimer = 0, sleepT = 0, simNow = 0, waterDripTimer = 0, drownTimer = 0;
+    float hungerAlertCd = 0.0f, thirstAlertCd = 0.0f;
     bool askedFood = false, sleeping = false, cachedHasWorlds = false, paused = false;
     bool spyglassActive = false, bowDrawing = false;
     float bowCharge = 0.0f, bowCamBlend = 0.0f;
@@ -237,6 +238,7 @@ public:
 
         if (introState == IntroState::DONE) {
             EnsureWorldAssetsLoaded();
+            if (!started) InitMainMenuVideoBg();
         } else {
             InitVideoEngineForIntroState();
         }
@@ -373,19 +375,26 @@ public:
         if (!started) {
             ui.interactLabel.clear();
             simNow += dt;
-            boats.waveTime += dt;
-            float a = simNow * 0.08f;
-            camPos = {ps.x + std::sin(a) * 22.0f, ps.y + 9.0f, ps.z + std::cos(a) * 22.0f};
-            camTarget = {ps.x, ps.y + 2.0f, ps.z};
-            std::string fmsg;
-            float fday = 0; int dummyDay = day; float dummyT = gameT;
-            weather.Step(dt, dummyT, dummyDay, fday, audio, water, {ps.x, ps.y, ps.z}, Biome::Grassland, false, false, 0, settings.dark, int(std::round(settings.gfx)), seed);
-            water.Step(dt, boats.waveTime, weather.K);
-            ps.gender = 0;
-            boy.UpdateAnimation(ps, world, dt, simNow, true, 0, false, false, false, false, {},{},{},{},{}, 0);
-        } else {
-            StepGame(dt);
+            PollVideoFrames();
+            if (videoEngineReady) SetVideoVol(0, MainMenuVideoVol());
+
+            glViewport(0, 0, winW, winH);
+            glClearColor(0.03f, 0.06f, 0.11f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            DrawVideoSlotQuad(0, 1.0f);
+            glEnable(GL_CULL_FACE);
+            glEnable(GL_DEPTH_TEST);
+
+            ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, world, bedSpawn, hasBedSpawn, &weather.screenDrops);
+            eglSwapBuffers(display, surface);
+            return;
         }
+
+        StepGame(dt);
 
         // Apply live resolution changes cleanly without wasting shader work
         float targetRes = Clamp(settings.res, 0.55f, 1.0f);
@@ -451,6 +460,35 @@ private:
         return settings.vol > 0.01f ? Clamp01(settings.vol) : 1.0f;
     }
 
+    float MainMenuVideoVol() const {
+        return (settings.music || settings.sfx) ? Clamp01(settings.vol) : 0.0f;
+    }
+
+    void EnsureVideoSlotsAllocated() {
+        if (!env || !midVidInit) return;
+        if (!oesTex[0] && !oesTex[1]) {
+            glGenTextures(2, oesTex);
+            for (int i = 0; i < 2; ++i) {
+                glBindTexture(GL_TEXTURE_EXTERNAL_OES, oesTex[i]);
+                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            }
+            glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+        }
+        env->CallVoidMethod(app->activity->clazz, midVidInit, jint(oesTex[0]), jint(oesTex[1]));
+        videoEngineReady = true;
+    }
+
+    void InitMainMenuVideoBg() {
+        if (!env || !midVidInit || introState != IntroState::DONE || started) return;
+        EnsureVideoSlotsAllocated();
+        StopVideo(1);
+        PrepareVideo(0, "main_menu_bg.mp4", true);
+        StartVideo(0, MainMenuVideoVol());
+    }
+
     void PrepareVideo(int slot, const char* assetName, bool loop) {
         if (!env || !midVidPrep) return;
         jstring js = env->NewStringUTF(assetName);
@@ -502,19 +540,7 @@ private:
 
     void InitVideoEngineForIntroState() {
         if (!env || !midVidInit) return;
-        if (!oesTex[0] && !oesTex[1]) {
-            glGenTextures(2, oesTex);
-            for (int i = 0; i < 2; ++i) {
-                glBindTexture(GL_TEXTURE_EXTERNAL_OES, oesTex[i]);
-                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            }
-            glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
-        }
-        env->CallVoidMethod(app->activity->clazz, midVidInit, jint(oesTex[0]), jint(oesTex[1]));
-        videoEngineReady = true;
+        EnsureVideoSlotsAllocated();
         crossfadeRem = 0.0f; crossfadeDur = 0.0f; prevVidSlot = -1;
 
         if (introState == IntroState::SPLASH) {
@@ -552,6 +578,7 @@ private:
             case 0:
                 textures.BuildWorldTextures(gfxInit >= 3);
                 LoadUIIconsAsset();
+                LoadGameAudioAsset();
                 break;
             case 1:
                 objMeshes.BuildAll();
@@ -628,16 +655,17 @@ private:
 
     void FinishIntroToMainMenu() {
         introState = IntroState::DONE;
-        ReleaseVideoEngine();
+        StopVideo(1);
         EnsureWorldAssetsLoaded();
         cachedHasWorlds = !SaveSys::LoadIndex().empty();
         ui.screen = RimbaUI::Screen::MainMenu;
         ui.introCurtainRgb = {0.992f, 0.984f, 0.933f};
         ui.introCurtainAlpha = 1.0f;
-        // Prime initial Main Menu island camera & frame cleanly underneath the 0.3s golden-white flash fade-out
-        float a = simNow * 0.08f;
-        camPos = {ps.x + std::sin(a) * 22.0f, ps.y + 9.0f, ps.z + std::cos(a) * 22.0f};
-        camTarget = {ps.x, ps.y + 2.0f, ps.z};
+        if (videoEngineReady) {
+            StartVideo(0, MainMenuVideoVol());
+        } else {
+            InitMainMenuVideoBg();
+        }
     }
 
     void DrawVideoSlotQuad(int slot, float alpha) {
@@ -678,7 +706,8 @@ private:
         }
 
         Vec4 curtain{0, 0, 0, 0};
-        bool showLoadingCorner = false;
+        bool showLoadingUi = false;
+        float loadProg = 0.0f;
         bool showPressPrompt = false;
         float pressAlpha = 0.0f;
 
@@ -702,7 +731,13 @@ private:
             if (!assetsPreloaded) StepIntroPreload();
             bool vidDone = vidInfo[1].completed || (vidInfo[1].durMs > 2000 && vidInfo[1].posMs >= vidInfo[1].durMs - 140) || introStateTime >= 14.35f;
             if (vidDone) loadingHoldLastFrame = true;
-            showLoadingCorner = !assetsPreloaded;
+            showLoadingUi = true;
+            {
+                float vidDur = (vidInfo[1].durMs > 2000) ? float(vidInfo[1].durMs) * 0.001f : 14.0f;
+                float vidFrac = Clamp01(introStateTime / std::max(1.0f, vidDur));
+                float assetFrac = assetsPreloaded ? 1.0f : Clamp01(float(preloadStage) / 7.0f);
+                loadProg = assetsPreloaded ? vidFrac : std::min(0.96f, vidFrac * 0.55f + assetFrac * 0.45f);
+            }
             if (vidDone && assetsPreloaded) {
                 if (!loadingNextPreloaded) { PrepareVideo(0, "intro_press.mp4", true); loadingNextPreloaded = true; }
                 introState = IntroState::PRESS_TO_PLAY;
@@ -740,10 +775,12 @@ private:
         } else if (introState == IntroState::ENTER_MAIN_MENU) {
             introStateTime += dt;
             EnsureWorldAssetsLoaded();
-            if (!portalClearedPrev && crossfadeRem <= 0.0f) { StopVideo(0); portalClearedPrev = true; }
-            // Step Main Menu preview scene quietly in background during the portal tunnel
+            if (!portalClearedPrev && crossfadeRem <= 0.0f) {
+                StopVideo(0);
+                PrepareVideo(0, "main_menu_bg.mp4", true);
+                portalClearedPrev = true;
+            }
             simNow += dt * 0.5f;
-            boats.waveTime += dt * 0.5f;
             cachedHasWorlds = !SaveSys::LoadIndex().empty();
             if (vidInfo[1].completed || (vidInfo[1].hasFrame && vidInfo[1].posMs >= 11350) || introStateTime >= 12.2f) {
                 FinishIntroToMainMenu();
@@ -770,7 +807,7 @@ private:
             DrawVideoSlotQuad(activeVidSlot, 1.0f);
         }
 
-        ui.RenderIntroOverlay(shaders, textures, showLoadingCorner, introStateTime, showPressPrompt, pressAlpha, curtain);
+        ui.RenderIntroOverlay(shaders, textures, showLoadingUi, loadProg, assetsPreloaded, introStateTime, showPressPrompt, pressAlpha, curtain);
         glEnable(GL_CULL_FACE);
         glEnable(GL_DEPTH_TEST);
     }
@@ -849,6 +886,19 @@ private:
             std::vector<uint8_t> buf(static_cast<size_t>(sz));
             AAsset_read(a, buf.data(), buf.size());
             boy.LoadPlayerModels(buf.data(), buf.size());
+        }
+        AAsset_close(a);
+    }
+
+    void LoadGameAudioAsset() {
+        if (!app || !app->activity || !app->activity->assetManager) return;
+        AAsset* a = AAssetManager_open(app->activity->assetManager, "GameAudio.bin", AASSET_MODE_BUFFER);
+        if (!a) return;
+        off_t sz = AAsset_getLength(a);
+        if (sz > 0) {
+            std::vector<uint8_t> buf(static_cast<size_t>(sz));
+            AAsset_read(a, buf.data(), buf.size());
+            audio.LoadPack(buf.data(), buf.size());
         }
         AAsset_close(a);
     }
@@ -951,6 +1001,12 @@ private:
             cachedHasWorlds = false;
             ui.worldListDirty = true;
             ui.screen = RimbaUI::Screen::MainMenu;
+            InitMainMenuVideoBg();
+        };
+        ui.ev.onBackToMenu = [&]() {
+            started = false;
+            worldId.clear();
+            InitMainMenuVideoBg();
         };
         ui.ev.onSave = [&]() { SaveCurrentWorld(); };
         ui.ev.onSaveSettings = [&]() {
@@ -1067,6 +1123,7 @@ private:
     }
 
     void StartNewWorld(const std::string& wn, const std::string& pn, int diff, bool dc, bool wc, const std::string& sd, int = 0, int mode = 0) {
+        ReleaseVideoEngine();
         seed = sd.empty() ? (uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u) : StrSeed(sd);
         worldName = wn.empty() ? "Dunia Baru" : wn;
         playerName = (pn.empty() || pn == "Woman" || pn == "Girl" || pn == "Boy") ? "Man" : pn;
@@ -1081,6 +1138,7 @@ private:
             inv.Add("pancing3", 1); inv.Add("tenda", 1); inv.Add("perahu", 1); inv.Add("obor", 16);
             inv.Add("peta", 1); inv.Add("teropong", 1); inv.Add("busur", 1); inv.Add("anak_panah", 32);
             inv.Add("lentera", 4); inv.Add("kompas", 1); inv.Add("tombak", 1);
+            inv.Add("tali", 8); inv.Add("kargo_kapal", 1);
         }
         settings.dc = dc; settings.wc = wc; settings.gender = 0; SaveSys::SaveSettings(settings);
         day = 1; gameT = 0.05f;
@@ -1102,6 +1160,7 @@ private:
     }
 
     void ContinueWorld(const std::string& id) {
+        ReleaseVideoEngine();
         WorldSave d;
         if (!SaveSys::LoadWorld(id, d)) { ui.ShowFeed("Data dunia rusak"); return; }
         world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
@@ -1119,7 +1178,7 @@ private:
         for (int i = 0; i < 4; ++i) inv.armor[i] = d.armor[i];
         inv.held = d.hd;
         for (const auto& r : d.removed) world.removed.insert(r);
-        for (const auto& pl : d.placed) world.placed.push_back({pl.id, pl.x, world.PlY(pl.id, pl.x, pl.z), pl.z, pl.ry, pl.fuel, 0, 0, false, {}});
+        for (const auto& pl : d.placed) world.placed.push_back({pl.id, pl.x, world.PlY(pl.id, pl.x, pl.z), pl.z, pl.ry, pl.fuel, 0, 0, false, (pl.flags & 1) != 0, {}});
         for (const auto& dr : d.drops) world.SpawnDrop(dr.id, dr.n, {dr.x, world.H(dr.x, dr.z) + 0.3f, dr.z}, {0,0,0}, 0);
         spawn = {d.spX, d.spZ}; hasBedSpawn = d.hasBed; bedSpawn = {d.bdX, d.bdZ};
         settings.dc = d.dc != 0; settings.wc = d.wc != 0;
@@ -1165,7 +1224,7 @@ public:
         for (int i = 0; i < Inventory::Size; ++i) d.inv[i] = inv.slots[i];
         for (int i = 0; i < 4; ++i) d.armor[i] = inv.armor[i];
         for (const auto& r : world.removed) d.removed.push_back(r);
-        for (const auto& pl : world.placed) d.placed.push_back({pl.id, pl.x, pl.z, pl.ry, pl.fuel});
+        for (const auto& pl : world.placed) d.placed.push_back({pl.id, pl.x, pl.z, pl.ry, pl.fuel, pl.hasCargo ? 1 : 0});
         for (size_t i = 0; i < world.drops.size() && i < 60; ++i) d.drops.push_back({world.drops[i].id, world.drops[i].n, world.drops[i].pos.x, world.drops[i].pos.z});
         SaveSys::SaveWorld(worldId, d);
     }
@@ -1188,8 +1247,8 @@ private:
             return;
         }
         if (!ps.air) {
-            if (!ps.creative && ps.st < 6.0f && !ps.sw) { ui.ShowFeed("Tenaga habis"); return; }
-            if (!ps.creative) ps.st = std::max(0.0f, ps.st - 6.0f);
+            if (!ps.creative && ps.st < 3.0f && !ps.sw) { ui.ShowFeed("Tenaga habis"); return; }
+            if (!ps.creative) ps.st = std::max(0.0f, ps.st - 3.0f);
             bool nearBt = ps.sw && world.NearBoat({ps.x, ps.y, ps.z}) != nullptr;
             ps.air = true; ps.vy = ps.sw ? (nearBt ? 9.0f : 7.4f) : (ps.mountIdx >= 0 ? 9.6f : 8.0f);
             boy.TriggerJump();
@@ -1197,42 +1256,186 @@ private:
         }
     }
 
-    enum class InteractKind { None, Boat, Workbench, Tent, Horse };
+    enum class InteractKind { None, Boat, Workbench, Tent, Horse, AttachCargo, TieLeash, HitchRope, UntieRope, BoardAnimal, UnloadAnimals, MountBoardAnimal };
     struct InteractCandidate {
         InteractKind kind = InteractKind::None;
         int idx = -1;
+        int boatIdx = -1;
         const char* label = "";
     };
 
+    float DistToBoatOrCargo(const PlacedObj& p) const {
+        float sy = std::sin(p.ry), cy = std::cos(p.ry);
+        float d2 = (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z);
+        if (p.hasCargo) {
+            float cx = p.x - sy * 6.0f, cz = p.z - cy * 6.0f;
+            d2 = std::min(d2, (cx - ps.x)*(cx - ps.x) + (cz - ps.z)*(cz - ps.z));
+        } else {
+            float sx = p.x - sy * 2.4f, sz = p.z - cy * 2.4f;
+            d2 = std::min(d2, (sx - ps.x)*(sx - ps.x) + (sz - ps.z)*(sz - ps.z));
+        }
+        return d2;
+    }
+
     InteractCandidate FindNearestInteract() const {
-        if (!started || ui.IsBusy() || sleeping || ps.hp <= 0 || ps.boatIdx >= 0 || ps.mountIdx >= 0) return {};
+        if (!started || ui.IsBusy() || sleeping || ps.hp <= 0 || ps.boatIdx >= 0) return {};
+
+        if (ps.mountIdx >= 0) {
+            for (int i = 0; i < int(world.placed.size()); ++i) {
+                const auto& p = world.placed[i];
+                if (p.id != "perahu") continue;
+                int cap = p.hasCargo ? 4 : 1;
+                if (entities.CountOnBoat(i) < cap && DistToBoatOrCargo(p) < 36.0f) {
+                    return {InteractKind::MountBoardAnimal, ps.mountIdx, i, p.hasCargo ? "NAIKKAN KARGO" : "NAIKKAN KAPAL"};
+                }
+            }
+            return {};
+        }
+
+        std::string held = inv.HeldId();
+        if (held == "kargo_kapal") {
+            for (int i = 0; i < int(world.placed.size()); ++i) {
+                const auto& p = world.placed[i];
+                if (p.id == "perahu" && !p.hasCargo && DistToBoatOrCargo(p) < 64.0f) {
+                    return {InteractKind::AttachCargo, i, i, "PASANG KARGO"};
+                }
+            }
+        }
+
+        if (const WorldEntity* leashed = entities.FindLeashedConst()) {
+            for (int i = 0; i < int(world.placed.size()); ++i) {
+                const auto& p = world.placed[i];
+                if (p.id != "perahu") continue;
+                int cap = p.hasCargo ? 4 : 1;
+                if (entities.CountOnBoat(i) < cap && DistToBoatOrCargo(p) < 36.0f) {
+                    return {InteractKind::BoardAnimal, leashed->id, i, p.hasCargo ? "MUAT KE KARGO" : "MUAT KE KAPAL"};
+                }
+            }
+            if (world.FindNearestHitchAnchor(ps.x, ps.z, 3.6f).found) {
+                return {InteractKind::HitchRope, leashed->id, -1, "TAMBAT TALI"};
+            }
+            return {InteractKind::UntieRope, leashed->id, -1, "LEPAS TALI"};
+        }
+
+        if (held == "tali") {
+            WorldEntity* nearEnt = nullptr;
+            float bestD2 = 16.0f;
+            for (const auto& e : entities.list) {
+                if (e.type == EntityType::Zombie || e.mounted || e.boatIdx >= 0) continue;
+                float d2 = (e.x - ps.x)*(e.x - ps.x) + (e.z - ps.z)*(e.z - ps.z);
+                if (d2 < bestD2) { bestD2 = d2; nearEnt = const_cast<WorldEntity*>(&e); }
+            }
+            if (nearEnt) {
+                return {nearEnt->hitched ? InteractKind::UntieRope : InteractKind::TieLeash,
+                        nearEnt->id, -1, nearEnt->hitched ? "LEPAS TALI" : "IKAT TALI"};
+            }
+        }
+
+        for (const auto& e : entities.list) {
+            if (!e.hitched || e.boatIdx >= 0) continue;
+            if ((e.x - ps.x)*(e.x - ps.x) + (e.z - ps.z)*(e.z - ps.z) < 10.24f ||
+                (e.hitchPos.x - ps.x)*(e.hitchPos.x - ps.x) + (e.hitchPos.z - ps.z)*(e.hitchPos.z - ps.z) < 9.0f) {
+                return {InteractKind::UntieRope, e.id, -1, "LEPAS TALI"};
+            }
+        }
+
         InteractCandidate best;
         float bestD2 = 1e9f;
         for (int i = 0; i < int(world.placed.size()); ++i) {
             const auto& p = world.placed[i];
             float d2 = (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z);
-            if (p.id == "perahu" && d2 < 27.04f && d2 < bestD2) {
-                bestD2 = d2; best = {InteractKind::Boat, i, "NAIK KAPAL"};
+            if (p.id == "perahu") {
+                int onboard = entities.CountOnBoat(i);
+                float dCargo = DistToBoatOrCargo(p);
+                if (onboard > 0 && dCargo < 32.0f) {
+                    float sy = std::sin(p.ry), cy = std::cos(p.ry);
+                    float locZ = (ps.x - p.x) * sy + (ps.z - p.z) * cy;
+                    if (locZ < -2.45f || held == "tali") {
+                        return {InteractKind::UnloadAnimals, i, i, "TURUNKAN HEWAN"};
+                    }
+                }
+                if (d2 < 27.04f && d2 < bestD2) {
+                    bestD2 = d2; best = {InteractKind::Boat, i, i, "NAIK KAPAL"};
+                }
             } else if (p.id == "meja_kerja" && d2 < 12.25f && d2 < bestD2) {
-                bestD2 = d2; best = {InteractKind::Workbench, i, "MEJA 3x3"};
+                bestD2 = d2; best = {InteractKind::Workbench, i, -1, "MEJA 3x3"};
             } else if (p.id == "tenda" && d2 < 21.0f && d2 < bestD2) {
-                bestD2 = d2; best = {InteractKind::Tent, i, "TIDUR"};
+                bestD2 = d2; best = {InteractKind::Tent, i, -1, "TIDUR"};
             }
         }
         for (const auto& e : entities.list) {
-            if (e.type != EntityType::Horse || e.mounted) continue;
+            if (e.type != EntityType::Horse || e.mounted || e.boatIdx >= 0) continue;
             float d2 = (e.x - ps.x)*(e.x - ps.x) + (e.z - ps.z)*(e.z - ps.z);
             if (d2 < 14.44f && d2 < bestD2) {
-                bestD2 = d2; best = {InteractKind::Horse, e.id, "NAIK KUDA"};
+                bestD2 = d2; best = {InteractKind::Horse, e.id, -1, "NAIK KUDA"};
             }
         }
         return best;
     }
 
+    bool TryAttachCargoToBoat(int bi) {
+        if (bi < 0 || bi >= int(world.placed.size())) return false;
+        PlacedObj& b = world.placed[bi];
+        if (b.id != "perahu" || b.hasCargo) return false;
+        b.hasCargo = true;
+        if (!ps.creative) inv.Remove("kargo_kapal", 1);
+        boy.TriggerAction(false, true);
+        audio.Play("craft");
+        ui.ShowFeed("Kargo Kapal terpasang di belakang kapal! (Muat maks 4 hewan)");
+        return true;
+    }
+
     void DoInteract() {
         InteractCandidate c = FindNearestInteract();
         if (c.kind == InteractKind::None) return;
-        if (c.kind == InteractKind::Boat && c.idx >= 0 && c.idx < int(world.placed.size())) {
+        if (c.kind == InteractKind::AttachCargo) {
+            TryAttachCargoToBoat(c.idx);
+        } else if (c.kind == InteractKind::TieLeash) {
+            if (WorldEntity* e = entities.FindById(c.idx)) {
+                e->leashed = true; e->hitched = false; e->fleeing = false;
+                if (!ps.creative) inv.Remove("tali", 1);
+                audio.Play("place");
+                boy.TriggerAction(false, true);
+                ui.ShowFeed(EntityManager::TypeName(e->type) + " diikat! Tarik atau tambatkan ke pohon/benda.");
+            }
+        } else if (c.kind == InteractKind::HitchRope) {
+            if (WorldEntity* e = entities.FindById(c.idx)) {
+                World::HitchAnchor anch = world.FindNearestHitchAnchor(ps.x, ps.z, 3.6f);
+                if (anch.found) {
+                    e->leashed = false; e->hitched = true; e->hitchPos = anch.pos; e->hitchObjKey = anch.objKey;
+                    audio.Play("place");
+                    boy.TriggerAction(false, true);
+                    ui.ShowFeed(EntityManager::TypeName(e->type) + " ditambatkan ke " + anch.label + "!");
+                }
+            }
+        } else if (c.kind == InteractKind::UntieRope) {
+            if (WorldEntity* e = entities.FindById(c.idx)) {
+                e->leashed = false; e->hitched = false; e->hitchObjKey.clear();
+                if (!ps.creative && inv.FreeRoom("tali") > 0) inv.Add("tali", 1);
+                audio.Play("pick");
+                ui.ShowFeed("Tali " + EntityManager::TypeName(e->type) + " dilepas");
+            }
+        } else if (c.kind == InteractKind::BoardAnimal || c.kind == InteractKind::MountBoardAnimal) {
+            if (c.boatIdx >= 0 && c.boatIdx < int(world.placed.size())) {
+                if (WorldEntity* e = entities.FindById(c.idx)) {
+                    if (c.kind == InteractKind::MountBoardAnimal && ps.mountIdx == e->id) {
+                        e->mounted = false;
+                        ps.mountIdx = -1;
+                        ps.sit = false;
+                    }
+                    std::string t;
+                    if (entities.BoardOnBoat(*e, c.boatIdx, world.placed[c.boatIdx], audio, t)) {
+                        if (c.kind == InteractKind::BoardAnimal && !ps.creative && inv.FreeRoom("tali") > 0) inv.Add("tali", 1);
+                    }
+                    if (!t.empty()) ui.ShowFeed(t);
+                }
+            }
+        } else if (c.kind == InteractKind::UnloadAnimals) {
+            if (c.boatIdx >= 0 && c.boatIdx < int(world.placed.size())) {
+                int cnt = entities.UnloadFromBoat(c.boatIdx, world.placed[c.boatIdx], world, audio);
+                ui.ShowFeed(cnt > 0 ? (std::to_string(cnt) + " hewan diturunkan ke darat") : "Tidak ada hewan di kapal");
+            }
+        } else if (c.kind == InteractKind::Boat && c.idx >= 0 && c.idx < int(world.placed.size())) {
             std::string t; boats.Board(world.placed[c.idx], c.idx, ps, audio, t); ui.ShowFeed(t);
         } else if (c.kind == InteractKind::Workbench) {
             ui.craft3x3 = true; ui.uiCraftView = true; ui.selSlot = -1; ui.scrollY = 0;
@@ -1249,6 +1452,7 @@ private:
             }
         } else if (c.kind == InteractKind::Horse) {
             if (WorldEntity* ent = entities.FindById(c.idx)) {
+                ent->leashed = false; ent->hitched = false;
                 ps.mountIdx = ent->id;
                 ent->mounted = true;
                 ps.sneak = false; ps.run = false; ps.sit = false;
@@ -1276,6 +1480,7 @@ private:
         if (!it) return;
         ps.hu = std::min(100.0f, ps.hu + it->hunger);
         ps.th = std::min(100.0f, ps.th + it->thirst);
+        if (it->hunger > 0) ps.st = std::min(100.0f, ps.st + float(it->hunger) * 0.6f);
         if (id == "gelasA") {
             if (!ps.creative) { inv.Remove("gelasA", 1); inv.Add("gelas", 1); }
             ui.ShowFeed("Minum air, gelas kosong kembali"); audio.Play("drink");
@@ -1397,10 +1602,29 @@ private:
                 return;
             }
         }
+        if (id == "tali" && first) {
+            InteractCandidate ic = FindNearestInteract();
+            if (ic.kind == InteractKind::TieLeash || ic.kind == InteractKind::HitchRope ||
+                ic.kind == InteractKind::UntieRope || ic.kind == InteractKind::BoardAnimal) {
+                DoInteract();
+                return;
+            }
+        }
         if (it && it->kind == ItemKind::Put && first) {
+            if (id == "kargo_kapal") {
+                for (int i = 0; i < int(world.placed.size()); ++i) {
+                    const auto& p = world.placed[i];
+                    if (p.id == "perahu" && !p.hasCargo && DistToBoatOrCargo(p) < 72.25f) {
+                        TryAttachCargoToBoat(i);
+                        return;
+                    }
+                }
+                ui.ShowFeed("Dekati Kapal Nelayan untuk memasang Kargo Kapal!");
+                return;
+            }
             if (world.ghostValid) {
                 world.ClearGrassNear(world.ghostPos.x, world.ghostPos.z, id == "tenda" ? 2.8f : 1.0f);
-                world.placed.push_back({id, world.ghostPos.x, world.ghostPos.y, world.ghostPos.z, world.ghostRotY, 1.0f, 0, 0, false, {}});
+                world.placed.push_back({id, world.ghostPos.x, world.ghostPos.y, world.ghostPos.z, world.ghostRotY, 1.0f, 0, 0, false, false, {}});
                 if (id == "tenda") {
                     hasBedSpawn = true;
                     bedSpawn = {world.ghostPos.x, world.ghostPos.z};
@@ -1695,11 +1919,25 @@ private:
                 if (ps.hu <= 0 || ps.th <= 0 || ps.tp < 33.6f || ps.tp > 39.4f) ps.hp -= 1.5f * sdt;
                 else if (ps.hu > 50 && ps.th > 50) ps.hp = std::min(100.0f, ps.hp + sdt);
 
-                float cost = ps.sw ? (ps.moving ? 4.0f : 1.0f) : ps.runNow ? 15.0f * (1 + inv.BagK()) : 0.0f;
-                float reg = (!ps.sw && !ps.runNow) ? (ps.moving ? 8.0f : 18.0f) : 0.0f;
+                hungerAlertCd = std::max(0.0f, hungerAlertCd - sdt);
+                thirstAlertCd = std::max(0.0f, thirstAlertCd - sdt);
+                if (ps.hu > 30.0f) hungerAlertCd = 0.0f;
+                else if (ps.hu <= 24.0f && hungerAlertCd <= 0.0f && ps.hp > 0.0f && !sleeping) {
+                    ui.ShowFeed("Anda kelaparan! Segera makan!");
+                    hungerAlertCd = 15.0f;
+                }
+                if (ps.th > 30.0f) thirstAlertCd = 0.0f;
+                else if (ps.th <= 24.0f && thirstAlertCd <= 0.0f && ps.hp > 0.0f && !sleeping) {
+                    ui.ShowFeed("Anda haus! Segera minum air!");
+                    thirstAlertCd = 15.0f;
+                }
+
+                // Generous stamina pool (20+ seconds continuous sprint) & brisk recovery when resting
+                float cost = ps.sw ? (ps.moving ? 1.8f : 0.35f) : ps.runNow ? (4.4f * (1.0f + inv.BagK() * 0.45f)) : 0.0f;
+                float reg = (!ps.sw && !ps.runNow) ? (ps.sit ? 28.0f : (ps.moving ? 12.5f : 22.0f)) : 0.0f;
                 ps.st = Clamp(ps.st - cost * sdt + reg * sdt, 0.0f, 100.0f);
                 if (ps.st <= 0 && !ps.exh) { ps.exh = true; ps.run = false; ui.ShowFeed("Kehabisan napas!"); }
-                if (ps.exh && ps.st >= 28) ps.exh = false;
+                if (ps.exh && ps.st >= 20) ps.exh = false;
                 if (ps.hp <= 0) { ui.screen = RimbaUI::Screen::Death; audio.Play("die"); }
             }
 
@@ -2109,7 +2347,8 @@ private:
             }
         }
 
-        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio);
+        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio, boats.waveTime);
+        if (ps.boatIdx < 0 && ps.mountIdx < 0) world.PushOut(ps.x, ps.z, ps.y);
         if (mobDmg > 0 && ps.hp > 0) {
             Hurt(mobDmg);
             ui.ShowFeed("Diserang Zombie! -" + std::to_string(mobDmg) + " HP");
@@ -2317,7 +2556,10 @@ private:
             for (const auto& p : world.placed) {
                 if (std::abs(p.x - qx) > 40.0f || std::abs(p.z - qz) > 40.0f) continue;
                 Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
-                if (p.id == "perahu") shDraw(objMeshes.boatHull, M);
+                if (p.id == "perahu") {
+                    shDraw(objMeshes.boatHull, M);
+                    if (p.hasCargo) shDraw(objMeshes.boatCargo, M);
+                }
                 else if (p.id == "tenda") {
                     glDisable(GL_CULL_FACE);
                     const auto* tm = userModels.GetStatic("tenda");
@@ -2647,6 +2889,7 @@ private:
                     Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
                     glDisable(GL_CULL_FACE);
                     drawObjFast(objMeshes.boatHull, M, textures.plank);
+                    if (p.hasCargo) drawObjFast(objMeshes.boatCargo, M, textures.plank);
                     glEnable(GL_CULL_FACE);
                     float wDeg = (&p - world.placed.data() == ps.boatIdx) ? -Clamp(boats.wheelAngle / 2.4f, -1.0f, 1.0f) * 52.0f : 0;
                     Mat4 WM = M * Mat4::TRS({0, 1.78f, -0.78f}, Quat::EulerDeg(-15, 0, wDeg), {1,1,1});
@@ -2765,6 +3008,34 @@ private:
             }
 
             if (!isRefl) {
+                for (const auto& e : entities.list) {
+                    if (!e.leashed && !e.hitched) continue;
+                    Vec3 aPos = e.leashed
+                        ? (FirstPersonNow()
+                            ? (Vec3{ps.x, ps.y + 1.05f, ps.z} + Vec3{std::sin(yaw), -0.18f, std::cos(yaw)} * 0.36f)
+                            : boy.handRWorld.TransformPoint({0.0f, -0.02f, 0.04f}))
+                        : e.hitchPos;
+                    Vec3 bPos = entities.NeckPos(e);
+                    float ropeDist = (bPos - aPos).Len();
+                    float sag = Clamp(ropeDist * 0.085f, 0.03f, 0.42f);
+                    Vec3 prevP = aPos;
+                    for (int s = 1; s <= 4; ++s) {
+                        float u = float(s) / 4.0f;
+                        Vec3 nxt = Lerp(aPos, bPos, u);
+                        nxt.y -= sag * std::sin(u * kPi);
+                        Vec3 dv = nxt - prevP;
+                        float dl = dv.Len();
+                        if (dl > 0.002f) {
+                            Vec3 du = dv * (1.0f / dl);
+                            float dp = Clamp(du.y, -1.0f, 1.0f);
+                            Quat rq = (dp > 0.9999f) ? Quat::Identity()
+                                    : (dp < -0.9999f) ? Quat::AxisAngle({1,0,0}, 180.0f)
+                                    : [&]() { Vec3 ax = Cross({0,1,0}, du).Normalized(); return Quat::AxisAngle(ax, std::acos(dp) * kRad2Deg); }();
+                            drawObjFast(objMeshes.ropeSeg, Mat4::TRS(prevP, rq, {1.0f, dl, 1.0f}));
+                        }
+                        prevP = nxt;
+                    }
+                }
                 if (fishing.rodVisible) {
                     Mat4 RM = boy.handRWorld * Mat4::TRS({0,0,0}, Quat::EulerDeg(65, 0, 0), {1,1,1});
                     Vec3 tip = RM.TransformPoint({0, 1.98f, 0});
@@ -2978,6 +3249,7 @@ private:
             const auto* tmG = (world.ghostId == "tenda") ? userModels.GetStatic("tenda") : nullptr;
             const GPUMesh& gm = (world.ghostId == "tenda") ? (tmG ? tmG->mesh : objMeshes.tentMesh)
                               : (world.ghostId == "perahu") ? objMeshes.boatHull
+                              : (world.ghostId == "kargo_kapal") ? objMeshes.boatCargo
                               : (world.ghostId == "meja_kerja") ? objMeshes.craftTable
                               : (world.ghostId == "lentera") ? objMeshes.lanternMesh
                               : (world.ghostId == "api") ? objMeshes.fireLogs : objMeshes.torchBody;
