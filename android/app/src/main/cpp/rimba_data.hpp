@@ -174,6 +174,7 @@ private:
         Add("api", "Api Unggun", ItemKind::Put);
         Add("tenda", "Tenda", ItemKind::Put);
         Add("perahu", "Kapal Nelayan", ItemKind::Put);
+        Add("kapal_camp", "Kapal Camp", ItemKind::Put);
         Add("kargo_kapal", "Kargo Kapal", ItemKind::Put);
         Add("tali", "Tali", ItemKind::Material);
         Add("meja_kerja", "Meja Kerja", ItemKind::Put);
@@ -208,6 +209,7 @@ private:
         AddGrid("tali",       1, {{"serat","serat"}, {"serat",""}});
         AddGrid("tenda",      1, {{"","kayu",""}, {"serat","serat","serat"}, {"kayu","","kayu"}});
         AddGrid("perahu",     1, {{"kayu","serat","kayu"}, {"kayu","kayu","kayu"}});
+        AddGrid("kapal_camp", 1, {{"tenda","api","meja_kerja"}, {"kayu","perahu","kayu"}});
         AddGrid("kargo_kapal",1, {{"kayu","tali","kayu"}, {"kayu","besi","kayu"}, {"kayu","kayu","kayu"}});
 
         objects[int(ObjType::Tree)] = {ObjType::Tree, 6, "axe", 0.6f, 99.0f, true, {"kayu"}, 3, 4, 3, 0};
@@ -253,7 +255,7 @@ private:
         AddGrid("pancing3", 1, {{"","","besi"}, {"","besi","kulit"}, {"besi","","wol"}});
 
         weights["kayu"] = 1.0f; weights["batu"] = 1.6f; weights["besi"] = 2.4f;
-        weights["tenda"] = 6.0f; weights["perahu"] = 14.0f; weights["kargo_kapal"] = 10.0f; weights["tali"] = 0.25f; weights["api"] = 3.0f; weights["meja_kerja"] = 3.0f;
+        weights["tenda"] = 6.0f; weights["perahu"] = 14.0f; weights["kapal_camp"] = 22.0f; weights["kargo_kapal"] = 10.0f; weights["tali"] = 0.25f; weights["api"] = 3.0f; weights["meja_kerja"] = 3.0f;
         weights["serat"] = 0.2f; weights["beri"] = 0.15f; weights["kaktus"] = 0.4f; weights["obor"] = 0.6f;
         weights["lentera"] = 0.8f; weights["anak_panah"] = 0.08f; weights["peta"] = 0.15f; weights["kompas"] = 0.35f; weights["teropong"] = 0.6f;
     }

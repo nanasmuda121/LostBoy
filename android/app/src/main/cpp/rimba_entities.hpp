@@ -547,7 +547,7 @@ public:
             }
 
             if (e.boatIdx >= 0) {
-                if (e.boatIdx >= int(world.placed.size()) || world.placed[e.boatIdx].id != "perahu") {
+                if (e.boatIdx >= int(world.placed.size()) || !World::IsBoat(world.placed[e.boatIdx].id)) {
                     e.boatIdx = -1; e.boatPitch = e.boatRoll = 0.0f;
                 } else {
                     const PlacedObj& b = world.placed[e.boatIdx];

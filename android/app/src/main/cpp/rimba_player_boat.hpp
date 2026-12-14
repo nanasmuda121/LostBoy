@@ -293,6 +293,10 @@ public:
             mb.AddBox(Mat4::TRS({0, -0.02f, 0.12f}, Quat::Identity(), {0.22f, 0.05f, 0.26f}), wood);
             for (int sd : {-1, 1}) mb.AddBox(Mat4::TRS({sd * 0.10f, 0.03f, 0.12f}, Quat::Identity(), {0.02f, 0.08f, 0.26f}), HexColor(0xd4a45e));
             mb.AddBox(Mat4::TRS({0, 0.03f, 0.00f}, Quat::Identity(), {0.22f, 0.08f, 0.02f}), HexColor(0xd4a45e));
+        } else if (id == "kapal_camp") {
+            mb.AddBox(Mat4::TRS({0, -0.02f, 0.12f}, Quat::Identity(), {0.24f, 0.06f, 0.32f}), HexColor(0x1b344c));
+            mb.AddBox(Mat4::TRS({-0.06f, 0.05f, 0.04f}, Quat::Identity(), {0.09f, 0.08f, 0.12f}), HexColor(0x4a5238));
+            mb.AddBox(Mat4::TRS({0.06f, 0.04f, 0.16f}, Quat::Identity(), {0.07f, 0.06f, 0.07f}), HexColor(0xff6b22));
         } else if (id == "gelas" || id == "gelasA") {
             mb.AddCylinder({0,-0.05f,0.06f}, {0,1,0}, 0.10f, 0.044f, 0.048f, 10, HexColor(id == "gelas" ? 0xf4f3ef : 0xbfe3f5));
             if (id == "gelasA") mb.AddCylinder({0,-0.03f,0.06f}, {0,1,0}, 0.07f, 0.04f, 0.043f, 10, HexColor(0x4aa3f0));
@@ -589,8 +593,10 @@ public:
             bY = bp.y;
         }
         if (s.boatIdx >= 0) {
+            float seatZ = -1.03f;
+            if (s.boatIdx < int(world.placed.size()) && world.placed[s.boatIdx].id == "kapal_camp") seatZ = 1.50f;
             rootWorld = Mat4::TRS({s.x, bY, s.z}, Quat::EulerDeg(bPitch, s.ry * kRad2Deg, bRoll), {1,1,1})
-                      * Mat4::Translate({0.0f, 0.74f, -1.03f});
+                      * Mat4::Translate({0.0f, 0.74f, seatZ});
         } else {
             float py = s.y + (s.sw ? std::sin(now * 2.38f) * 0.05f * (1.0f - 0.5f * s.sa) : 0.0f);
             rootWorld = Mat4::TRS({s.x, py, s.z}, Quat::EulerDeg(0, s.ry * kRad2Deg, 0), {1,1,1});
@@ -713,14 +719,14 @@ public:
         if (s.boatIdx < 0 || s.boatIdx >= int(world.placed.size())) { s.boatIdx = -1; return; }
         const PlacedObj& b = world.placed[s.boatIdx];
         float sy = std::sin(b.ry), cy = std::cos(b.ry);
+        float exitZ = (b.id == "kapal_camp") ? -0.65f : -2.68f;
         s.boatIdx = -1;
-        // Place cleanly on open aft cockpit deck behind cabin (-2.68m) so sides and stern exit are wide open!
-        s.x = b.x - sy * 2.68f; s.z = b.z - cy * 2.68f;
+        s.x = b.x + sy * exitZ; s.z = b.z + cy * exitZ;
         float deck = world.BoatDeck(s.x, s.z);
-        s.y = (deck > -1e8f) ? deck : (b.y + 0.57f);
-        s.dk = true; s.sw = false; s.sa = 0; s.vy = 0; s.air = false;
+        s.y = (deck > -1e8f) ? (deck + 0.04f) : (b.y + 0.61f);
+        s.dk = true; s.sw = false; s.sa = 0; s.vx = s.vz = s.vy = 0; s.air = false;
         speed = 0; throttle = 0;
-        toast = "Turun ke dek kapal (lompat untuk keluar)";
+        toast = "Berdiri di dek kapal (lompat untuk keluar / Interaksi untuk kemudi)";
         audio.Play("pick");
     }
 

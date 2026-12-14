@@ -1078,6 +1078,27 @@ private:
             r.Rect(0xd4a45e, 6, 14, 20, 2);
             r.Line(1, 18, 6, 18, 0xe6c87e, 2);
         });
+        MakeIcon("kapal_camp", [](PixelCanvas& r) {
+            // Hull bottom + white stripe + teak deck
+            for (int row = 0; row < 6; ++row) {
+                int x0 = 2 + row, x1 = 30 - row;
+                uint32_t c = (row == 0) ? 0xc89a64 : (row < 3) ? 0x264b6e : (row == 3 ? 0xe8eff4 : 0x82241f);
+                r.Rect(c, x0, 21 + row, x1 - x0, 1);
+            }
+            // Forward windshield cabin (right)
+            r.Rect(0x284b6e, 22, 15, 5, 6);
+            r.Rect(0x7ac4ea, 24, 15, 3, 3);
+            // Mini olive tent (left)
+            for (int row = 0; row < 7; ++row) {
+                int hw = 1 + (row * 4) / 6;
+                r.Rect(0x647044, 9 - hw, 14 + row, hw * 2, 1);
+            }
+            // Workbench (mid)
+            r.Rect(0xc88d4e, 14, 16, 4, 5);
+            // Outdoor fire glow (stern-mid)
+            r.Disc(19.5f, 17.5f, 2.2f, 3.0f, 0xff7020);
+            r.Disc(19.5f, 18.0f, 1.2f, 1.8f, 0xffe050);
+        });
         MakeIcon("meja_kerja", [](PixelCanvas& r) {
             r.Rect(0x523117, 4, 4, 24, 24);
             r.Rect(0xc88d4e, 6, 6, 20, 8);

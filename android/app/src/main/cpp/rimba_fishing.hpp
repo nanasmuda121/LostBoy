@@ -138,11 +138,12 @@ public:
         const FishSpecies* sp = nullptr;
         for (const auto& f : GameData::Get().fish) if (f.id == id) { sp = &f; break; }
         if (!sp) return false;
-        int fireIdx = -1; float bd = 2.6f;
+        int fireIdx = -1; float bd = 2.8f;
         for (int i = 0; i < int(world.placed.size()); ++i) {
             const auto& p = world.placed[i];
-            if (p.id == "api" && !p.isOut) {
-                float d = std::sqrt((p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z));
+            if ((p.id == "api" || p.id == "kapal_camp") && !p.isOut) {
+                Vec3 fp = World::FireWorldPos(p);
+                float d = std::sqrt((fp.x - ps.x)*(fp.x - ps.x) + (fp.z - ps.z)*(fp.z - ps.z));
                 if (d < bd) { bd = d; fireIdx = i; }
             }
         }
@@ -156,7 +157,7 @@ public:
         grillActive = true; grillName = sp->name; grillFishId = sp->id;
         grillA = 0; grillB = 0; grillRate = 1.0f / (5.5f + rng.Next() * 2.0f);
         grillFlip = 0; grillRot = 0; grillRotTarget = 0;
-        const auto& fr = world.placed[fireIdx];
+        Vec3 fr = World::FireWorldPos(world.placed[fireIdx]);
         grillPos = {fr.x, fr.y + 0.95f, fr.z};
         grillBaseYaw = std::atan2(ps.x - fr.x, ps.z - fr.z) * kRad2Deg + 90.0f;
         grillTint = {1,1,1,1}; grillEmissive = {0,0,0};
@@ -202,6 +203,8 @@ public:
                 if (inv.FreeRoom(grillFishId) > 0) inv.Add(grillFishId, 1);
                 grillActive = false; toast = "Api unggun padam!"; return;
             }
+            Vec3 fr = World::FireWorldPos(world.placed[grillFireIdx]);
+            grillPos = {fr.x, fr.y + 0.95f, fr.z};
             grillA += grillRate * dt * (0.85f + 0.3f * std::sin(now * 3.0f));
             grillB += grillRate * dt * 0.12f;
             if (rng.Next() < dt * 3.0f) audio.Play("reel");

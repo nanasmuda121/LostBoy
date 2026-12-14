@@ -358,7 +358,7 @@ struct ObjectMeshBank {
     GPUMesh trunkTree, trunkBirch, trunkAutumn, trunkPine;
     GPUMesh crownTree, crownBirch, crownAutumn, crownPine;
     GPUMesh cactus[3], rock, ore, bushWood, bushLeaves, bushBerries, grassMesh;
-    GPUMesh boatHull, boatGlass, boatWheel, boatCargo, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, fireLogs, fireGlowDisc, tentMesh, craftTable;
+    GPUMesh boatHull, boatGlass, boatWheel, boatCargo, boatCampHull, boatCampGlass, boatCampBench, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
 
     void BuildAll() {
@@ -877,6 +877,137 @@ struct ObjectMeshBank {
             mb.AddBox(Mat4::TRS({0.0f, 1.14f, -8.02f}, Quat::Identity(), {2.62f, 0.10f, 0.10f}), HexColor(0xdcb46e));
             mb.AddBox(Mat4::TRS({0.0f, 0.64f, -8.02f}, Quat::Identity(), {2.54f, 0.18f, 0.10f}), navy);
             mb.Upload(boatCargo);
+
+            // Kapal Camp: Wide Expedition Base Cruiser (Forward Helm + Port Tent + Starboard Workbench & Outdoor Campfire)
+            {
+                MeshBuilder cb, cg, cm;
+                const int NS2 = 24, NP2 = 4;
+                const float y0c = 0.57f, sternc = -3.4f, bowc = 4.8f, LLc = bowc - sternc, MBc = 1.72f;
+                auto beamC = [&](float u) {
+                    return u < 0.62f ? MBc * (0.86f + 0.14f * std::min(1.0f, u / 0.14f))
+                                     : MBc * std::pow(std::max(0.0f, 1.0f - std::pow((u - 0.62f) / 0.38f, 2.0f)), 0.55f);
+                };
+                auto hgC = [&](float u) { return 1.05f + (u > 0.60f ? 0.56f * std::pow((u - 0.60f) / 0.40f, 2.0f) : 0.0f); };
+                auto kyC = [&](float u) { return (u < 0.15f ? 0.25f * (1.0f - u / 0.15f) : 0.0f) + (u > 0.58f ? 0.85f * std::pow((u - 0.58f) / 0.42f, 2.2f) : 0.0f); };
+                auto loftC = [&](bool inner) {
+                    int cols = 2 * NP2 + 2;
+                    std::vector<Vec3> grid((NS2 + 1) * cols);
+                    std::vector<Vec2> uvs((NS2 + 1) * cols);
+                    std::vector<Vec4> colsA((NS2 + 1) * cols);
+                    for (int i = 0; i <= NS2; ++i) {
+                        float u = i / float(NS2), bm = beamC(u) * (inner ? 0.92f : 1.0f);
+                        float h = inner ? hgC(u) - 0.04f : hgC(u), k = kyC(u) + (inner ? 0.1f : 0.0f);
+                        for (int j = 0; j < cols; ++j) {
+                            float sd = j <= NP2 ? -1.0f : 1.0f;
+                            float t = j <= NP2 ? 1.0f - j / float(NP2) : (j - NP2 - 1) / float(NP2);
+                            float px = sd * bm * (0.22f + 0.78f * std::pow(t, 0.7f));
+                            float py = k + (h - k) * t, pz = sternc + u * LLc;
+                            int idx0 = i * cols + j;
+                            grid[idx0] = {px, py, pz};
+                            uvs[idx0] = {u * LLc * 0.32f, t * 2.2f};
+                            colsA[idx0] = inner ? HexColor(0xb28a54) : paint(t);
+                        }
+                    }
+                    for (int i = 0; i < NS2; ++i) for (int j = 0; j < cols - 1; ++j) {
+                        int A = i * cols + j, B = A + 1, Cc = A + cols, D = Cc + 1;
+                        Vec3 pA = grid[A], pB = grid[B], pC = grid[Cc], pD = grid[D];
+                        Vec3 nrm = Cross(pB - pA, pC - pA);
+                        if (nrm.LenSq() < 1e-6f) nrm = {0, 1, 0}; else nrm = nrm.Normalized();
+                        if (inner) nrm = -nrm;
+                        Vec4 vc = (colsA[A] + colsA[B] + colsA[Cc] + colsA[D]) * 0.25f;
+                        cb.AddQuad(pA, pB, pD, pC, nrm, vc, uvs[A], uvs[B], uvs[D], uvs[Cc]);
+                    }
+                    if (!inner) {
+                        for (int i = 0; i < NS2; ++i) {
+                            float u0 = i / float(NS2), u1 = (i + 1) / float(NS2);
+                            for (int sd = -1; sd <= 1; sd += 2) {
+                                Vec3 o0{sd * beamC(u0), hgC(u0), sternc + u0 * LLc}, i0{sd * beamC(u0) * 0.92f, hgC(u0) - 0.04f, sternc + u0 * LLc};
+                                Vec3 o1{sd * beamC(u1), hgC(u1), sternc + u1 * LLc}, i1{sd * beamC(u1) * 0.92f, hgC(u1) - 0.04f, sternc + u1 * LLc};
+                                cb.AddQuad(o0, i0, i1, o1, {0, 1, 0}, HexColor(0x986736));
+                            }
+                        }
+                    }
+                };
+                loftC(false); loftC(true);
+                // Stern transom wall (low open step center for cargo gangway!) & wide teak planking deck
+                for (int sd : {-1, 1}) {
+                    cb.AddBox(Mat4::TRS({sd * 1.12f, 0.78f, sternc + 0.05f}, Quat::Identity(), {0.86f, 0.44f, 0.12f}), navy);
+                }
+                for (int i = 0; i < NS2; ++i) {
+                    float u0 = i / float(NS2), u1 = (i + 1) / float(NS2);
+                    auto fx = [&](float u) {
+                        float bm = beamC(u) * 0.92f, h = hgC(u) - 0.04f, k = kyC(u) + 0.1f, yf = std::max(y0c, k + 0.02f);
+                        float t = Clamp01((yf - k) / (h - k));
+                        return Vec3{bm * (0.22f + 0.78f * std::pow(t, 0.7f)), yf, sternc + u * LLc};
+                    };
+                    Vec3 r0 = fx(u0), l0 = {-r0.x, r0.y, r0.z}, r1 = fx(u1), l1 = {-r1.x, r1.y, r1.z};
+                    cb.AddQuad(l0, r0, r1, l1, {0, 1, 0}, HexColor(0xa67c4c), {0, r0.z * 0.35f}, {1, r0.z * 0.35f}, {1, r1.z * 0.35f}, {0, r1.z * 0.35f});
+                }
+
+                // Forward Pilot Bridge Console & Captain Seat at Z = +1.50 (wheel at Z = +1.75)
+                cb.AddBox(Mat4::TRS({0, y0c + 0.45f, 2.25f}, Quat::Identity(), {1.92f, 0.90f, 0.14f}), navy);
+                cb.AddBox(Mat4::TRS({0, y0c + 0.95f, 1.98f}, Quat::Identity(), {1.84f, 0.16f, 0.56f}), navy);
+                cb.AddBox(Mat4::TRS({0, y0c + 1.12f, 1.82f}, Quat::EulerDeg(-15, 0, 0), {0.16f, 0.32f, 0.16f}), dark);
+                cb.AddBox(Mat4::TRS({0.48f, y0c + 1.10f, 2.02f}, Quat::Identity(), {0.34f, 0.22f, 0.20f}), dark);
+                cb.AddBox(Mat4::TRS({0.48f, y0c + 1.13f, 2.13f}, Quat::Identity(), {0.26f, 0.14f, 0.02f}), HexColor(0x4ef0d0));
+                cg.AddBox(Mat4::TRS({0, y0c + 1.48f, 2.26f}, Quat::EulerDeg(-8, 0, 0), {1.82f, 0.92f, 0.04f}), glassCol);
+                cb.AddBox(Mat4::TRS({-0.88f, y0c + 1.48f, 2.24f}, Quat::EulerDeg(-8, 0, 0), {0.09f, 0.96f, 0.10f}), wh);
+                cb.AddBox(Mat4::TRS({ 0.88f, y0c + 1.48f, 2.24f}, Quat::EulerDeg(-8, 0, 0), {0.09f, 0.96f, 0.10f}), wh);
+                cb.AddBox(Mat4::TRS({0, y0c + 2.04f, 1.72f}, Quat::Identity(), {2.12f, 0.10f, 1.38f}), wh);
+                cb.AddCylinder({-0.88f, y0c + 1.00f, 1.15f}, {0, 1, 0}, 1.02f, 0.04f, 0.04f, 6, steel);
+                cb.AddCylinder({ 0.88f, y0c + 1.00f, 1.15f}, {0, 1, 0}, 1.02f, 0.04f, 0.04f, 6, steel);
+                // Captain Seat aligned to {0, 0.74, +1.50}
+                cb.AddCylinder({0, y0c + 0.01f, 1.38f}, {0, 1, 0}, 0.64f, 0.055f, 0.055f, 10, steel);
+                cb.AddBox(Mat4::TRS({0, 1.22f, 1.38f}, Quat::Identity(), {0.54f, 0.11f, 0.44f}), navy);
+                cb.AddBox(Mat4::TRS({0, 1.52f, 1.17f}, Quat::EulerDeg(-10, 0, 0), {0.52f, 0.52f, 0.10f}), navy);
+                // Bow Mast & Nav Lights
+                cb.AddCylinder({0, 0.65f, 3.35f}, {0, 1, 0}, 3.2f, 0.065f, 0.045f, 8, steel);
+                cb.AddBox(Mat4::TRS({0, 3.20f, 3.35f}, Quat::Identity(), {1.05f, 0.06f, 0.06f}), steel);
+                cb.AddBlob({0, 3.92f, 3.35f}, {0.10f, 0.10f, 0.10f}, 0, 1, HexColor(0xfff0aa), 4, 6);
+
+                // Built-in Port Expedition Camp Tent at local {-0.90, y0c, -1.35} facing inboard (+X)
+                Vec4 olive = HexColor(0x4a5238), beige = HexColor(0xa69874), quilt = HexColor(0x466b7e), pil = HexColor(0xd6ceb6);
+                const float tx = -0.90f, tz = -1.35f, tW = 1.18f, tL = 1.98f, tH = 1.48f, tE = 0.38f;
+                cb.AddBox(Mat4::TRS({tx, y0c + 0.04f, tz}, Quat::Identity(), {tW, 0.07f, tL}), HexColor(0x5a503a));
+                // Back outer wall (-X) + Front open doorway facing +X + front/back ends + roof slopes
+                cb.AddQuad({tx - tW*0.5f, y0c, tz - tL*0.5f}, {tx - tW*0.5f, y0c, tz + tL*0.5f}, {tx - tW*0.5f, y0c + tE, tz + tL*0.5f}, {tx - tW*0.5f, y0c + tE, tz - tL*0.5f}, {-1, 0, 0}, olive);
+                cb.AddQuad({tx - tW*0.55f, y0c + tE, tz - tL*0.5f}, {tx - tW*0.55f, y0c + tE, tz + tL*0.5f}, {tx, y0c + tH, tz + tL*0.5f}, {tx, y0c + tH, tz - tL*0.5f}, {-0.7f, 0.7f, 0}, olive);
+                cb.AddQuad({tx + tW*0.55f, y0c + tE, tz + tL*0.5f}, {tx + tW*0.55f, y0c + tE, tz - tL*0.5f}, {tx, y0c + tH, tz - tL*0.5f}, {tx, y0c + tH, tz + tL*0.5f}, { 0.7f, 0.7f, 0}, olive);
+                cb.AddQuad({tx - tW*0.5f, y0c, tz - tL*0.5f}, {tx + tW*0.5f, y0c, tz - tL*0.5f}, {tx + tW*0.5f, y0c + tE, tz - tL*0.5f}, {tx - tW*0.5f, y0c + tE, tz - tL*0.5f}, {0,0,-1}, olive);
+                cb.AddTriCCW({tx - tW*0.5f, y0c + tE, tz - tL*0.5f}, {tx, y0c + tH, tz - tL*0.5f}, {tx + tW*0.5f, y0c + tE, tz - tL*0.5f}, {0,0,-1}, {0,0},{0.5f,1},{1,0}, olive);
+                cb.AddQuad({tx + tW*0.5f, y0c, tz + tL*0.5f}, {tx - tW*0.5f, y0c, tz + tL*0.5f}, {tx - tW*0.5f, y0c + tE, tz + tL*0.5f}, {tx + tW*0.5f, y0c + tE, tz + tL*0.5f}, {0,0,1}, olive);
+                cb.AddTriCCW({tx + tW*0.5f, y0c + tE, tz + tL*0.5f}, {tx, y0c + tH, tz + tL*0.5f}, {tx - tW*0.5f, y0c + tE, tz + tL*0.5f}, {0,0,1}, {0,0},{0.5f,1},{1,0}, olive);
+                cb.AddBox(Mat4::TRS({tx - 0.14f, y0c + 0.16f, tz}, Quat::Identity(), {0.66f, 0.16f, 1.54f}), quilt);
+                cb.AddBlob({tx - 0.14f, y0c + 0.28f, tz + 0.56f}, {0.22f, 0.06f, 0.14f}, 0, 2, pil, 4, 6);
+                cb.AddCylinder({tx + tW*0.52f, y0c, tz - tL*0.42f}, {0, 1, 0}, tE + 0.08f, 0.025f, 0.025f, 6, beige);
+                cb.AddCylinder({tx + tW*0.52f, y0c, tz + tL*0.42f}, {0, 1, 0}, tE + 0.08f, 0.025f, 0.025f, 6, beige);
+
+                // Built-in Outdoor Insulated Stone Campfire Pit at Starboard-Aft {0.96, y0c, -2.02}
+                const float fx0 = 0.96f, fz0 = -2.02f;
+                cb.AddCylinder({fx0, y0c, fz0}, {0, 1, 0}, 0.09f, 0.58f, 0.54f, 12, HexColor(0x4a4c54));
+                for (int k = 0; k < 10; ++k) {
+                    float a = k * kTau / 10.0f;
+                    cb.AddBlob({fx0 + std::cos(a) * 0.44f, y0c + 0.12f, fz0 + std::sin(a) * 0.44f}, {0.13f, 0.09f, 0.13f}, 0.2f, 300 + k, HexColor(0x888692), 4, 6);
+                }
+                for (int k = 0; k < 6; ++k) {
+                    float a = k * kTau / 6.0f + 0.3f;
+                    cb.AddCylinder({fx0 + std::cos(a) * 0.24f, y0c + 0.09f, fz0 + std::sin(a) * 0.24f},
+                                   {-std::cos(a) * 0.45f, 0.9f, -std::sin(a) * 0.45f}, 0.56f, 0.042f, 0.032f, 6, HexColor(0x9a6b42));
+                }
+                cb.AddBlob({fx0, y0c + 0.09f, fz0}, {0.16f, 0.05f, 0.16f}, 0.1f, 315, HexColor(0xff5a18), 3, 5);
+
+                // Built-in Starboard Workbench at {1.05, y0c, +0.15} (separate mesh for craftTableTop UV texture!)
+                const float wx0 = 1.05f, wz0 = 0.15f;
+                cm.AddBox(Mat4::TRS({wx0, y0c + 0.40f, wz0}, Quat::Identity(), {0.78f, 0.80f, 0.78f}), HexColor(0xa6743d), 1.0f);
+                cm.AddBox(Mat4::TRS({wx0, y0c + 0.85f, wz0}, Quat::Identity(), {0.86f, 0.10f, 0.86f}), {1, 1, 1, 1}, 1.0f);
+                for (int sz : {-1, 1}) for (int sx : {-1, 1}) {
+                    cm.AddBox(Mat4::TRS({wx0 + sx * 0.36f, y0c + 0.40f, wz0 + sz * 0.36f}, Quat::Identity(), {0.11f, 0.80f, 0.11f}), HexColor(0x5b3a1c));
+                }
+
+                cb.Upload(boatCampHull);
+                cg.Upload(boatCampGlass);
+                cm.Upload(boatCampBench);
+            }
         }
 
         // Torch (twisted bark shaft + rope wrap + charred twigs + coal head)
@@ -1054,7 +1185,7 @@ struct ObjectMeshBank {
         for (auto& c : cactus) c.Destroy();
         rock.Destroy(); ore.Destroy();
         bushWood.Destroy(); bushLeaves.Destroy(); bushBerries.Destroy(); grassMesh.Destroy();
-        boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy(); boatCargo.Destroy();
+        boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy(); boatCargo.Destroy(); boatCampHull.Destroy(); boatCampGlass.Destroy(); boatCampBench.Destroy();
         torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); ropeSeg.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();

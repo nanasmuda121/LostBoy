@@ -1135,7 +1135,7 @@ private:
         ps = PlayerState{}; ps.gender = 0; ps.creative = (gameMode == 1); world.seed = seed;
         if (ps.creative) {
             inv.Add("pedangB", 1); inv.Add("kapak", 1); inv.Add("beliung", 1);
-            inv.Add("pancing3", 1); inv.Add("tenda", 1); inv.Add("perahu", 1); inv.Add("obor", 16);
+            inv.Add("pancing3", 1); inv.Add("tenda", 1); inv.Add("perahu", 1); inv.Add("kapal_camp", 1); inv.Add("obor", 16);
             inv.Add("peta", 1); inv.Add("teropong", 1); inv.Add("busur", 1); inv.Add("anak_panah", 32);
             inv.Add("lentera", 4); inv.Add("kompas", 1); inv.Add("tombak", 1);
             inv.Add("tali", 8); inv.Add("kargo_kapal", 1);
@@ -1249,8 +1249,42 @@ private:
         if (!ps.air) {
             if (!ps.creative && ps.st < 3.0f && !ps.sw) { ui.ShowFeed("Tenaga habis"); return; }
             if (!ps.creative) ps.st = std::max(0.0f, ps.st - 3.0f);
-            bool nearBt = ps.sw && world.NearBoat({ps.x, ps.y, ps.z}) != nullptr;
-            ps.air = true; ps.vy = ps.sw ? (nearBt ? 9.0f : 7.4f) : (ps.mountIdx >= 0 ? 9.6f : 8.0f);
+            const PlacedObj* nearBt = ps.sw ? world.NearBoat({ps.x, ps.y, ps.z}) : nullptr;
+            if (nearBt) {
+                float sy = std::sin(nearBt->ry), cy = std::cos(nearBt->ry);
+                float dx = ps.x - nearBt->x, dz = ps.z - nearBt->z;
+                float locX = dx * cy - dz * sy, locZ = dx * sy + dz * cy;
+                float bx = 0.0f, bz = -0.65f;
+                if (nearBt->hasCargo && locZ < -3.7f) {
+                    bx = Clamp(locX, -0.82f, 0.82f);
+                    bz = Clamp(locZ, -7.45f, -4.65f);
+                } else if (nearBt->id == "kapal_camp") {
+                    bx = Clamp(locX, -0.25f, 0.45f);
+                    bz = Clamp(locZ, -3.05f, 1.05f);
+                } else {
+                    if (locZ >= 1.85f) {
+                        bx = Clamp(locX, -0.45f, 0.45f);
+                        bz = Clamp(locZ, 1.95f, 2.85f);
+                    } else if (locZ >= -0.25f) {
+                        bx = (locX >= 0.0f) ? 0.65f : -0.65f;
+                        bz = 1.95f;
+                    } else {
+                        bx = Clamp(locX, -0.78f, 0.78f);
+                        bz = -2.82f;
+                    }
+                }
+                float tx = nearBt->x + bx * cy + bz * sy;
+                float tz = nearBt->z - bx * sy + bz * cy;
+                float deckY = std::max(nearBt->y + 0.60f, world.H(tx, tz) + 0.05f);
+                ps.sw = false; ps.diving = false; ps.air = true;
+                ps.vy = 5.6f;
+                ps.y = std::max(ps.y, deckY);
+                if (world.CanOccupy(tx, tz, ps.y)) { ps.x = tx; ps.z = tz; }
+                boy.TriggerJump();
+                audio.Play("splash");
+                return;
+            }
+            ps.air = true; ps.vy = ps.sw ? 7.4f : (ps.mountIdx >= 0 ? 9.6f : 8.0f);
             boy.TriggerJump();
             audio.Play(ps.sw ? "splash" : "pick");
         }
@@ -1283,7 +1317,7 @@ private:
         if (ps.mountIdx >= 0) {
             for (int i = 0; i < int(world.placed.size()); ++i) {
                 const auto& p = world.placed[i];
-                if (p.id != "perahu") continue;
+                if (!World::IsBoat(p.id)) continue;
                 int cap = p.hasCargo ? 4 : 1;
                 if (entities.CountOnBoat(i) < cap && DistToBoatOrCargo(p) < 36.0f) {
                     return {InteractKind::MountBoardAnimal, ps.mountIdx, i, p.hasCargo ? "NAIKKAN KARGO" : "NAIKKAN KAPAL"};
@@ -1296,7 +1330,7 @@ private:
         if (held == "kargo_kapal") {
             for (int i = 0; i < int(world.placed.size()); ++i) {
                 const auto& p = world.placed[i];
-                if (p.id == "perahu" && !p.hasCargo && DistToBoatOrCargo(p) < 64.0f) {
+                if (World::IsBoat(p.id) && !p.hasCargo && DistToBoatOrCargo(p) < 64.0f) {
                     return {InteractKind::AttachCargo, i, i, "PASANG KARGO"};
                 }
             }
@@ -1305,7 +1339,7 @@ private:
         if (const WorldEntity* leashed = entities.FindLeashedConst()) {
             for (int i = 0; i < int(world.placed.size()); ++i) {
                 const auto& p = world.placed[i];
-                if (p.id != "perahu") continue;
+                if (!World::IsBoat(p.id)) continue;
                 int cap = p.hasCargo ? 4 : 1;
                 if (entities.CountOnBoat(i) < cap && DistToBoatOrCargo(p) < 36.0f) {
                     return {InteractKind::BoardAnimal, leashed->id, i, p.hasCargo ? "MUAT KE KARGO" : "MUAT KE KAPAL"};
@@ -1341,21 +1375,35 @@ private:
 
         InteractCandidate best;
         float bestD2 = 1e9f;
+        bool onAnyDeck = !ps.sw && (world.BoatDeck(ps.x, ps.z) > -1e8f);
         for (int i = 0; i < int(world.placed.size()); ++i) {
             const auto& p = world.placed[i];
             float d2 = (p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z);
-            if (p.id == "perahu") {
+            if (World::IsBoat(p.id)) {
                 int onboard = entities.CountOnBoat(i);
                 float dCargo = DistToBoatOrCargo(p);
                 if (onboard > 0 && dCargo < 32.0f) {
                     float sy = std::sin(p.ry), cy = std::cos(p.ry);
                     float locZ = (ps.x - p.x) * sy + (ps.z - p.z) * cy;
-                    if (locZ < -2.45f || held == "tali") {
+                    if (locZ < (p.id == "kapal_camp" ? -3.45f : -2.45f) || held == "tali") {
                         return {InteractKind::UnloadAnimals, i, i, "TURUNKAN HEWAN"};
                     }
                 }
-                if (d2 < 27.04f && d2 < bestD2) {
-                    bestD2 = d2; best = {InteractKind::Boat, i, i, "NAIK KAPAL"};
+                if (p.id == "kapal_camp" && onAnyDeck) {
+                    Vec3 wb = World::CampBenchWorld(p);
+                    float dw2 = (wb.x - ps.x)*(wb.x - ps.x) + (wb.z - ps.z)*(wb.z - ps.z);
+                    if (dw2 < 4.41f && dw2 < bestD2) { bestD2 = dw2; best = {InteractKind::Workbench, i, -1, "MEJA 3x3"}; }
+                    Vec3 tp = World::CampTentWorld(p);
+                    float dt2 = (tp.x - ps.x)*(tp.x - ps.x) + (tp.z - ps.z)*(tp.z - ps.z);
+                    if (dt2 < 6.76f && dt2 < bestD2) { bestD2 = dt2; best = {InteractKind::Tent, i, -1, "TIDUR"}; }
+                    Vec3 hp = World::CampHelmWorld(p);
+                    float dh2 = (hp.x - ps.x)*(hp.x - ps.x) + (hp.z - ps.z)*(hp.z - ps.z);
+                    if (dh2 < 12.25f && dh2 < bestD2) { bestD2 = dh2; best = {InteractKind::Boat, i, i, "NAIK KAPAL"}; }
+                } else {
+                    float db2 = std::min(d2, dCargo);
+                    if (db2 < 30.25f && db2 < bestD2) {
+                        bestD2 = db2; best = {InteractKind::Boat, i, i, "NAIK KAPAL"};
+                    }
                 }
             } else if (p.id == "meja_kerja" && d2 < 12.25f && d2 < bestD2) {
                 bestD2 = d2; best = {InteractKind::Workbench, i, -1, "MEJA 3x3"};
@@ -1376,7 +1424,7 @@ private:
     bool TryAttachCargoToBoat(int bi) {
         if (bi < 0 || bi >= int(world.placed.size())) return false;
         PlacedObj& b = world.placed[bi];
-        if (b.id != "perahu" || b.hasCargo) return false;
+        if (!World::IsBoat(b.id) || b.hasCargo) return false;
         b.hasCargo = true;
         if (!ps.creative) inv.Remove("kargo_kapal", 1);
         boy.TriggerAction(false, true);
@@ -1443,9 +1491,10 @@ private:
             audio.Play("ui");
         } else if (c.kind == InteractKind::Tent && c.idx >= 0 && c.idx < int(world.placed.size())) {
             const auto& p = world.placed[c.idx];
+            Vec3 spPos = (p.id == "kapal_camp") ? World::CampTentWorld(p) : Vec3{p.x, p.y, p.z};
             if (weather.dayLight < 0.55f || !weather.dc) {
                 sleeping = true; sleepTentIdx = c.idx; sleepT = 0; sleepFrom = {ps.x, ps.y, ps.z}; ps.sl = 1.0f; ps.sit = false;
-                hasBedSpawn = true; bedSpawn = {p.x, p.z};
+                hasBedSpawn = true; bedSpawn = {spPos.x, spPos.z};
                 SaveCurrentWorld();
             } else {
                 ui.ShowFeed("Belum mengantuk. Tidur hanya malam hari.");
@@ -1544,7 +1593,8 @@ private:
         if (id == "kayu") {
             if (PlacedObj* f = world.NearFire(ps.x, ps.z, 2.8f)) {
                 if (first) {
-                    bool hard = f->isOut && weather.RainX() * (world.TentClose(f->x, f->z) ? 0.3f : 1.0f) > 0.5f;
+                    Vec3 fp = World::FireWorldPos(*f);
+                    bool hard = f->isOut && weather.RainX() * (world.TentClose(fp.x, fp.z) ? 0.3f : 1.0f) > 0.5f;
                     int need = hard ? 2 : 1;
                     if (!f->isOut && f->fuel > 0.95f) ui.ShowFeed("Api sudah penuh");
                     else if (!ps.creative && inv.Count("kayu") < need) ui.ShowFeed(need > 1 ? "Hujan deras, butuh 2 kayu" : "Tidak ada kayu");
@@ -1614,12 +1664,12 @@ private:
             if (id == "kargo_kapal") {
                 for (int i = 0; i < int(world.placed.size()); ++i) {
                     const auto& p = world.placed[i];
-                    if (p.id == "perahu" && !p.hasCargo && DistToBoatOrCargo(p) < 72.25f) {
+                    if (World::IsBoat(p.id) && !p.hasCargo && DistToBoatOrCargo(p) < 72.25f) {
                         TryAttachCargoToBoat(i);
                         return;
                     }
                 }
-                ui.ShowFeed("Dekati Kapal Nelayan untuk memasang Kargo Kapal!");
+                ui.ShowFeed("Dekati Perahu atau Kapal Camp untuk memasang Kargo Kapal!");
                 return;
             }
             if (world.ghostValid) {
@@ -1664,7 +1714,7 @@ private:
             int pIdx = -1; float pd = 1e9f;
             for (int i = 0; i < int(world.placed.size()); ++i) {
                 const auto& p = world.placed[i];
-                if (p.id == "perahu") continue;
+                if (World::IsBoat(p.id)) continue;
                 float dx = p.x - ps.x, dz = p.z - ps.z, d = std::sqrt(dx * dx + dz * dz);
                 float rngD = p.id == "tenda" ? 4.8f : 2.4f;
                 if (d < rngD && (d < 0.9f || (dx * fw.x + dz * fw.y) / d > 0.4f) && d < pd) { pd = d; pIdx = i; }
@@ -1787,12 +1837,33 @@ private:
                     yaw = p.ry;
                     atTent = true;
                     break;
+                } else if (p.id == "kapal_camp") {
+                    Vec3 tp = World::CampTentWorld(p);
+                    if (std::hypot(tp.x - bedSpawn.x, tp.z - bedSpawn.y) < 5.5f) {
+                        Vec3 dp = World::BoatPointWorld(p, {0.0f, 0.60f, -0.65f});
+                        rx = dp.x; rz = dp.z;
+                        ps.ry = p.ry; yaw = p.ry;
+                        atTent = true;
+                        break;
+                    }
+                }
+            }
+            if (!atTent) {
+                for (const auto& p : world.placed) {
+                    if (p.id == "kapal_camp") {
+                        Vec3 dp = World::BoatPointWorld(p, {0.0f, 0.60f, -0.65f});
+                        rx = dp.x; rz = dp.z;
+                        ps.ry = p.ry; yaw = p.ry;
+                        atTent = true;
+                        break;
+                    }
                 }
             }
         }
         ps.x = rx;
         ps.z = rz;
-        ps.y = std::max(world.H(ps.x, ps.z), -0.95f);
+        float dkR = world.BoatDeck(ps.x, ps.z);
+        ps.y = (dkR > -1e8f) ? (dkR + 0.04f) : std::max(world.H(ps.x, ps.z), -0.95f);
         world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
         SaveCurrentWorld();
         ui.ShowFeed(atTent ? "Bangun kembali di tenda" : "Bangun kembali di alam liar");
@@ -1803,20 +1874,23 @@ private:
         const PlacedObj& tent = world.placed[sleepTentIdx];
         constexpr float walk = 1.3f, turn = 1.7f, sit = 2.4f, lie = 3.6f, fo = 3.7f, sleepEnd = 5.0f, fi = 6.0f, up0 = 6.3f, up1 = 7.5f, st1 = 8.6f, sd1 = 9.3f, outT = 10.1f;
         float pt = sleepT, t = pt + dt; sleepT = t; ps.slt = t; ps.sl = 1.0f;
-        float yb = tent.y + 0.38f;
-        Vec2 bed{tent.x - std::sin(tent.ry) * 0.69f, tent.z - std::cos(tent.ry) * 0.69f};
-        Vec2 exitP{tent.x + std::sin(tent.ry) * 2.6f, tent.z + std::cos(tent.ry) * 2.6f};
+        bool onBoat = (tent.id == "kapal_camp");
+        Vec3 bed3 = onBoat ? World::BoatPointWorld(tent, {-0.90f, 0.92f, -1.35f})
+                           : Vec3{tent.x - std::sin(tent.ry) * 0.69f, tent.y + 0.38f, tent.z - std::cos(tent.ry) * 0.69f};
+        Vec3 exit3 = onBoat ? World::BoatPointWorld(tent, {0.0f, 0.60f, -0.65f})
+                            : Vec3{tent.x + std::sin(tent.ry) * 2.6f, world.Ground(tent.x + std::sin(tent.ry) * 2.6f, tent.z + std::cos(tent.ry) * 2.6f, ps.y), tent.z + std::cos(tent.ry) * 2.6f};
+        float sleepYaw = onBoat ? (tent.ry + kHalfPi) : tent.ry;
 
         if (t < walk) {
             float a = Smooth(Clamp01(t / walk));
-            ps.x = Lerp(sleepFrom.x, bed.x, a); ps.z = Lerp(sleepFrom.z, bed.y, a);
-            ps.y = Lerp(sleepFrom.y, yb, a); ps.slsp = 0.6f;
+            ps.x = Lerp(sleepFrom.x, bed3.x, a); ps.z = Lerp(sleepFrom.z, bed3.z, a);
+            ps.y = Lerp(sleepFrom.y, bed3.y, a); ps.slsp = 0.6f;
         } else if (t < sd1) {
-            ps.x = bed.x; ps.z = bed.y; ps.y = yb; ps.slsp = 0; ps.ry = tent.ry;
+            ps.x = bed3.x; ps.z = bed3.z; ps.y = bed3.y; ps.slsp = 0; ps.ry = sleepYaw;
         } else {
             float a = Smooth(Clamp01((t - sd1) / (outT - sd1)));
-            ps.x = Lerp(bed.x, exitP.x, a); ps.z = Lerp(bed.y, exitP.y, a);
-            ps.y = Lerp(yb, world.Ground(exitP.x, exitP.y, ps.y), a); ps.slsp = 0.6f;
+            ps.x = Lerp(bed3.x, exit3.x, a); ps.z = Lerp(bed3.z, exit3.z, a);
+            ps.y = Lerp(bed3.y, exit3.y, a); ps.slsp = 0.6f;
         }
         ps.sitA = t < turn ? 0 : t < sit ? Smooth(Clamp01((t - turn)/(sit - turn))) : t < st1 ? 1.0f : 1.0f - Smooth(Clamp01((t - st1)/(sd1 - st1)));
         ps.lieA = t < sit ? 0 : t < lie ? Smooth(Clamp01((t - sit)/(lie - sit))) : t < up0 ? 1.0f : 1.0f - Smooth(Clamp01((t - up0)/(up1 - up0)));
@@ -1824,8 +1898,10 @@ private:
         if (pt < fo && t >= fo) { ui.sleepFade = 1.0f; ui.ShowFeed("Zzz..."); }
         if (pt < sleepEnd && t >= sleepEnd) {
             gameT = 0.02f; ps.st = 100; ps.tp = 36.6f; ps.wet = 0; ps.exh = false;
-            day++; ps.hp = std::min(100.0f, ps.hp + 25.0f); hasBedSpawn = true; bedSpawn = {tent.x, tent.z};
-            SaveCurrentWorld(); ui.ShowFeed("Titik spawn disimpan di tenda ini");
+            day++; ps.hp = std::min(100.0f, ps.hp + 25.0f); hasBedSpawn = true;
+            Vec3 spPos = onBoat ? World::CampTentWorld(tent) : Vec3{tent.x, tent.y, tent.z};
+            bedSpawn = {spPos.x, spPos.z};
+            SaveCurrentWorld(); ui.ShowFeed(onBoat ? "Titik spawn disimpan di Kapal Camp" : "Titik spawn disimpan di tenda ini");
         }
         if (pt < fi && t >= fi) { ui.sleepFade = 0; ui.ShowFeed("Hari ke-" + std::to_string(day) + " · Selamat pagi!"); }
         if (t >= outT) { sleeping = false; ps.sl = 0; ps.sitA = ps.lieA = ps.str = ps.slsp = 0; ui.sleepFade = 0; }
@@ -2049,7 +2125,7 @@ private:
 
         // Pose unboarded boats & update drops / falling trees
         for (int i = 0; i < int(world.placed.size()); ++i) {
-            if (world.placed[i].id == "perahu" && i != ps.boatIdx) boats.Pose(world.placed[i], sdt, false, world.seed);
+            if (World::IsBoat(world.placed[i].id) && i != ps.boatIdx) boats.Pose(world.placed[i], sdt, false, world.seed);
         }
         for (int i = int(world.falling.size()) - 1; i >= 0; --i) {
             auto& f = world.falling[i];
@@ -2380,7 +2456,7 @@ private:
         if (ps.boatIdx >= 0 && ps.boatIdx < int(world.placed.size())) {
             const auto& bp = world.placed[ps.boatIdx];
             Mat4 boatM = Mat4::TRS({bp.x, bp.y, bp.z}, Quat::EulerDeg(bp.bs.pitch * kRad2Deg, bp.ry * kRad2Deg, bp.bs.roll * kRad2Deg), {1,1,1});
-            playerPivot = boatM.TransformPoint({0.0f, 1.94f, -0.98f});
+            playerPivot = boatM.TransformPoint((bp.id == "kapal_camp") ? Vec3{0.0f, 1.94f, 1.50f} : Vec3{0.0f, 1.94f, -0.98f});
         }
         if (FirstPersonNow()) {
             float cp = std::cos(pitch);
@@ -2444,12 +2520,15 @@ private:
                 }
                 if (!hit) {
                     for (const auto& p : world.placed) {
-                        if (p.id != "perahu" || (&p - world.placed.data()) == ps.boatIdx) continue;
+                        if (!World::IsBoat(p.id) || (&p - world.placed.data()) == ps.boatIdx) continue;
                         float sy = std::sin(p.ry), cy = std::cos(p.ry);
                         float dx = pt.x - p.x, dz = pt.z - p.z;
                         float lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
-                        if (lz >= -3.55f && lz <= 4.70f && std::abs(lx) <= World::BoatHalfBeam(lz) + 0.15f) {
-                            float topY = (lz >= -2.55f && lz <= 0.05f && std::abs(lx) <= 1.25f) ? p.y + 2.75f : p.y + World::BoatGunwaleH(lz) + 0.15f;
+                        float bowLim = (p.id == "kapal_camp") ? 4.90f : 4.70f;
+                        if (lz >= -3.55f && lz <= bowLim && std::abs(lx) <= World::BoatHalfBeamFor(p.id, lz) + 0.15f) {
+                            float topY = p.y + World::BoatGunwaleH(lz) + 0.15f;
+                            if (p.id == "perahu" && lz >= -2.55f && lz <= 0.05f && std::abs(lx) <= 1.25f) topY = p.y + 2.75f;
+                            else if (p.id == "kapal_camp" && lx >= -1.55f && lx <= -0.30f && lz >= -2.38f && lz <= -0.32f) topY = p.y + 2.05f;
                             if (pt.y >= p.y - 0.3f && pt.y <= topY) { hit = true; break; }
                         }
                     }
@@ -2558,6 +2637,12 @@ private:
                 Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
                 if (p.id == "perahu") {
                     shDraw(objMeshes.boatHull, M);
+                    if (p.hasCargo) shDraw(objMeshes.boatCargo, M);
+                } else if (p.id == "kapal_camp") {
+                    glDisable(GL_CULL_FACE);
+                    shDraw(objMeshes.boatCampHull, M);
+                    glEnable(GL_CULL_FACE);
+                    shDraw(objMeshes.boatCampBench, M);
                     if (p.hasCargo) shDraw(objMeshes.boatCargo, M);
                 }
                 else if (p.id == "tenda") {
@@ -2884,7 +2969,7 @@ private:
             ensureObjProg();
 
             for (const auto& p : world.placed) {
-                if (!passFrustum.SphereVisible({p.x, p.y + 1.0f, p.z}, p.id == "perahu" ? 6.0f : 3.5f)) continue;
+                if (!passFrustum.SphereVisible({p.x, p.y + 1.0f, p.z}, World::IsBoat(p.id) ? 7.5f : 3.5f)) continue;
                 if (p.id == "perahu") {
                     Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
                     glDisable(GL_CULL_FACE);
@@ -2893,6 +2978,16 @@ private:
                     glEnable(GL_CULL_FACE);
                     float wDeg = (&p - world.placed.data() == ps.boatIdx) ? -Clamp(boats.wheelAngle / 2.4f, -1.0f, 1.0f) * 52.0f : 0;
                     Mat4 WM = M * Mat4::TRS({0, 1.78f, -0.78f}, Quat::EulerDeg(-15, 0, wDeg), {1,1,1});
+                    drawObjFast(objMeshes.boatWheel, WM, 0);
+                } else if (p.id == "kapal_camp") {
+                    Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
+                    glDisable(GL_CULL_FACE);
+                    drawObjFast(objMeshes.boatCampHull, M, textures.plank);
+                    if (p.hasCargo) drawObjFast(objMeshes.boatCargo, M, textures.plank);
+                    glEnable(GL_CULL_FACE);
+                    drawObjFast(objMeshes.boatCampBench, M, textures.craftTableTop);
+                    float wDeg = (&p - world.placed.data() == ps.boatIdx) ? -Clamp(boats.wheelAngle / 2.4f, -1.0f, 1.0f) * 52.0f : 0;
+                    Mat4 WM = M * Mat4::TRS({0, 1.78f, 1.75f}, Quat::EulerDeg(-15, 0, wDeg), {1,1,1});
                     drawObjFast(objMeshes.boatWheel, WM, 0);
                 } else if (p.id == "tenda") {
                     glDisable(GL_CULL_FACE);
@@ -3215,7 +3310,7 @@ private:
             struct CandB { float d2; const PlacedObj* b; };
             std::vector<CandB> bList;
             for (const auto& p : world.placed) {
-                if (p.id == "perahu") bList.push_back({(p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z), &p});
+                if (World::IsBoat(p.id)) bList.push_back({(p.x - ps.x)*(p.x - ps.x) + (p.z - ps.z)*(p.z - ps.z), &p});
             }
             std::sort(bList.begin(), bList.end(), [](const CandB& a, const CandB& b) { return a.d2 < b.d2; });
             for (size_t i = 0; i < bList.size() && i < 4; ++i) {
@@ -3236,11 +3331,11 @@ private:
         // Cabin windows (translucent glass) & Placement ghost preview
         bindTransObj();
         for (const auto& p : world.placed) {
-            if (p.id == "perahu") {
+            if (p.id == "perahu" || p.id == "kapal_camp") {
                 Mat4 M = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
                 shaders.object.SetV4("u_tint", {1, 1, 1, 1});
                 shaders.object.SetM4("u_model", M);
-                objMeshes.boatGlass.Draw();
+                (p.id == "kapal_camp" ? objMeshes.boatCampGlass : objMeshes.boatGlass).Draw();
             }
         }
         if (!world.ghostId.empty()) {
@@ -3249,6 +3344,7 @@ private:
             const auto* tmG = (world.ghostId == "tenda") ? userModels.GetStatic("tenda") : nullptr;
             const GPUMesh& gm = (world.ghostId == "tenda") ? (tmG ? tmG->mesh : objMeshes.tentMesh)
                               : (world.ghostId == "perahu") ? objMeshes.boatHull
+                              : (world.ghostId == "kapal_camp") ? objMeshes.boatCampHull
                               : (world.ghostId == "kargo_kapal") ? objMeshes.boatCargo
                               : (world.ghostId == "meja_kerja") ? objMeshes.craftTable
                               : (world.ghostId == "lentera") ? objMeshes.lanternMesh
@@ -3266,9 +3362,10 @@ private:
         glUseProgram(shaders.unlit.prog);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.fireGlow); shaders.unlit.SetI1("u_tex", 0);
         for (const auto& p : world.placed) {
-            if (!p.isOut && p.id == "api") {
+            if (!p.isOut && (p.id == "api" || p.id == "kapal_camp")) {
+                Vec3 fp = World::FireWorldPos(p);
                 float glowA = (0.24f + 0.56f * (1.0f - weather.dayLight)) * Clamp01(p.fuel * 3.0f);
-                shaders.unlit.SetM4("u_mvp", vp * Mat4::Translate({p.x, p.y, p.z}));
+                shaders.unlit.SetM4("u_mvp", vp * Mat4::Translate(fp));
                 shaders.unlit.SetV4("u_tint", {1, 0.65f, 0.28f, glowA});
                 objMeshes.fireGlowDisc.Draw();
             }
@@ -3282,13 +3379,14 @@ private:
         shaders.flame.SetF1("u_time", simNow);
         for (const auto& p : world.placed) {
             if (p.isOut) continue;
-            if (p.id == "api") {
+            if (p.id == "api" || p.id == "kapal_camp") {
+                Vec3 fp = World::FireWorldPos(p);
                 float fk = (0.45f + 0.55f * std::min(1.0f, p.fuel * 3.0f)) * (1.0f - 0.45f * Clamp01(p.dw));
-                float sc = (0.85f + 0.2f * std::sin(simNow * 14 + p.x)) * fk;
+                float sc = (0.85f + 0.2f * std::sin(simNow * 14 + p.x)) * fk * (p.id == "kapal_camp" ? 0.84f : 1.0f);
                 float layers[4][4] = {{0,0,0.95f,1.45f}, {0.13f,0.10f,0.60f,1.02f}, {-0.12f,-0.13f,0.52f,0.90f}, {0,0,0.38f,0.72f}};
                 float seeds[4] = {1.3f, 4.7f, 8.1f, 11.9f};
                 for (int l = 0; l < 4; ++l) {
-                    shaders.flame.SetV3("u_origin", {p.x + layers[l][0], p.y + 0.14f, p.z + layers[l][1]});
+                    shaders.flame.SetV3("u_origin", {fp.x + layers[l][0], fp.y + 0.14f, fp.z + layers[l][1]});
                     shaders.flame.SetF1("u_width", layers[l][2] * sc);
                     shaders.flame.SetF1("u_height", layers[l][3] * sc);
                     shaders.flame.SetF1("u_seed", p.x * 0.5f + seeds[l]);

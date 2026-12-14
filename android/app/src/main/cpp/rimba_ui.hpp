@@ -1402,7 +1402,9 @@ private:
             "· Tahan Busur Panah untuk membidik, lalu lepas untuk menembak Anak Panah.",
             "· Buat Lentera Badai (tahan hujan), Tombak Besi, & Kompas arah pulang.",
             "· Buat Tali dari 3 Serat untuk mengikat, menarik, & menambatkan hewan ke pohon/benda.",
-            "· Buat Kargo Kapal di Meja 3x3 & pasang di belakang kapal untuk mengangkut hingga 4 hewan!"
+            "· Buat Kargo Kapal di Meja 3x3 & pasang di belakang kapal untuk mengangkut hingga 4 hewan!",
+            "· Buat Kapal Camp di Meja 3x3: kapal markas lengkap dengan Tenda, Meja 3x3, Api Unggun, & support Kargo!",
+            "· Tekan Lompat di air dekat kapal untuk naik kembali ke dek."
         };
         float bodyY = y + 52, bodyH = h - 66;
         BeginScroll(x + 12, bodyY, w - 24, bodyH);
@@ -2274,6 +2276,8 @@ private:
             if (!toMap(p.x, p.z, sx, sy)) continue;
             if (p.id == "perahu") {
                 DrawBox(sh, tx, sx - 4.5f, sy - 4.5f, 9.0f, 9.0f, HexColor(0x4be3ff), CDark());
+            } else if (p.id == "kapal_camp") {
+                DrawBox(sh, tx, sx - 5.5f, sy - 5.5f, 11.0f, 11.0f, HexColor(0x58f288), CGold());
             } else if (p.id == "tenda") {
                 DrawBox(sh, tx, sx - 4.5f, sy - 4.5f, 9.0f, 9.0f, HexColor(0xff9f2e), CDark());
             } else if (p.id == "meja_kerja") {
