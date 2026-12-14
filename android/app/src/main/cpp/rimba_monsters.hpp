@@ -311,9 +311,9 @@ struct StorySystem {
     float cineT = 0.0f, cineDur = 0.0f;
     std::string cineTitle, cineSubtitle;
 
-    int rescueStep = 0; // 0=none, 1=QueenFall, 2=RedFlare, 3=HeliApproach, 4=WalkToHeli, 5=LiftFade, 6=VictoryUI
+    int rescueStep = 0; // 0=none, 1=QueenFallSplit, 2=BellyPortalOpen, 3=WalkIntoPortal, 4=OutroFilmPending, 6=Done
     float rescueT = 0.0f;
-    float flareH = 0.0f;
+    float flareH = 0.0f;  // 0..1 belly split + portal expansion progress
     float endingFade = 0.0f;
     Vec3 queenDeathPos{};
     Vec3 heliPos{}, heliLandPos{};
@@ -551,13 +551,22 @@ struct StorySystem {
     }
 
     void SkipCinematic() {
-        if (cine != CinematicKind::None && cine != CinematicKind::RescueEnding && cineT > 1.2f) {
+        if (cine == CinematicKind::RescueEnding) {
+            if (rescueStep >= 1 && rescueStep <= 3) {
+                rescueStep = 4;
+                endingFade = 1.0f;
+                cine = CinematicKind::None;
+                heliAudioAmt = 0.0f;
+            }
+            return;
+        }
+        if (cine != CinematicKind::None && cineT > 0.5f) {
             cine = CinematicKind::None;
         }
     }
 
     bool IsBlockingControls() const {
-        return cine != CinematicKind::None || (rescueStep >= 1 && rescueStep <= 5);
+        return cine != CinematicKind::None || (rescueStep >= 1 && rescueStep <= 4);
     }
 
     void TriggerRescueEnding(const Vec3& qPos, const PlayerState& ps, const World& world, RimbaAudio& audio) {
@@ -569,18 +578,17 @@ struct StorySystem {
             }
         }
         storyFlags |= 32u;
-        queenDeathPos = qPos;
+        queenDeathPos = {qPos.x, std::max(0.4f, world.H(qPos.x, qPos.z)), qPos.z};
         rescueStep = 1;
         rescueT = 0.0f;
         flareH = 0.0f;
         endingFade = 0.0f;
-        // Find clear landing pad 14m from player
-        heliLandPos = {ps.x + std::sin(ps.ry) * 12.0f, std::max(0.8f, world.H(ps.x + std::sin(ps.ry) * 12.0f, ps.z + std::cos(ps.ry) * 12.0f)), ps.z + std::cos(ps.ry) * 12.0f};
-        heliPos = heliLandPos + Vec3{58.0f, 34.0f, 44.0f};
-        heliYaw = std::atan2(heliLandPos.x - heliPos.x, heliLandPos.z - heliPos.z);
+        heliLandPos = queenDeathPos;
+        heliPos = queenDeathPos + Vec3{0.0f, 1.55f, 0.0f};
+        heliYaw = std::atan2(ps.x - queenDeathPos.x, ps.z - queenDeathPos.z);
         cine = CinematicKind::RescueEnding;
         cineTitle = "THE QUEEN TELAH KALAH!";
-        cineSubtitle = "Cahaya merah naik menembus langit memanggil tim penyelamat...";
+        cineSubtitle = "Monster Ratu tumbang... perutnya mulai retak dan bercahaya!";
         audio.Play("queen_roar", 1.0f, 0.72f);
     }
 
@@ -612,9 +620,9 @@ struct StorySystem {
         };
 
         if (rescueStep > 0 || (storyFlags & 32u)) {
-            q.chapter = "EPILOG: PENYELAMATAN";
-            q.objective = "Ikuti sorot lampu Helikopter Penyelamat & pulang!";
-            q.detail = "The Queen kalah. Suar merah telah memanggil tim evakuasi.";
+            q.chapter = "EPILOG: PORTAL PULANG";
+            q.objective = "Masuk ke Portal Pulang yang muncul dari perut The Queen!";
+            q.detail = "Perut Monster Ratu terbelah menjadi gerbang portal pulang ke rumah.";
             return q;
         }
         if (day >= 77) {
@@ -673,9 +681,9 @@ struct StorySystem {
         // Day 1 Opening Prologue Story Intro!
         if (day == 1 && !(storyFlags & 128u)) {
             storyFlags |= 128u;
-            StartCinematic(CinematicKind::Day1Prologue, 7.6f,
-                "PROLOG · TERDAMPAR DI PULAU TERKUTUK",
-                "Badai menghancurkan perahumu... Bertahanlah 77 hari hingga The Queen dikalahkan!", audio, "horn");
+            StartCinematic(CinematicKind::Day1Prologue, 4.8f,
+                "PROLOG · TERDAMPAR DI DUNIA LOSTBOY",
+                "Tersedot portal dapur! Bertahanlah 77 hari & kalahkan The Queen!", audio, "horn");
             return;
         }
 
@@ -772,53 +780,47 @@ struct StorySystem {
 
         CheckMilestones(day, dayLight, true, ps, world, inv, audio, outToast);
 
-        // Advance Rescue Ending sequence!
-        if (rescueStep > 0) {
-            rotorAngle += dt * 26.0f;
+        // Advance Belly-Split Return Portal Ending sequence!
+        if (rescueStep > 0 && rescueStep < 4) {
+            rotorAngle += dt * 4.5f;
             rescueT += dt;
-            if (rescueStep == 1) { // Queen falling
-                heliAudioAmt = 0.0f;
-                if (rescueT >= 2.8f) {
+            heliAudioAmt = 0.0f;
+            if (rescueStep == 1) { // Queen falls & abdomen crack glows
+                flareH = Clamp01(rescueT / 3.0f) * 0.35f;
+                if (rescueT >= 3.0f) {
                     rescueStep = 2; rescueT = 0.0f;
-                    audio.Play("flare", 1.0f);
-                    cineTitle = "CAHAYA MERAH SUAR PENYELAMATAN";
-                    cineSubtitle = "Suara bilah helikopter mulai mendekat dari balik cakrawala...";
+                    audio.Play("seal_break", 1.0f, 0.85f);
+                    audio.Play("flare", 0.9f);
+                    cineTitle = "PERUT RATU TERBELAH MENJADI PORTAL!";
+                    cineSubtitle = "Retakan energi dari tubuh The Queen terbuka lebar menjadi Portal Pulang...";
                 }
-            } else if (rescueStep == 2) { // Red flare rises skyward
-                flareH = rescueT * 26.0f;
-                heliAudioAmt = Clamp01(rescueT / 3.5f) * 0.42f;
+            } else if (rescueStep == 2) { // Belly splits wide into swirling return portal
+                flareH = 0.35f + 0.65f * Clamp01(rescueT / 2.2f);
                 if (rescueT >= 3.4f) {
                     rescueStep = 3; rescueT = 0.0f;
-                    cineTitle = "HELIKOPTER PENYELAMAT TIBA";
-                    cineSubtitle = "Sorot lampu menembus malam — berjalanlah menuju kebebasan!";
+                    cineTitle = "GERBANG MENUJU RUMAH TERBUKA";
+                    cineSubtitle = "Kakek berjalan melangkah masuk ke dalam pusaran portal pulang!";
                 }
-            } else if (rescueStep == 3) { // Helicopter flies in & shines spotlight on player
-                float u = Clamp01(rescueT / 5.2f);
-                float sm = u * u * (3.0f - 2.0f * u);
-                Vec3 startP = heliLandPos + Vec3{58.0f, 34.0f, 44.0f};
-                Vec3 endHover = heliLandPos + Vec3{0.0f, 6.2f, 0.0f};
-                heliPos = Lerp(startP, endHover, sm);
-                heliAudioAmt = 0.42f + 0.58f * sm;
-                if (rescueT >= 5.2f) { rescueStep = 4; rescueT = 0.0f; }
-            } else if (rescueStep == 4) { // Player walks automatically toward helicopter spotlight
-                Vec3 toH = heliLandPos - Vec3{ps.x, ps.y, ps.z};
-                float d = std::hypot(toH.x, toH.z);
-                if (d > 1.6f) {
-                    ps.ry = std::atan2(toH.x, toH.z);
-                    float sp = 2.8f;
-                    ps.x += (toH.x / d) * sp * dt;
-                    ps.z += (toH.z / d) * sp * dt;
+            } else if (rescueStep == 3) { // Player walks into Queen's split belly portal & fades to Outro Home film!
+                flareH = 1.0f;
+                Vec3 toP = queenDeathPos - Vec3{ps.x, ps.y, ps.z};
+                float d = std::hypot(toP.x, toP.z);
+                if (d > 1.05f) {
+                    ps.ry = std::atan2(toP.x, toP.z);
+                    float sp = std::min(3.4f, d * 1.4f + 1.2f);
+                    ps.x += (toP.x / d) * sp * dt;
+                    ps.z += (toP.z / d) * sp * dt;
                     ps.y = world.H(ps.x, ps.z);
                 }
-                heliAudioAmt = 1.0f;
-                if (rescueT >= 4.0f) { rescueStep = 5; rescueT = 0.0f; }
-            } else if (rescueStep == 5) { // Fade to black as helicopter lifts off!
-                heliPos.y += dt * 4.5f;
-                endingFade = Clamp01(rescueT / 2.2f);
-                heliAudioAmt = 1.0f - endingFade * 0.6f;
-                if (rescueT >= 2.5f) { rescueStep = 6; rescueT = 0.0f; }
+                endingFade = Clamp01((rescueT - 2.0f) / 1.8f);
+                if (rescueT >= 3.9f) {
+                    rescueStep = 4; // main.cpp intercepts 4 -> launches OutroHome 3D film!
+                    rescueT = 0.0f;
+                    endingFade = 1.0f;
+                    cine = CinematicKind::None;
+                    audio.Play("catch", 0.85f);
+                }
             }
-            // Also animate fallen Queen death animation!
             for (auto& m : pool) {
                 if (m.active && m.kind == MonsterKind::TheQueen && m.state == MonsterInst::State::Death) {
                     m.stateT += dt;
@@ -1371,35 +1373,49 @@ struct StorySystem {
             }
         }
 
-        // 4. Rescue Ending Visuals: Crimson Flare Beam + Spotlight + 3D Helicopter!
-        if (!shadowPass && rescueStep >= 2 && rescueStep <= 5) {
-            if (flareH > 0.1f) {
-                float bh = std::min(75.0f, flareH);
-                drawCube(Mat4::TRS(queenDeathPos + Vec3{0, bh * 0.5f + 0.5f, 0}, {0,0,0,1}, {0.38f, bh, 0.38f}),
-                         Vec4{1.0f, 0.12f, 0.12f, 1.0f}, true);
-                drawCube(Mat4::TRS(queenDeathPos + Vec3{0, bh + 0.8f, 0}, Quat::AxisAngle({0,1,0}, now * 4.0f), {0.9f, 0.9f, 0.9f}),
-                         Vec4{1.0f, 0.45f, 0.25f, 1.0f}, true);
+        // 4. Queen Belly-Split Ending Portal Visuals!
+        if (!shadowPass && rescueStep >= 1 && rescueStep <= 3) {
+            float openU = Clamp01(flareH);
+            float faceYaw = heliYaw;
+            float rx = std::cos(faceYaw), rz = -std::sin(faceYaw);
+            Vec3 baseP = queenDeathPos + Vec3{0.0f, 1.45f, 0.0f};
+            Quat qFace = Quat::AxisAngle({0, 1, 0}, faceYaw);
+
+            // Split Queen belly shell halves opening to left & right
+            float spread = 0.30f + openU * 1.15f;
+            for (int side = -1; side <= 1; side += 2) {
+                Vec3 hp = queenDeathPos + Vec3{rx * spread * float(side), 0.72f + openU * 0.25f, rz * spread * float(side)};
+                Quat hq = qFace * Quat::AxisAngle({0, 0, 1}, float(side) * (-0.25f - openU * 0.55f));
+                drawCube(Mat4::TRS(hp, hq, {0.58f, 1.25f, 0.75f}), Vec4{0.26f, 0.05f, 0.12f, 0.95f}, false);
+                drawCube(Mat4::TRS(hp + Vec3{-rx * 0.18f * float(side), 0.0f, -rz * 0.18f * float(side)}, hq, {0.16f, 1.18f, 0.55f}),
+                         Vec4{1.0f, 0.18f, 0.35f, 0.85f}, true);
             }
-            if (rescueStep >= 3) {
-                if (const MonsterModel* heli = bank.Find("helicopter")) {
-                    Mat4 hBones[3] = {Mat4::Identity(), Mat4::Identity(), Mat4::Identity()};
-                    if (heli->pivots.size() >= 3) {
-                        Vec3 mp = heli->pivots[1], tp = heli->pivots[2];
-                        hBones[1] = Mat4::Translate(mp) * Mat4::FromQuat(Quat::AxisAngle({0,1,0}, rotorAngle)) * Mat4::Translate(-mp);
-                        hBones[2] = Mat4::Translate(tp) * Mat4::FromQuat(Quat::AxisAngle({1,0,0}, rotorAngle * 1.4f)) * Mat4::Translate(-tp);
-                    }
-                    GLuint htx = (heli->texIdx >= 0 && heli->texIdx < int(bank.textures.size())) ? bank.textures[heli->texIdx] : 0;
-                    Quat hq = Quat::AxisAngle({0, 1, 0}, heliYaw) * Quat::AxisAngle({1, 0, 0}, rescueStep == 3 ? 0.08f : 0.02f);
-                    drawSkinned(heli->vao, heli->idxCount, htx, Mat4::TRS(heliPos, hq, {1.15f, 1.15f, 1.15f}),
-                                hBones, heli->boneCount, Vec4{1, 1, 1, 1}, Vec3{0.08f, 0.10f, 0.12f});
-                    // Downward Rescue Searchlight beam cone!
-                    if (rescueStep == 3 || rescueStep == 4) {
-                        Vec3 mid = (heliPos + heliLandPos) * 0.5f;
-                        float ch = std::max(1.0f, heliPos.y - heliLandPos.y);
-                        drawCube(Mat4::TRS({mid.x, heliLandPos.y + ch * 0.5f, mid.z}, {0,0,0,1}, {2.2f, ch, 2.2f}),
-                                 Vec4{1.0f, 0.96f, 0.72f, 0.35f}, true);
-                    }
+
+            // Glowing Belly Crack Beam during step 1, expanding into Swirling Dimensional Return Portal in step 2-3!
+            float pRad = 0.35f + openU * 1.35f;
+            drawCube(Mat4::TRS(baseP, qFace, {0.22f + openU * 0.9f, 0.9f + openU * 2.2f, 0.22f}),
+                     Vec4{0.35f, 0.88f, 1.0f, 0.78f}, true);
+
+            if (rescueStep >= 2) {
+                // Outer & inner counter-rotating glowing Portal rings
+                for (int k = 0; k < 12; ++k) {
+                    float ang = (float(k) / 12.0f) * kTau + now * 2.6f;
+                    Vec3 off = qFace.Rotate({std::cos(ang) * pRad * 0.88f, std::sin(ang) * pRad * 1.22f, 0.0f});
+                    Quat rq = qFace * Quat::AxisAngle({0, 0, 1}, ang);
+                    drawCube(Mat4::TRS(baseP + off, rq, {0.26f, 0.52f, 0.24f}),
+                             (k % 2 == 0) ? Vec4{0.20f, 0.88f, 1.0f, 0.92f} : Vec4{0.85f, 0.28f, 1.0f, 0.92f}, true);
                 }
+                for (int k = 0; k < 8; ++k) {
+                    float ang = -(float(k) / 8.0f) * kTau - now * 4.2f;
+                    Vec3 off = qFace.Rotate({std::cos(ang) * pRad * 0.45f, std::sin(ang) * pRad * 0.65f, 0.08f});
+                    Quat rq = qFace * Quat::AxisAngle({0, 0, 1}, ang);
+                    drawCube(Mat4::TRS(baseP + off, rq, {0.20f, 0.38f, 0.18f}), Vec4{1.0f, 0.92f, 0.55f, 0.95f}, true);
+                }
+                // Swirling vortex core + upward portal beam
+                drawCube(Mat4::TRS(baseP, qFace * Quat::AxisAngle({0, 0, 1}, now * 5.0f), {pRad * 0.75f, pRad * 1.05f, 0.18f}),
+                         Vec4{0.55f, 0.95f, 1.0f, 0.86f}, true);
+                drawCube(Mat4::TRS(baseP + Vec3{0, 8.0f, 0}, qFace * Quat::AxisAngle({0, 1, 0}, now * 2.0f), {0.45f, 16.0f, 0.45f}),
+                         Vec4{0.35f, 0.78f, 1.0f, 0.36f}, true);
             }
         }
     }
