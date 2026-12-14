@@ -1434,7 +1434,7 @@ private:
         story.storyFlags &= ~(32u | 64u);
         story.rescueStep = 0;
         story.cine = CinematicKind::None;
-        for (auto& m : story.pool) if (m.active && m.kind == MonsterKind::TheQueen) m.active = false;
+        for (auto& m : story.pool) if (m.active) m.active = false;
         float qx = ps.x + std::sin(ps.ry) * 14.0f;
         float qz = ps.z + std::cos(ps.ry) * 14.0f;
         if (world.H(qx, qz) < 0.8f) { qx = ps.x + 10.0f; qz = ps.z + 10.0f; }
@@ -3247,7 +3247,7 @@ private:
             }
         }
 
-        bool storySafeDayNow = StoryModeNow() && !story.IsDangerNight(weather.dayLight, day);
+        bool storySafeDayNow = StoryModeNow() && (day >= 77 || !story.IsDangerNight(weather.dayLight, day));
         int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio, boats.waveTime, storySafeDayNow, inv.HeldId());
         std::string storyToast;
         int storyMobDmg = story.Step(sdt, ps, world, inv, weather.dayLight, day, difficulty, StoryModeNow(), audio, storyToast, &monsterBank);

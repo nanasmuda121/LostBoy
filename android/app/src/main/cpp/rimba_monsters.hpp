@@ -478,7 +478,7 @@ struct StorySystem {
                 m.moveSpeed = 2.75f; m.detectRange = 26.0f; m.atkRange = 2.65f; m.damage = int(20 * sc);
                 break;
             case MonsterKind::TheQueen:
-                m.hp = m.maxHp = 680.0f + float(diff) * 200.0f; m.radius = 1.45f; m.height = 4.40f; m.visualScale = 1.16f;
+                m.hp = m.maxHp = 180.0f + float(diff) * 50.0f; m.radius = 1.45f; m.height = 4.40f; m.visualScale = 1.16f;
                 m.moveSpeed = 3.15f; m.detectRange = 95.0f; m.atkRange = 3.60f; m.damage = 22 + diff * 6;
                 break;
             default: break;
@@ -520,7 +520,7 @@ struct StorySystem {
     }
 
     int NightCap(int day, int diff) const {
-        if (day >= 77) return 9;
+        if (day >= 77) return 0; // Day 77 is strictly 1v1 against The Queen!
         int base = 3 + (day / 6) + diff;
         if (day <= 20) return Clamp(base, 3, 6);
         if (day <= 40) return Clamp(base + 1, 5, 10);
@@ -757,6 +757,7 @@ struct StorySystem {
                 "The Queen memanggil seluruh pasukannya untuk menyerbu pulau ini!", audio, "queen_roar");
         } else if (day >= 77 && dayLight < 0.52f && !(storyFlags & 16u)) {
             storyFlags |= 16u;
+            for (auto& m : pool) if (m.active && m.kind != MonsterKind::TheQueen) m.active = false;
             // Spawn Final Boss The Queen ~24m ahead of player on dry ground!
             float qx = ps.x + 18.0f, qz = ps.z + 14.0f;
             if (world.H(qx, qz) < 0.8f) { qx = nestPos.x; qz = nestPos.z + 4.0f; }
@@ -854,8 +855,8 @@ struct StorySystem {
             }
         }
 
-        // Spawn logic: STRICTLY NIGHTTIME ONLY!
-        if (nightNow) {
+        // Spawn logic: STRICTLY NIGHTTIME ONLY (and no regular minions on Day 77 — Queen solo fight!)
+        if (nightNow && day < 77) {
             spawnCd -= dt;
             if (spawnCd <= 0.0f) {
                 spawnCd = day >= 61 ? 2.4f : (day >= 21 ? 3.2f : 4.2f);
@@ -894,8 +895,8 @@ struct StorySystem {
                 continue;
             }
 
-            // Daytime vanishes EVERY monster (except during Day 77 boss battle if already dark/fighting)
-            if (!nightNow && !m.burningOut) {
+            // Daytime vanishes EVERY monster; Day 77 vanishes all non-Queen monsters for pure 1v1 Boss Duel
+            if ((!nightNow || (day >= 77 && m.kind != MonsterKind::TheQueen)) && !m.burningOut) {
                 m.burningOut = true;
                 m.dayBurnTimer = 0.0f;
             }
@@ -968,7 +969,7 @@ struct StorySystem {
             m.stateT += dt * animRate;
             m.prevT += dt;
 
-            // Boss phase tracking
+            // Boss phase tracking (pure 1v1 Boss power-up without summoning extra minions!)
             if (m.kind == MonsterKind::TheQueen) {
                 float rhp = m.hp / std::max(1.0f, m.maxHp);
                 int newPh = (rhp > 0.66f) ? 1 : (rhp > 0.33f ? 2 : 3);
@@ -976,8 +977,6 @@ struct StorySystem {
                     m.bossPhase = newPh;
                     audio.Play("queen_roar", 1.0f, newPh == 3 ? 1.15f : 0.92f);
                     outToast = "THE QUEEN MEMASUKI FASE " + std::to_string(newPh) + "!";
-                    SpawnMonster(newPh == 2 ? MonsterKind::Mutant : MonsterKind::EliteGuardian, m.x + 3.5f, m.z + 2.0f, world, 77, diff, true);
-                    SpawnMonster(MonsterKind::FlyingHorror, m.x - 3.5f, m.z - 2.0f, world, 77, diff, true);
                 }
             }
 
