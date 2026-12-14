@@ -432,7 +432,7 @@ public:
             // Rotating Survival FAQ & Tips (cardless crisp overlay)
             static const char* kTips[5] = {
                 "TIPS: Tekan Lari atau Endap untuk atur gerak & hindari perhatian Zombie di malam hari.",
-                "FAQ: Cara simpan titik spawn? Buat Tenda & tidurlah saat malam untuk menyimpan posisi.",
+                "FAQ: Cara simpan titik spawn? Buat Tenda & tidurlah mulai 22:00 untuk menyimpan posisi.",
                 "TIPS: Buat Meja Kerja (Crafting 3x3) untuk merakit Kapal Cruiser, Busur, Tombak & Peta.",
                 "FAQ: Zombie akan terbakar sinar matahari siang kecuali ia berteduh di bawah pohon/tenda.",
                 "TIPS: Tahan tombol Selam saat berenang di laut dan pantau bilah oksigen sebelum habis."
@@ -1461,7 +1461,7 @@ private:
             "· Kumpulkan kayu, batu, serat lewat menu Tas / Buat.",
             "· Buat Kapak, Beliung, Pedang, Obor, Api Unggun, Tenda, Kapal.",
             "· Nyalakan Api Unggun agar hangat dan bisa membakar ikan.",
-            "· Tidur di Tenda saat malam untuk simpan titik spawn.",
+            "· Tidur di Tenda mulai pukul 22:00 untuk simpan titik spawn.",
             "",
             "— MEMANCING & KAPAL —",
             "· Pegang pancing menghadap air dalam lalu tekan Aksi.",

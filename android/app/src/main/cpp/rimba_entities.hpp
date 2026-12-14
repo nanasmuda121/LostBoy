@@ -855,7 +855,7 @@ public:
         return false;
     }
 
-    int Step(float dt, PlayerState& ps, World& world, float dayLight, float rainK, bool busy, int difficulty, RimbaAudio& audio, float waveTime = 0.0f, bool storySafeDay = false) {
+    int Step(float dt, PlayerState& ps, World& world, float dayLight, float rainK, bool busy, int difficulty, RimbaAudio& audio, float waveTime = 0.0f, bool storySafeDay = false, const std::string& heldId = "") {
         spawnTimer -= dt;
         if (spawnTimer <= 0.0f) {
             spawnTimer = 2.4f;
@@ -974,17 +974,27 @@ public:
                 bool playerTarget = (pd < aggroR && ps.hp > 0 && !ps.sl && !ps.creative);
                 float shX = 0.0f, shZ = 0.0f;
                 bool seekShade = !storySafeDay && e.burning && !(playerTarget && pd < 5.5f) && world.FindNearestShade(e.x, e.z, 26.0f, shX, shZ);
+                bool hasHeldLight = (ps.boatIdx < 0 && !ps.diving && (heldId == "obor" || heldId == "lentera"));
+                float heldBaseR = (heldId == "lentera") ? 8.8f : 7.5f;
+                Vec3 zLight{}; float zLightR = 0.0f; bool zLightHeld = false;
+                bool fearLight = FindBrightLightSource(world, e.x, e.z, {ps.x, ps.y, ps.z}, hasHeldLight, heldBaseR,
+                                                       0.0f, 1.0f, zLight, zLightR, zLightHeld);
                 if (seekShade) {
                     e.angry = false;
                     e.wanderYaw = std::atan2(shX - e.x, shZ - e.z);
                     wantMove = true;
-                    targetSpd = 3.25f + difficulty * 0.22f;
+                    targetSpd = 2.75f + difficulty * 0.20f;
+                } else if (fearLight) {
+                    e.angry = false;
+                    e.wanderYaw = std::atan2(e.x - zLight.x, e.z - zLight.z);
+                    wantMove = true;
+                    targetSpd = 2.55f;
                 } else if (playerTarget) {
                     e.angry = true;
                     e.wanderYaw = std::atan2(dxP, dzP);
                     if (pd > 1.35f) {
                         wantMove = true;
-                        targetSpd = 2.35f + difficulty * 0.28f;
+                        targetSpd = 2.00f + difficulty * 0.22f;
                     } else if (e.attackCd <= 0.0f && !busy && ps.boatIdx < 0) {
                         e.attackCd = 1.85f;
                         e.attackAnimT = 0.72f;

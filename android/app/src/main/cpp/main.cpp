@@ -1717,12 +1717,13 @@ private:
         } else if (c.kind == InteractKind::Tent && c.idx >= 0 && c.idx < int(world.placed.size())) {
             const auto& p = world.placed[c.idx];
             Vec3 spPos = (p.id == "kapal_camp") ? World::CampTentWorld(p) : Vec3{p.x, p.y, p.z};
-            if (weather.dayLight < 0.55f || !weather.dc) {
+            float hr = std::fmod(std::max(0.0f, gameT) * 24.0f + 6.0f, 24.0f);
+            if (hr >= 22.0f || hr < 5.0f) {
                 sleeping = true; sleepTentIdx = c.idx; sleepT = 0; sleepFrom = {ps.x, ps.y, ps.z}; ps.sl = 1.0f; ps.sit = false;
                 hasBedSpawn = true; bedSpawn = {spPos.x, spPos.z};
                 SaveCurrentWorld();
             } else {
-                ui.ShowFeed("Belum mengantuk. Tidur hanya malam hari.");
+                ui.ShowFeed("Belum jam 10 malam! Tidur hanya diperbolehkan mulai 22:00.");
             }
         } else if (c.kind == InteractKind::Horse) {
             if (WorldEntity* ent = entities.FindById(c.idx)) {
@@ -2731,9 +2732,9 @@ private:
         }
 
         bool storySafeDayNow = StoryModeNow() && !story.IsDangerNight(weather.dayLight, day);
-        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio, boats.waveTime, storySafeDayNow);
+        int mobDmg = entities.Step(sdt, ps, world, weather.dayLight, weather.RainX(), busy, difficulty, audio, boats.waveTime, storySafeDayNow, inv.HeldId());
         std::string storyToast;
-        int storyMobDmg = story.Step(sdt, ps, world, inv, weather.dayLight, day, difficulty, StoryModeNow(), audio, storyToast);
+        int storyMobDmg = story.Step(sdt, ps, world, inv, weather.dayLight, day, difficulty, StoryModeNow(), audio, storyToast, &monsterBank);
         if (!storyToast.empty()) ui.ShowFeed(storyToast);
         for (auto& e : entities.list) {
             if (e.dead || (!e.leashed && !e.hitched)) continue;

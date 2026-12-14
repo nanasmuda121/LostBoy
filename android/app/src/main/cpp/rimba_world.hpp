@@ -1092,4 +1092,38 @@ private:
     }
 };
 
+/// Returns true if (mx, mz) is inside an active bright light source (held obor/lentera, or placed burning obor/lentera/api/kapal_camp).
+inline bool FindBrightLightSource(const World& world, float mx, float mz,
+                                  const Vec3& heldLightPos, bool hasHeldLight, float heldBaseR,
+                                  float extraR, float scaleR,
+                                  Vec3& outPos, float& outR, bool& outFromHeld) {
+    float bestPen = 0.0f;
+    bool found = false;
+    auto checkLight = [&](const Vec3& lp, float baseR, bool fromHeld) {
+        float effR = (baseR + extraR) * scaleR;
+        float dx = mx - lp.x, dz = mz - lp.z;
+        float d2 = dx * dx + dz * dz;
+        if (d2 < effR * effR) {
+            float pen = effR - std::sqrt(d2);
+            if (!found || pen > bestPen) {
+                found = true; bestPen = pen;
+                outPos = lp; outR = effR; outFromHeld = fromHeld;
+            }
+        }
+    };
+    if (hasHeldLight) checkLight(heldLightPos, heldBaseR, true);
+    for (const auto& p : world.placed) {
+        if (p.id == "lentera") {
+            checkLight({p.x, p.y, p.z}, 8.5f, false);
+        } else if (p.id == "obor") {
+            if (!p.isOut) checkLight({p.x, p.y, p.z}, 7.6f, false);
+        } else if (p.id == "api" || p.id == "kapal_camp") {
+            if (!p.isOut && p.fuel > 0.05f) {
+                checkLight(World::FireWorldPos(p), 9.2f, false);
+            }
+        }
+    }
+    return found;
+}
+
 } // namespace rimba

@@ -254,6 +254,10 @@ struct MonsterInst {
     int bossPhase = 1;         // 1, 2, 3 for The Queen
     bool atkDealt = false;     // hit window flag per swing
     float lodAcc = 0.0f;
+    float curSpd = 0.0f;       // smoothed horizontal movement speed
+    float fearT = 0.0f;        // light-repulsion flee timer
+    float turnBank = 0.0f;     // smoothed roll bank during turns
+    float awayYaw = 0.0f;      // last light escape heading
 };
 
 enum class CinematicKind : uint8_t {
@@ -297,6 +301,7 @@ struct StorySystem {
     // Timers & Wave state
     float spawnCd = 2.0f;
     float waveBannerT = 0.0f;
+    float torchToastCd = 0.0f;
     std::string waveBannerTitle, waveBannerSub;
     bool wasNight = false;
     int lastNotifiedDay = -1;
@@ -324,6 +329,7 @@ struct StorySystem {
         storyFlags = 0;
         spawnCd = 2.0f;
         waveBannerT = 0.0f;
+        torchToastCd = 0.0f;
         wasNight = false;
         lastNotifiedDay = -1;
         cine = CinematicKind::None;
@@ -440,40 +446,40 @@ struct StorySystem {
         switch (kind) {
             case MonsterKind::Crawler:
                 m.hp = m.maxHp = 22.0f * sc; m.radius = 0.68f; m.height = 0.90f; m.visualScale = 0.95f;
-                m.moveSpeed = 5.4f; m.detectRange = 24.0f; m.atkRange = 1.75f; m.damage = int(6 * sc);
+                m.moveSpeed = 2.65f; m.detectRange = 24.0f; m.atkRange = 1.75f; m.damage = int(6 * sc);
                 break;
             case MonsterKind::Runner:
                 m.hp = m.maxHp = 30.0f * sc; m.radius = 0.62f; m.height = 1.15f; m.visualScale = 1.05f;
-                m.moveSpeed = 6.7f; m.detectRange = 28.0f; m.atkRange = 1.85f; m.damage = int(9 * sc);
+                m.moveSpeed = 3.85f; m.detectRange = 28.0f; m.atkRange = 1.85f; m.damage = int(9 * sc);
                 break;
             case MonsterKind::Brute:
                 m.hp = m.maxHp = 95.0f * sc; m.radius = 1.12f; m.height = 2.75f; m.visualScale = 1.12f;
-                m.moveSpeed = 2.75f; m.detectRange = 22.0f; m.atkRange = 2.75f; m.damage = int(17 * sc);
+                m.moveSpeed = 2.00f; m.detectRange = 22.0f; m.atkRange = 2.75f; m.damage = int(17 * sc);
                 break;
             case MonsterKind::Screamer:
                 m.hp = m.maxHp = 28.0f * sc; m.radius = 0.52f; m.height = 1.92f; m.visualScale = 1.0f;
-                m.moveSpeed = 4.4f; m.detectRange = 30.0f; m.atkRange = 1.9f; m.damage = int(7 * sc);
+                m.moveSpeed = 2.55f; m.detectRange = 30.0f; m.atkRange = 1.9f; m.damage = int(7 * sc);
                 break;
             case MonsterKind::ShadowStalker:
                 m.hp = m.maxHp = 44.0f * sc; m.radius = 0.60f; m.height = 2.05f; m.visualScale = 1.05f;
-                m.moveSpeed = 5.8f; m.detectRange = 32.0f; m.atkRange = 2.05f; m.damage = int(14 * sc);
+                m.moveSpeed = 3.40f; m.detectRange = 32.0f; m.atkRange = 2.05f; m.damage = int(14 * sc);
                 break;
             case MonsterKind::FlyingHorror:
                 m.hp = m.maxHp = 26.0f * sc; m.radius = 0.65f; m.height = 1.25f; m.visualScale = 1.15f;
-                m.moveSpeed = 5.9f; m.detectRange = 30.0f; m.atkRange = 2.2f; m.damage = int(10 * sc);
+                m.moveSpeed = 3.55f; m.detectRange = 30.0f; m.atkRange = 2.2f; m.damage = int(10 * sc);
                 m.hoverY = 2.9f;
                 break;
             case MonsterKind::Mutant:
                 m.hp = m.maxHp = 72.0f * sc; m.radius = 0.88f; m.height = 2.20f; m.visualScale = 1.05f;
-                m.moveSpeed = 4.6f; m.detectRange = 28.0f; m.atkRange = 2.3f; m.damage = int(13 * sc);
+                m.moveSpeed = 2.95f; m.detectRange = 28.0f; m.atkRange = 2.3f; m.damage = int(13 * sc);
                 break;
             case MonsterKind::EliteGuardian:
                 m.hp = m.maxHp = 135.0f * sc; m.radius = 0.78f; m.height = 2.45f; m.visualScale = 1.15f;
-                m.moveSpeed = 4.2f; m.detectRange = 26.0f; m.atkRange = 2.65f; m.damage = int(20 * sc);
+                m.moveSpeed = 2.75f; m.detectRange = 26.0f; m.atkRange = 2.65f; m.damage = int(20 * sc);
                 break;
             case MonsterKind::TheQueen:
                 m.hp = m.maxHp = 680.0f + float(diff) * 200.0f; m.radius = 1.45f; m.height = 4.40f; m.visualScale = 1.16f;
-                m.moveSpeed = 4.6f; m.detectRange = 95.0f; m.atkRange = 3.60f; m.damage = 22 + diff * 6;
+                m.moveSpeed = 3.15f; m.detectRange = 95.0f; m.atkRange = 3.60f; m.damage = 22 + diff * 6;
                 break;
             default: break;
         }
@@ -755,8 +761,9 @@ struct StorySystem {
 
     // Main simulation step: returns player hurt damage this frame + optional HUD toast
     int Step(float dt, PlayerState& ps, const World& world, const Inventory& inv, float dayLight, int day, int diff,
-             bool storyEnabled, RimbaAudio& audio, std::string& outToast) {
+             bool storyEnabled, RimbaAudio& audio, std::string& outToast, const MonsterAssetBank* assetBank = nullptr) {
         if (waveBannerT > 0.0f) waveBannerT = std::max(0.0f, waveBannerT - dt);
+        if (torchToastCd > 0.0f) torchToastCd = std::max(0.0f, torchToastCd - dt);
 
         if (!storyEnabled) {
             for (auto& m : pool) m.active = false;
@@ -911,10 +918,11 @@ struct StorySystem {
             if (m.atkCd > 0) m.atkCd = std::max(0.0f, m.atkCd - dt);
             if (m.hitCd > 0) m.hitCd = std::max(0.0f, m.hitCd - dt);
             if (m.spCd > 0) m.spCd = std::max(0.0f, m.spCd - dt);
+            if (m.fearT > 0) m.fearT = std::max(0.0f, m.fearT - dt);
             if (m.hitFlash > 0) m.hitFlash = std::max(0.0f, m.hitFlash - dt);
             if (m.screamRingT > 0) m.screamRingT = std::max(0.0f, m.screamRingT - dt * 1.4f);
             m.sndCd -= dt;
-            if (m.blendW < 1.0f) m.blendW = std::min(1.0f, m.blendW + dt * 7.5f);
+            if (m.blendW < 1.0f) m.blendW = std::min(1.0f, m.blendW + dt * 6.5f);
 
             // Distance AI LOD: skip full AI updates when far away
             bool aiStep = true;
@@ -945,7 +953,17 @@ struct StorySystem {
             }
 
             bool inAttackOrHit = (m.state == MonsterInst::State::Attack || m.state == MonsterInst::State::Hit || m.state == MonsterInst::State::Special);
-            m.stateT += dt;
+            const MonsterModel* mdClip = assetBank ? assetBank->Find(ModelKey(m.kind)) : nullptr;
+            const MonsterClip* activeClip = mdClip ? mdClip->FindClip(ClipForState(m.state)) : nullptr;
+            float clipDur = activeClip ? std::max(0.35f, activeClip->duration) : 0.85f;
+            float animRate = 1.0f;
+            if (m.state == MonsterInst::State::Walk || m.state == MonsterInst::State::Run) {
+                float spRatio = m.curSpd / std::max(0.6f, m.moveSpeed * 0.80f);
+                animRate = (m.kind == MonsterKind::FlyingHorror) ? std::max(1.0f, spRatio) : Clamp(spRatio, 0.72f, 1.38f);
+            } else if (inAttackOrHit) {
+                animRate = 1.05f;
+            }
+            m.stateT += dt * animRate;
             m.prevT += dt;
 
             // Boss phase tracking
@@ -956,17 +974,16 @@ struct StorySystem {
                     m.bossPhase = newPh;
                     audio.Play("queen_roar", 1.0f, newPh == 3 ? 1.15f : 0.92f);
                     outToast = "THE QUEEN MEMASUKI FASE " + std::to_string(newPh) + "!";
-                    // Summon phase guards!
                     SpawnMonster(newPh == 2 ? MonsterKind::Mutant : MonsterKind::EliteGuardian, m.x + 3.5f, m.z + 2.0f, world, 77, diff, true);
                     SpawnMonster(MonsterKind::FlyingHorror, m.x - 3.5f, m.z - 2.0f, world, 77, diff, true);
                 }
             }
 
-            if (m.state == MonsterInst::State::Hit && m.stateT >= 0.42f) setState(MonsterInst::State::Idle);
-            if ((m.state == MonsterInst::State::Attack || m.state == MonsterInst::State::Special) && m.stateT >= 0.78f) setState(MonsterInst::State::Idle);
+            if (m.state == MonsterInst::State::Hit && m.stateT >= std::max(0.45f, clipDur * 0.92f)) setState(MonsterInst::State::Idle);
+            if ((m.state == MonsterInst::State::Attack || m.state == MonsterInst::State::Special) && m.stateT >= std::max(0.68f, clipDur * 0.94f)) setState(MonsterInst::State::Idle);
 
-            // Apply attack damage at strike peak (~0.32s into Attack!)
-            if (m.state == MonsterInst::State::Attack && !m.atkDealt && m.stateT >= 0.28f) {
+            // Apply attack damage synced to strike peak of Attack clip
+            if (m.state == MonsterInst::State::Attack && !m.atkDealt && m.stateT >= std::min(0.46f, clipDur * 0.42f)) {
                 m.atkDealt = true;
                 if (pd <= m.atkRange + 0.95f && ps.hp > 0 && !ps.creative && ps.boatIdx < 0 && !ps.sl) {
                     hurtDmg += m.damage;
@@ -978,7 +995,56 @@ struct StorySystem {
             m.vx *= std::max(0.0f, 1.0f - dt * 8.0f);
             m.vz *= std::max(0.0f, 1.0f - dt * 8.0f);
 
-            if (!inAttackOrHit && aiStep && !m.burningOut) {
+            // Light Fear check (torches held in hand, placed burning torches, lanterns, & campfires)
+            std::string heldId = inv.HeldId();
+            bool hasHeldLight = (ps.boatIdx < 0 && !ps.diving && (heldId == "obor" || heldId == "lentera"));
+            float heldLightR = (heldId == "lentera") ? 8.8f : 7.5f;
+            float lightExtraR = (m.kind == MonsterKind::ShadowStalker) ? 2.2f : 0.0f;
+            float lightScaleR = (m.kind == MonsterKind::Brute || m.kind == MonsterKind::EliteGuardian) ? 0.80f : 1.0f;
+            Vec3 threatLight{}; float threatR = 0.0f; bool fromHeld = false;
+            bool inBrightLight = (m.kind != MonsterKind::TheQueen) && !m.burningOut &&
+                FindBrightLightSource(world, m.x, m.z, {ps.x, ps.y, ps.z}, hasHeldLight, heldLightR,
+                                      lightExtraR, lightScaleR, threatLight, threatR, fromHeld);
+
+            float prevRy = m.ry;
+            float frameSpd = 0.0f;
+            if (inBrightLight) {
+                bool firstFright = (m.fearT <= 0.15f);
+                m.fearT = 1.65f;
+                m.angry = false;
+                m.awayYaw = std::atan2(m.x - threatLight.x, m.z - threatLight.z);
+                if (firstFright) {
+                    m.hitFlash = 0.18f;
+                    setState(MonsterInst::State::Hit);
+                    if (fromHeld && torchToastCd <= 0.0f) {
+                        torchToastCd = 10.0f;
+                        outToast = "Cahaya obor membuat monster takut & mundur!";
+                    }
+                }
+                if (m.kind == MonsterKind::ShadowStalker) {
+                    float ld = std::hypot(m.x - threatLight.x, m.z - threatLight.z);
+                    if (ld < threatR * 0.52f) {
+                        m.hp -= 2.8f * dt;
+                        m.hitFlash = 0.14f;
+                        if (m.hp <= 0.0f) {
+                            m.hp = 0.0f;
+                            m.prevState = m.state; m.prevT = m.stateT;
+                            m.state = MonsterInst::State::Death; m.stateT = 0.0f; m.blendW = 0.0f; m.deathTimer = 0.0f;
+                            audio.Play3D("mob_ghost", pd, 30.0f, 0.9f);
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            if (m.fearT > 0.0f && !m.burningOut) {
+                float escSp = m.moveSpeed * 1.15f;
+                m.ry += WrapAngle(m.awayYaw - m.ry) * std::min(1.0f, dt * 9.5f);
+                m.x += std::sin(m.awayYaw) * escSp * dt;
+                m.z += std::cos(m.awayYaw) * escSp * dt;
+                frameSpd = escSp;
+                if (m.state != MonsterInst::State::Hit) setState(MonsterInst::State::Run);
+            } else if (!inAttackOrHit && aiStep && !m.burningOut) {
                 float effDetect = m.detectRange * sneakF;
                 if (m.angry) effDetect = std::max(effDetect, 34.0f);
                 bool canTarget = (pd < effDetect) && ps.hp > 0 && !ps.creative && !ps.sl;
@@ -986,7 +1052,7 @@ struct StorySystem {
                 if (canTarget) {
                     m.angry = true;
                     float tgtYaw = std::atan2(dxP, dzP);
-                    m.ry += WrapAngle(tgtYaw - m.ry) * std::min(1.0f, dt * 8.0f);
+                    m.ry += WrapAngle(tgtYaw - m.ry) * std::min(1.0f, dt * 7.5f);
 
                     // Unique per-monster abilities!
                     if (m.kind == MonsterKind::Screamer && m.spCd <= 0.0f && pd > 3.5f && pd < 19.0f) {
@@ -1017,26 +1083,31 @@ struct StorySystem {
                         if (pd < 3.4f && !ps.creative && ps.boatIdx < 0) hurtDmg += int(float(m.damage) * 1.25f);
                         audio.Play3D("mob_brute", pd, 30.0f, 0.95f);
                     } else if (pd <= m.atkRange && m.atkCd <= 0.0f && ps.boatIdx < 0) {
-                        m.atkCd = (m.kind == MonsterKind::Runner || m.kind == MonsterKind::Crawler) ? 1.15f : 1.55f;
+                        m.atkCd = (m.kind == MonsterKind::Runner || m.kind == MonsterKind::Crawler) ? 1.25f : 1.65f;
                         setState(MonsterInst::State::Attack);
                         audio.Play3D("zombie_attack", pd, 26.0f, 0.85f);
-                    } else if (pd > m.atkRange * 0.82f) {
-                        float sp = m.moveSpeed * (m.kind == MonsterKind::TheQueen && m.bossPhase >= 2 ? 1.32f : 1.0f);
-                        // Flying Horror swoops up & down between high hover (3.0m) & strike height (1.1m)
+                    } else if (pd > m.atkRange * 0.92f) {
+                        float sp = m.moveSpeed * (m.kind == MonsterKind::TheQueen && m.bossPhase >= 2 ? 1.18f : 1.0f);
                         if (m.kind == MonsterKind::FlyingHorror) {
                             float targetH = (pd < 5.2f) ? 1.15f : 3.0f;
                             m.hoverY += (targetH - m.hoverY) * std::min(1.0f, dt * 3.5f);
                         }
-                        // Shadow Stalker strafes unpredictably around player flanks!
                         float moveYaw = tgtYaw;
                         if (m.kind == MonsterKind::ShadowStalker && pd > 3.2f && pd < 10.0f) {
                             moveYaw += 0.52f * std::sin(m.aiTimer + float(m.id));
                         }
                         m.x += std::sin(moveYaw) * sp * dt;
                         m.z += std::cos(moveYaw) * sp * dt;
+                        frameSpd = sp;
                         setState(MonsterInst::State::Run);
                     } else {
-                        setState(MonsterInst::State::Idle);
+                        // Circle-strafe smoothly while attack cooldown recovers so monster stays alive instead of freezing!
+                        float strafeYaw = tgtYaw + ((m.id % 2 == 0) ? 1.35f : -1.35f);
+                        float sp = m.moveSpeed * 0.42f;
+                        m.x += std::sin(strafeYaw) * sp * dt;
+                        m.z += std::cos(strafeYaw) * sp * dt;
+                        frameSpd = sp;
+                        setState(MonsterInst::State::Walk);
                     }
                 } else {
                     m.angry = false;
@@ -1045,13 +1116,17 @@ struct StorySystem {
                         m.aiTimer = 2.0f + rng.Next() * 3.5f;
                         m.wanderYaw += (rng.Next() - 0.5f) * 2.2f;
                     }
-                    float sp = m.moveSpeed * 0.42f;
+                    float sp = m.moveSpeed * 0.46f;
                     m.ry += WrapAngle(m.wanderYaw - m.ry) * std::min(1.0f, dt * 4.0f);
                     m.x += std::sin(m.wanderYaw) * sp * dt;
                     m.z += std::cos(m.wanderYaw) * sp * dt;
+                    frameSpd = sp;
                     setState(MonsterInst::State::Walk);
                 }
             }
+            m.curSpd += (frameSpd - m.curSpd) * std::min(1.0f, dt * 9.0f);
+            float yawRate = WrapAngle(m.ry - prevRy) / std::max(0.005f, dt);
+            m.turnBank += (Clamp(yawRate * 0.07f, -0.26f, 0.26f) - m.turnBank) * std::min(1.0f, dt * 8.0f);
 
             // Ground lock & keep out of deep water (except FlyingHorror hovering over surface)
             float gh = world.H(m.x, m.z);
@@ -1226,9 +1301,57 @@ struct StorySystem {
             if (m.hitFlash > 0.0f) { em += Vec3{0.65f, 0.25f, 0.20f}; }
             if (m.burningOut) { tint = {1.0f, 0.55f, 0.20f, 1.0f}; em += Vec3{0.8f, 0.4f, 0.1f}; }
 
-            Quat q = Quat::AxisAngle({0, 1, 0}, m.ry);
+            // Species-tuned secondary organic motion layered smoothly atop skeletal keyframes
+            float stride = Clamp01(m.curSpd / std::max(0.5f, m.moveSpeed));
+            float phase = now * ((m.state == MonsterInst::State::Run) ? 9.5f : 6.2f) + float(m.id) * 1.7f;
+            float yBob = 0.0f, pitch = 0.0f, roll = m.turnBank;
             float sc = m.visualScale * (m.burningOut ? std::max(0.05f, 1.0f - m.dayBurnTimer * 0.75f) : 1.0f);
-            Mat4 mMat = Mat4::TRS({m.x, m.y, m.z}, q, {sc, sc, sc});
+            float scY = sc, scXZ = sc;
+
+            if (m.state != MonsterInst::State::Death) {
+                if (m.kind == MonsterKind::ShadowStalker) {
+                    yBob = 0.24f + std::sin(now * 2.8f + m.id) * 0.14f;
+                    pitch = 0.14f * stride + std::cos(now * 2.2f + m.id) * 0.05f;
+                    roll += std::sin(now * 2.4f + m.id) * (0.09f + 0.07f * stride);
+                } else if (m.kind == MonsterKind::FlyingHorror) {
+                    yBob = std::sin(now * 5.2f + m.id) * 0.18f;
+                    pitch = (m.state == MonsterInst::State::Attack) ? 0.34f : (0.12f * stride + std::cos(now * 4.5f) * 0.06f);
+                    roll += std::sin(now * 3.2f + m.id) * 0.22f * stride;
+                } else if (m.kind == MonsterKind::Crawler) {
+                    yBob = std::abs(std::sin(phase)) * 0.05f * stride;
+                    roll += std::sin(phase) * 0.08f * stride;
+                    if (m.state == MonsterInst::State::Attack) {
+                        float w = std::sin(std::min(kPi, m.stateT * 4.5f));
+                        pitch = (m.stateT < 0.3f) ? -0.24f * w : 0.20f * w;
+                    }
+                } else if (m.kind == MonsterKind::Runner || m.kind == MonsterKind::Mutant) {
+                    yBob = std::abs(std::sin(phase)) * 0.09f * stride;
+                    pitch = std::sin(phase) * 0.11f * stride;
+                    if (m.state == MonsterInst::State::Attack) {
+                        float uA = std::min(1.0f, m.stateT / 0.7f);
+                        pitch += (uA < 0.4f ? -0.20f : 0.28f) * std::sin(uA * kPi);
+                    }
+                } else if (m.kind == MonsterKind::Brute || m.kind == MonsterKind::TheQueen || m.kind == MonsterKind::EliteGuardian) {
+                    yBob = std::abs(std::sin(phase * 0.8f)) * (m.kind == MonsterKind::TheQueen ? 0.12f : 0.06f) * stride;
+                    roll += std::cos(phase * 0.8f) * 0.05f * stride;
+                    if (m.state == MonsterInst::State::Idle) {
+                        float breath = 1.0f + 0.025f * std::sin(now * 2.2f + m.id);
+                        scY *= breath; scXZ *= (2.0f - breath);
+                    }
+                } else {
+                    yBob = std::abs(std::sin(phase)) * 0.045f * stride;
+                    roll += std::sin(phase * 0.5f) * 0.06f;
+                }
+                if (m.state == MonsterInst::State::Hit) {
+                    float f = std::sin(std::min(kPi, m.stateT * 6.5f));
+                    pitch -= 0.26f * f;
+                }
+            }
+
+            Quat q = Quat::AxisAngle({0, 1, 0}, m.ry)
+                   * Quat::AxisAngle({1, 0, 0}, pitch)
+                   * Quat::AxisAngle({0, 0, 1}, roll);
+            Mat4 mMat = Mat4::TRS({m.x, m.y + yBob, m.z}, q, {scXZ, scY, scXZ});
             drawSkinned(md->vao, md->idxCount, tx, mMat, bones, md->boneCount, tint, em);
 
             // Screamer/Brute sonic wave indicator
