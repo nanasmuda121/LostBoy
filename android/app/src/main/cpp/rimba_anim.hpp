@@ -152,16 +152,25 @@ public:
     float tCur = 0.0f, tPrev = 0.0f;
     float fadeDur = 0.14f, fadePos = 1.0f;
     float speed = 1.0f;
+    AnimPose lastPose, snapPose;
+    bool hasLast = false, useSnap = false;
+
+    static bool IsLocoCycle(const std::string& n) {
+        return n == "Walk_Loop" || n == "Jog_Fwd_Loop" || n == "Sprint_Loop" ||
+               n == "Crouch_Fwd_Loop" || n == "Swim_Fwd_Loop";
+    }
 
     void Reset() {
         cur = "Idle_Loop"; prev = "";
         tCur = 0.0f; tPrev = 0.0f; fadePos = 1.0f; speed = 1.0f;
+        hasLast = false; useSnap = false;
     }
 
     void CrossFade(const std::string& next, float fade, float sp, bool restart = false) {
         speed = sp;
         if (next == cur && !restart) return;
         if (restart && next == cur) {
+            if (hasLast) { snapPose = lastPose; useSnap = true; fadeDur = std::max(0.03f, fade); fadePos = 0.0f; }
             tCur = 0.0f;
             return;
         }
@@ -170,7 +179,33 @@ public:
         cur = next;
         tCur = 0.0f;
         fadeDur = std::max(0.02f, fade);
+        if (fadePos < 0.99f && hasLast) {
+            snapPose = lastPose;
+            useSnap = true;
+        } else {
+            useSnap = false;
+        }
         fadePos = 0.0f;
+    }
+
+    void CrossFadeSynced(const AnimBank& bank, const std::string& next, float fade, float sp, bool restart = false) {
+        if (next == cur) {
+            speed = sp;
+            if (restart) CrossFade(next, fade, sp, true);
+            return;
+        }
+        bool matchPhase = (!restart && IsLocoCycle(cur) && IsLocoCycle(next));
+        float targetPhaseTime = 0.0f;
+        if (matchPhase) {
+            const QuatClipData* cOld = bank.Find(cur);
+            const QuatClipData* cNew = bank.Find(next);
+            if (cOld && cNew && cOld->duration > 1e-4f) {
+                float ph = std::fmod(std::max(0.0f, tCur) / cOld->duration, 1.0f);
+                targetPhaseTime = ph * cNew->duration;
+            }
+        }
+        CrossFade(next, fade, sp, restart);
+        if (matchPhase) tCur = targetPhaseTime;
     }
 
     AnimPose Evaluate(const AnimBank& bank, float dt) {
@@ -178,20 +213,26 @@ public:
         if (!c) return AnimPose{};
         tCur += dt * speed;
         AnimPose p1 = c->Sample(tCur);
-        if (!prev.empty() && fadePos < 1.0f) {
+        AnimPose out = p1;
+        if (fadePos < 1.0f) {
             fadePos = std::min(1.0f, fadePos + dt / fadeDur);
-            const QuatClipData* cp = bank.Find(prev);
-            if (cp) {
-                tPrev += dt;
-                AnimPose p0 = cp->Sample(tPrev);
-                float u = Smooth(fadePos);
-                AnimPose mix;
-                mix.hipsPos = Lerp(p0.hipsPos, p1.hipsPos, u);
-                for (int b = 0; b < B_COUNT; ++b) mix.rot[b] = Quat::Slerp(p0.rot[b], p1.rot[b], u);
-                return mix;
+            float u = Smooth(fadePos);
+            if (useSnap) {
+                out.hipsPos = Lerp(snapPose.hipsPos, p1.hipsPos, u);
+                for (int b = 0; b < B_COUNT; ++b) out.rot[b] = Quat::Slerp(snapPose.rot[b], p1.rot[b], u);
+            } else if (!prev.empty()) {
+                const QuatClipData* cp = bank.Find(prev);
+                if (cp) {
+                    tPrev += dt;
+                    AnimPose p0 = cp->Sample(tPrev);
+                    out.hipsPos = Lerp(p0.hipsPos, p1.hipsPos, u);
+                    for (int b = 0; b < B_COUNT; ++b) out.rot[b] = Quat::Slerp(p0.rot[b], p1.rot[b], u);
+                }
             }
         }
-        return p1;
+        lastPose = out;
+        hasLast = true;
+        return out;
     }
 };
 

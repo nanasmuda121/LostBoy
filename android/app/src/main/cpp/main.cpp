@@ -3056,7 +3056,7 @@ private:
                     tvx = ux * sp; tvz = uz * sp;
                     if (!FirstPersonNow()) ps.ry += WrapAngle(std::atan2(vx, vz) - ps.ry) * std::min(1.0f, sdt * 12.0f);
                     ps.wk += sdt * 10.2f * (run ? 1.38f : (ps.sneak ? 0.68f : 1.0f));
-                } else ps.wk = 0;
+                }
 
                 float grip = ti.biome == Biome::Snow ? 4.5f : 14.0f;
                 if (ps.air) grip = (ps.vy > 0.0f && world.NearBoat({ps.x, ps.y, ps.z}) != nullptr) ? 11.0f : 3.0f;
@@ -3072,7 +3072,7 @@ private:
                     if (!ps.air && !ps.sw && !ps.sit) {
                         walkAccum += spd * sdt;
                         bool onDeckNow = (world.BoatDeck(ps.x, ps.z) > -1e8f);
-                        if (walkAccum > (ps.runNow ? 2.3f : 1.75f)) { walkAccum = 0; audio.StepSound(ti.biome, ps.runNow, ps.wd > 0.25f, weather.wg > 0.5f, onDeckNow); }
+                        if (walkAccum > (ps.runNow ? 2.05f : 1.72f)) { walkAccum = 0; audio.StepSound(ti.biome, ps.runNow, ps.wd > 0.25f, weather.wg > 0.5f, onDeckNow); }
                     }
                 } else ps.vx = ps.vz = 0;
             }
