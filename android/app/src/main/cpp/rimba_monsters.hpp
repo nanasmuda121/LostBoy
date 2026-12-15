@@ -982,7 +982,7 @@ struct StorySystem {
                 float spRatio = m.curSpd / std::max(0.6f, m.moveSpeed * 0.80f);
                 animRate = (m.kind == MonsterKind::FlyingHorror) ? std::max(1.0f, spRatio) : Clamp(spRatio, 0.72f, 1.38f);
             } else if (inAttackOrHit) {
-                animRate = 1.05f;
+                animRate = (m.kind == MonsterKind::TheQueen && m.state == MonsterInst::State::Hit) ? 2.4f : 1.05f;
             }
             m.stateT += dt * animRate;
             m.prevT += dt;
@@ -998,7 +998,8 @@ struct StorySystem {
                 }
             }
 
-            if (m.state == MonsterInst::State::Hit && m.stateT >= std::max(0.45f, clipDur * 0.92f)) setState(MonsterInst::State::Idle);
+            float hitRecover = (m.kind == MonsterKind::TheQueen) ? 0.18f : std::max(0.45f, clipDur * 0.92f);
+            if (m.state == MonsterInst::State::Hit && m.stateT >= hitRecover) setState(MonsterInst::State::Idle);
             if ((m.state == MonsterInst::State::Attack || m.state == MonsterInst::State::Special) && m.stateT >= std::max(0.68f, clipDur * 0.94f)) setState(MonsterInst::State::Idle);
 
             // Apply attack damage synced to strike peak of Attack clip
@@ -1111,7 +1112,7 @@ struct StorySystem {
                         setState(MonsterInst::State::Attack);
                         audio.Play3D("zombie_attack", pd, 26.0f, 0.85f);
                     } else if (pd > m.atkRange * 0.92f) {
-                        float chillMul = (m.chillT > 0.0f) ? 0.52f : 1.0f;
+                        float chillMul = (m.chillT > 0.0f) ? ((m.kind == MonsterKind::TheQueen) ? 0.78f : 0.52f) : 1.0f;
                         float sp = m.moveSpeed * chillMul * (m.kind == MonsterKind::TheQueen && m.bossPhase >= 2 ? 1.18f : 1.0f);
                         if (m.kind == MonsterKind::FlyingHorror) {
                             float targetH = (pd < 5.2f) ? 1.15f : 3.0f;
@@ -1220,7 +1221,7 @@ struct StorySystem {
         m.hp -= dmg;
         m.hitFlash = 0.28f;
         m.angry = true;
-        float kbScale = (m.kind == MonsterKind::Brute || m.kind == MonsterKind::TheQueen) ? 2.2f : 5.5f;
+        float kbScale = (m.kind == MonsterKind::TheQueen) ? 0.95f : (m.kind == MonsterKind::Brute ? 2.2f : 5.5f);
         m.vx += kbX * kbScale;
         m.vz += kbZ * kbScale;
         audio.Play("hit");
@@ -1246,9 +1247,13 @@ struct StorySystem {
         }
 
         if (m.hitCd <= 0.0f) {
-            m.hitCd = 0.45f;
-            m.prevState = m.state; m.prevT = m.stateT;
-            m.state = MonsterInst::State::Hit; m.stateT = 0.0f; m.blendW = 0.0f;
+            bool isBoss = (m.kind == MonsterKind::TheQueen);
+            bool bossMidSwing = isBoss && (m.state == MonsterInst::State::Attack || m.state == MonsterInst::State::Special);
+            m.hitCd = isBoss ? 2.4f : 0.45f;
+            if (!bossMidSwing) {
+                m.prevState = m.state; m.prevT = m.stateT;
+                m.state = MonsterInst::State::Hit; m.stateT = 0.0f; m.blendW = 0.0f;
+            }
             audio.Play("mob_hurt", 0.85f);
         }
         return false;

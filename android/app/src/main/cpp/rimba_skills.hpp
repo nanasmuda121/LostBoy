@@ -361,10 +361,11 @@ public:
                 float invL = 1.0f / std::max(0.15f, d);
                 float kbx = (d > 0.05f ? dx * invL : fwd.x) * kbMag;
                 float kbz = (d > 0.05f ? dz * invL : fwd.y) * kbMag;
-                if (el == SkillElem::Pyro) m.burnT = std::max(m.burnT, 2.5f);
-                else if (el == SkillElem::Cryo) m.chillT = std::max(m.chillT, 3.2f);
-                else if (el == SkillElem::Geo) m.stunT = std::max(m.stunT, 2.0f);
-                else if (el == SkillElem::Electro) m.stunT = std::max(m.stunT, 0.75f);
+                bool isQueen = (m.kind == MonsterKind::TheQueen);
+                if (el == SkillElem::Pyro) m.burnT = std::max(m.burnT, isQueen ? 1.8f : 2.5f);
+                else if (el == SkillElem::Cryo) m.chillT = std::max(m.chillT, isQueen ? 1.8f : 3.2f);
+                else if (el == SkillElem::Geo) m.stunT = std::max(m.stunT, isQueen ? 0.35f : 2.0f);
+                else if (el == SkillElem::Electro) m.stunT = std::max(m.stunT, isQueen ? 0.22f : 0.75f);
                 std::string mt;
                 bool killed = story.DamageMonster(m, dmg, (el == SkillElem::Anemo && kbMag < 0.0f) ? 0.0f : kbx, (el == SkillElem::Anemo && kbMag < 0.0f) ? 0.0f : kbz, ps, world, audio, mt);
                 if (el == SkillElem::Anemo && kbMag < 0.0f) {

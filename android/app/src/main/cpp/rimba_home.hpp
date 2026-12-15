@@ -582,7 +582,7 @@ public:
             float swirl = Lerp(12.5f, 19.0f, u);
             ragdoll.Step(dt, portalCenter, true, pull, swirl, [&](Vec3& pt) { ClampPointOutsideSolid(pt); });
 
-            // Apply live 16-node Ragdoll world positions cleanly onto BoyRig's 35 bones + silver hair/beard
+            // Apply live 16-node Ragdoll world positions cleanly onto BoyRig's 35 bones
             Vec3 rdCenter{0, 0, 0};
             for (int k = 0; k < 13; ++k) rdCenter += ragdoll.pos[k];
             rdCenter = rdCenter * (1.0f / 13.0f);
@@ -985,7 +985,7 @@ public:
             }
         }
 
-        // ---- 8. KAKEK TUA (35-BONE RIG + SILVER HAIR, SIDEBURNS, MUSTACHE, BEARD) ----
+        // ---- 8. KARAKTER UTAMA (35-BONE RIG MODEL ASLI) ----
         setupLitProg(shaders.skinnedObj);
         {
             const SkinnedPlayerModel& pm = boy.playerModels[0];
@@ -1000,7 +1000,7 @@ public:
                         glBindTexture(GL_TEXTURE_2D, pm.tex ? pm.tex : textures.white);
                         shaders.skinnedObj.SetF1("u_hasTex", pm.tex ? 1.0f : 0.0f);
                         shaders.skinnedObj.SetF1("u_alphaCut", ac);
-                        shaders.skinnedObj.SetV4("u_tint", {0.95f, 0.92f, 0.90f, 1.0f});
+                        shaders.skinnedObj.SetV4("u_tint", {1, 1, 1, 1});
                         shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
                         shaders.skinnedObj.SetM4("u_model", boy.rootWorld);
                         shaders.skinnedObj.SetM4Array("u_bones[0]", boy.skinMats, PB_COUNT);
@@ -1012,7 +1012,7 @@ public:
                     glBindTexture(GL_TEXTURE_2D, pm.tex ? pm.tex : textures.white);
                     shaders.skinnedObj.SetF1("u_hasTex", pm.tex ? 1.0f : 0.0f);
                     shaders.skinnedObj.SetF1("u_alphaCut", pm.alphaCut ? 0.45f : 0.0f);
-                    shaders.skinnedObj.SetV4("u_tint", {0.95f, 0.92f, 0.90f, 1.0f});
+                    shaders.skinnedObj.SetV4("u_tint", {1, 1, 1, 1});
                     shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
                     shaders.skinnedObj.SetM4("u_model", boy.rootWorld);
                     shaders.skinnedObj.SetM4Array("u_bones[0]", boy.skinMats, PB_COUNT);
@@ -1020,24 +1020,6 @@ public:
                 }
                 glEnable(GL_CULL_FACE);
             }
-        }
-        setupLitProg(shaders.object);
-        {
-            Mat4 hm = boy.boneWorld[B_HEAD];
-            auto drawHeadProp = [&](const Vec3& loc, const Vec3& scl, const Vec4& col) {
-                glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.white);
-                shaders.object.SetF1("u_hasTex", 0.0f);
-                shaders.object.SetV4("u_tint", col);
-                shaders.object.SetV3("u_emissive", {0, 0, 0});
-                shaders.object.SetM4("u_model", hm * Mat4::TRS(loc, Quat::Identity(), scl));
-                objMeshes.unitCube.Draw();
-            };
-            Vec4 whiteHair{0.92f, 0.92f, 0.94f, 1.0f};
-            drawHeadProp({0.0f,  0.22f, -0.02f}, {0.26f, 0.09f, 0.26f}, whiteHair);
-            drawHeadProp({-0.13f, 0.14f, -0.02f}, {0.06f, 0.14f, 0.22f}, whiteHair);
-            drawHeadProp({ 0.13f, 0.14f, -0.02f}, {0.06f, 0.14f, 0.22f}, whiteHair);
-            drawHeadProp({0.0f,  0.08f,  0.135f}, {0.15f, 0.045f, 0.045f}, whiteHair);
-            drawHeadProp({0.0f,  0.01f,  0.120f}, {0.13f, 0.13f, 0.07f}, whiteHair);
         }
 
         // ---- 9. SWIRLING GLOWING KITCHEN DIMENSIONAL PORTAL ----
