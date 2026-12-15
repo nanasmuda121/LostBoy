@@ -225,7 +225,7 @@ public:
             case EntityType::Cow: return "Sapi";
             case EntityType::Horse: return "Kuda";
             case EntityType::Chicken: return "Ayam";
-            case EntityType::Pig: return "Babi";
+            case EntityType::Pig: return "Babi Hutan";
         }
         return "Hewan";
     }
@@ -560,7 +560,7 @@ public:
             case EntityType::Cow:     e.hp = e.maxHp = 18.0f; e.radius = 0.72f; break;
             case EntityType::Horse:   e.hp = e.maxHp = 24.0f; e.radius = 0.78f; break;
             case EntityType::Chicken: e.hp = e.maxHp =  6.0f; e.radius = 0.34f; break;
-            case EntityType::Pig:     e.hp = e.maxHp = 14.0f; e.radius = 0.52f; break;
+            case EntityType::Pig:     e.hp = e.maxHp = 20.0f; e.radius = 0.56f; break;
         }
         list.push_back(e);
         return e.id;
@@ -707,10 +707,10 @@ public:
             float hw = customQuad ? std::abs(m.pivs[2].x) : 0.20f;
             Vec3 headTip = (e.type == EntityType::Sheep) ? Vec3{0, 0.74f, 0.78f}
                          : (e.type == EntityType::Cow)   ? Vec3{0, 1.20f, 1.02f}
-                         : (e.type == EntityType::Pig)   ? Vec3{0, 0.72f, 0.66f}
+                         : (e.type == EntityType::Pig)   ? Vec3{0, 0.60f, 0.80f}
                                                          : Vec3{0, 1.38f, 0.94f};
             Vec3 headNeck = customQuad ? m.pivs[1] : Vec3{0, 0.76f, 0.42f};
-            Vec3 tailTip = customQuad ? (m.pivs[6] + Vec3{0, (e.type == EntityType::Pig ? 0.14f : -0.45f), -0.22f}) : Vec3{0, 0.37f, -0.66f};
+            Vec3 tailTip = customQuad ? (m.pivs[6] + Vec3{0, (e.type == EntityType::Pig ? 0.04f : -0.45f), (e.type == EntityType::Pig ? -0.18f : -0.22f)}) : Vec3{0, 0.37f, -0.66f};
             float hoofBz = (customQuad && e.type != EntityType::Pig) ? (bz - 0.10f) : bz;
             float tipBiasX = (rng.Next() < 0.5f ? -1.0f : 1.0f) * (2.3f + rng.Next() * 1.4f);
             Vec3 sideTopVel = topVel + Vec3{std::cos(e.ry) * tipBiasX, 0.9f, -std::sin(e.ry) * tipBiasX};
@@ -845,18 +845,26 @@ public:
         if (e.dead) return false;
         e.hp -= dmg;
         e.hitFlash = 0.28f;
-        e.vx += kbX * 4.5f;
-        e.vz += kbZ * 4.5f;
-        e.vy = std::max(e.vy, 2.4f);
+        float kbMul = (e.type == EntityType::Pig) ? 2.4f : 4.5f;
+        e.vx += kbX * kbMul;
+        e.vz += kbZ * kbMul;
+        e.vy = std::max(e.vy, (e.type == EntityType::Pig) ? 1.4f : 2.4f);
         audio.Play("hit");
         if (e.hp > 0.0f) {
-            audio.Play(VoiceKey(e.type, "hurt"), 0.92f, 0.94f + rng.Next() * 0.12f);
+            audio.Play(VoiceKey(e.type, "hurt"), 0.92f, (e.type == EntityType::Pig ? 0.78f : 0.94f) + rng.Next() * 0.12f);
             e.soundCd = std::max(e.soundCd, 2.2f);
         }
 
         if (e.type == EntityType::Zombie) {
             e.angry = true;
             if (animBankPtr) e.anim.CrossFade("Hit_Chest", 0.06f, 1.3f, true);
+        } else if (e.type == EntityType::Pig) {
+            // Wild Boar fights back furiously when attacked!
+            e.fleeing = false;
+            e.angry = true;
+            e.stateTimer = 14.0f;
+            e.wanderYaw = std::atan2(-kbX, -kbZ);
+            if (e.hp > 0.0f) outToast = "Babi Hutan marah dan menyerang balik!";
         } else {
             e.fleeing = true;
             e.stateTimer = 4.5f;
@@ -1085,6 +1093,36 @@ public:
                     wantMove = false;
                     targetSpd = 0.0f;
                     e.grazeAmt = 0.0f;
+                } else if (e.type == EntityType::Pig && e.angry) {
+                    e.fleeing = false;
+                    e.grazeAmt = 0.0f;
+                    e.stateTimer -= dt;
+                    if (e.stateTimer <= 0.0f || ps.hp <= 0 || ps.creative || ps.sl || ps.boatIdx >= 0 || pd > 26.0f) {
+                        e.angry = false;
+                        e.stateTimer = 2.0f;
+                        wantMove = false;
+                        targetSpd = 0.0f;
+                    } else {
+                        e.wanderYaw = std::atan2(dxP, dzP);
+                        bool hitchHold = e.hitched && std::hypot(e.x - e.hitchPos.x, e.z - e.hitchPos.z) > 3.4f;
+                        if (pd > 1.42f && !hitchHold) {
+                            wantMove = true;
+                            targetSpd = 4.75f + difficulty * 0.25f;
+                        } else {
+                            wantMove = false;
+                            targetSpd = 0.0f;
+                            if (pd <= 1.55f && e.attackCd <= 0.0f && !busy && ps.boatIdx < 0) {
+                                e.attackCd = 1.40f;
+                                e.attackAnimT = 0.65f;
+                                e.stateTimer = std::max(e.stateTimer, 10.0f);
+                                e.vx += std::sin(e.ry) * 2.2f;
+                                e.vz += std::cos(e.ry) * 2.2f;
+                                audio.Play("pig_hurt", 0.92f, 0.76f);
+                                audio.Play("hit", 0.75f, 0.90f);
+                                playerHurtDmg += 6 + difficulty * 2;
+                            }
+                        }
+                    }
                 } else if (e.fleeing) {
                     e.stateTimer -= dt;
                     wantMove = true;
@@ -1116,7 +1154,7 @@ public:
                         e.wanderYaw = std::atan2(e.hitchPos.x - e.x, e.hitchPos.z - e.z);
                     }
                     wantMove = e.moving;
-                    targetSpd = wantMove ? (e.type == EntityType::Horse ? 1.95f : (e.type == EntityType::Pig ? 1.45f : 1.35f)) : 0.0f;
+                    targetSpd = wantMove ? (e.type == EntityType::Horse ? 1.95f : (e.type == EntityType::Pig ? 1.50f : 1.35f)) : 0.0f;
                     e.grazeAmt = Lerp(e.grazeAmt, wantMove ? 0.0f : 1.0f, std::min(1.0f, dt * 4.0f));
                 }
                 if (e.chillT > 0.0f) targetSpd *= 0.50f;
@@ -1189,10 +1227,16 @@ public:
             // Real open-source ambient voice playback attenuated by distance + horse hoofsteps
             e.soundCd -= dt;
             if (e.soundCd <= 0.0f) {
-                bool activeChasing = (e.type == EntityType::Zombie && e.angry) || e.fleeing;
-                e.soundCd = activeChasing ? (3.2f + rng.Next() * 4.5f) : (7.0f + rng.Next() * 11.5f);
+                bool activeChasing = ((e.type == EntityType::Zombie || e.type == EntityType::Pig) && e.angry) || e.fleeing;
+                e.soundCd = activeChasing ? (2.8f + rng.Next() * 4.0f) : (7.0f + rng.Next() * 11.5f);
                 if (pd < 32.0f) {
-                    audio.Play3D(VoiceKey(e.type, "idle"), pd, 32.0f, e.type == EntityType::Zombie ? 0.90f : 0.78f, 0.08f);
+                    const char* vkey = (e.type == EntityType::Pig && e.angry) ? VoiceKey(e.type, "hurt") : VoiceKey(e.type, "idle");
+                    if (e.type == EntityType::Pig && e.angry) {
+                        float att = 1.0f - Smooth(Clamp01(pd / 28.0f));
+                        if (att > 0.05f) audio.Play(vkey, att * 0.90f, 0.78f + rng.Next() * 0.08f);
+                    } else {
+                        audio.Play3D(vkey, pd, 32.0f, e.type == EntityType::Zombie ? 0.90f : 0.80f, 0.08f);
+                    }
                 }
             }
             if (e.type == EntityType::Horse && e.speed > 1.2f && pd < 22.0f) {
@@ -1230,7 +1274,7 @@ private:
         switch (t) {
             case EntityType::Cow:   return {0.56f, 0.44f, 0.24f, 0.88f, 0.65f, 0.92f};
             case EntityType::Horse: return {0.76f, 0.56f, 0.22f, 1.24f, 0.74f, 1.06f};
-            case EntityType::Pig:   return {0.34f, 0.30f, 0.16f, 0.58f, 0.40f, 0.66f};
+            case EntityType::Pig:   return {0.52f, 0.28f, 0.20f, 0.59f, 0.45f, 0.68f};
             default:                return {0.45f, 0.34f, 0.18f, 0.72f, 0.48f, 0.62f}; // Sheep fallback
         }
     }
@@ -1285,6 +1329,10 @@ private:
                 }
                 Vec3 wTail = bMat.TransformPoint(pv[6]);
                 bones[6] = Mat4::TRS(wTail, Quat::FromTo(qBody.Rotate(e.rdRefDir[5]), p[11] - wTail) * qBody, {1,1,1}) * Mat4::Translate(-pv[6]);
+                if (m.pivs.size() >= 12) {
+                    bones[7] = bones[0];
+                    for (int leg = 0; leg < 4; ++leg) bones[8 + leg] = bones[2 + leg];
+                }
             } else if (e.type == EntityType::Chicken && m.pivs.size() >= 6) {
                 const Vec3* pv = m.pivs.data();
                 Vec3 coreC = (p[0] + p[1]) * 0.5f;
@@ -1388,6 +1436,68 @@ private:
                 lb[B_KNEE_R] = lb[B_LEG_R]  * Mat4::TRS(pv[B_KNEE_R] - pv[B_LEG_R],  pose.rot[B_KNEE_R],{1,1,1});
                 lb[B_FOOT_R] = lb[B_KNEE_R] * Mat4::TRS(pv[B_FOOT_R] - pv[B_KNEE_R], pose.rot[B_FOOT_R],{1,1,1});
                 for (int b = 0; b < B_COUNT; ++b) bones[b] = lb[b] * Mat4::Translate(-pv[b]);
+            } else if (e.type == EntityType::Pig && m.pivs.size() >= 12) {
+                const Vec3* pv = m.pivs.data();
+                float spdNorm = Clamp01(e.speed / (e.angry ? 4.4f : 1.9f));
+                float swingAmp = (e.angry ? 38.0f : 28.0f) * spdNorm;
+                float swingFL = swingAmp * std::sin(ph);
+                float swingFR = -swingFL;
+                // Diagonal gait + gallop asymmetry when charging
+                float swingBL = e.angry ? (swingAmp * std::sin(ph + 0.65f)) : swingFR;
+                float swingBR = e.angry ? (swingAmp * std::sin(ph + 0.95f)) : swingFL;
+                float liftFL = std::max(0.0f, std::cos(ph)) * spdNorm;
+                float liftFR = std::max(0.0f, -std::cos(ph)) * spdNorm;
+                float liftBL = std::max(0.0f, e.angry ? -std::cos(ph + 0.65f) : -std::cos(ph)) * spdNorm;
+                float liftBR = std::max(0.0f, e.angry ? -std::cos(ph + 0.95f) : std::cos(ph)) * spdNorm;
+
+                float hipsPitch = (e.angry ? std::sin(ph) * 6.5f : std::sin(ph) * 2.0f) * spdNorm;
+                float chestPitch = (e.angry ? 5.5f : 0.0f) + std::cos(ph) * (e.angry ? 4.5f : 1.5f) * spdNorm;
+                float headPitch = e.angry ? (8.0f + std::sin(now * 6.0f + e.id) * 3.0f)
+                                          : (e.grazeAmt * (26.0f + 9.0f * std::sin(now * 3.4f + e.id)));
+                float headYaw = e.angry ? (std::sin(now * 3.2f + e.id) * 5.0f)
+                                        : (std::sin(now * 0.9f + e.id) * 6.0f);
+                float bodyBob = std::abs(std::sin(ph)) * (e.angry ? 0.048f : 0.022f) * spdNorm;
+                float crouchY = 0.0f, lungeZ = 0.0f;
+
+                if (e.attackAnimT > 0.0f) {
+                    // Tusk Gore Strike synced to ACattack windup -> upward tusk slash -> recovery!
+                    float u = Clamp01(1.0f - e.attackAnimT / 0.65f);
+                    if (u < 0.28f) {
+                        float k = u / 0.28f;
+                        crouchY = -0.06f * k; lungeZ = -0.07f * k;
+                        chestPitch += 20.0f * k; headPitch += 26.0f * k; headYaw -= 16.0f * k;
+                    } else if (u < 0.62f) {
+                        float k = (u - 0.28f) / 0.34f;
+                        crouchY = Lerp(-0.06f, 0.02f, k); lungeZ = Lerp(-0.07f, 0.16f, k);
+                        hipsPitch -= 8.0f * k;
+                        chestPitch += Lerp(20.0f, -18.0f, k);
+                        headPitch += Lerp(26.0f, -34.0f, k);
+                        headYaw += Lerp(-16.0f, 24.0f, k);
+                    } else {
+                        float k = 1.0f - (u - 0.62f) / 0.38f;
+                        lungeZ = 0.16f * k;
+                        hipsPitch -= 8.0f * k;
+                        chestPitch -= 18.0f * k; headPitch -= 34.0f * k; headYaw += 24.0f * k;
+                    }
+                }
+
+                float tailPitch = e.angry ? (-26.0f + std::sin(now * 9.0f) * 8.0f) : (6.0f + 12.0f * spdNorm);
+                float tailYaw = std::sin(now * (e.angry ? 10.0f : 5.5f) + e.id) * (14.0f + 20.0f * spdNorm);
+
+                Mat4 lb[12];
+                lb[0]  = Mat4::TRS(pv[0] + Vec3{0.0f, bodyBob + crouchY, lungeZ}, Quat::EulerDeg(hipsPitch, 0, 0), {1,1,1});
+                lb[7]  = lb[0]  * Mat4::TRS(pv[7] - pv[0],  Quat::EulerDeg(chestPitch, 0, 0), {1,1,1});
+                lb[1]  = lb[7]  * Mat4::TRS(pv[1] - pv[7],  Quat::EulerDeg(headPitch, headYaw, 0), {1,1,1});
+                lb[6]  = lb[0]  * Mat4::TRS(pv[6] - pv[0],  Quat::EulerDeg(tailPitch, tailYaw, 0), {1,1,1});
+                lb[2]  = lb[7]  * Mat4::TRS(pv[2] - pv[7],  Quat::EulerDeg(swingFL, 0, 0), {1,1,1});
+                lb[8]  = lb[2]  * Mat4::TRS(pv[8] - pv[2],  Quat::EulerDeg(42.0f * liftFL, 0, 0), {1,1,1});
+                lb[3]  = lb[7]  * Mat4::TRS(pv[3] - pv[7],  Quat::EulerDeg(swingFR, 0, 0), {1,1,1});
+                lb[9]  = lb[3]  * Mat4::TRS(pv[9] - pv[3],  Quat::EulerDeg(42.0f * liftFR, 0, 0), {1,1,1});
+                lb[4]  = lb[0]  * Mat4::TRS(pv[4] - pv[0],  Quat::EulerDeg(swingBL, 0, 0), {1,1,1});
+                lb[10] = lb[4]  * Mat4::TRS(pv[10] - pv[4], Quat::EulerDeg(-28.0f * liftBL, 0, 0), {1,1,1});
+                lb[5]  = lb[0]  * Mat4::TRS(pv[5] - pv[0],  Quat::EulerDeg(swingBR, 0, 0), {1,1,1});
+                lb[11] = lb[5]  * Mat4::TRS(pv[11] - pv[5], Quat::EulerDeg(-28.0f * liftBR, 0, 0), {1,1,1});
+                for (int b = 0; b < 12; ++b) bones[b] = lb[b] * Mat4::Translate(-pv[b]);
             } else if ((e.type == EntityType::Cow || e.type == EntityType::Horse || e.type == EntityType::Pig) && m.pivs.size() >= 7) {
                 float legAng = (e.type == EntityType::Horse ? 34.0f : (e.type == EntityType::Pig ? 30.0f : 26.0f)) * stride * std::sin(ph);
                 float legOpp = -legAng;
@@ -1579,27 +1689,29 @@ private:
 
     void BuildPigMesh() {
         auto& s = meshes[int(EntityType::Pig)];
-        Vec4 skin = HexColor(0xec9a9c), snout = HexColor(0xf5b3b6), nostril = HexColor(0x6b2b2d), eye = HexColor(0x141214), hoof = HexColor(0x3a2621);
+        Vec4 fur = HexColor(0x4a3121), dark = HexColor(0x281b12), snout = HexColor(0x3a261c), tusk = HexColor(0xede6cf), eye = HexColor(0x141210), hoof = HexColor(0x1c1410);
         MeshBuilder mb;
-        mb.AddBox(Mat4::TRS({0, 0.48f, -0.02f}, Quat::Identity(), {0.50f, 0.42f, 0.86f}), skin);
+        mb.AddBox(Mat4::TRS({0, 0.50f, -0.02f}, Quat::Identity(), {0.52f, 0.46f, 0.90f}), fur);
+        mb.AddBox(Mat4::TRS({0, 0.75f, 0.08f}, Quat::EulerDeg(-6, 0, 0), {0.14f, 0.10f, 0.74f}), dark); // Bristled dorsal crest
         mb.Upload(s.body);
         mb.Clear();
-        mb.AddBox(Mat4::TRS({0, 0.04f, 0.06f}, Quat::Identity(), {0.34f, 0.34f, 0.34f}), skin);
-        mb.AddBox(Mat4::TRS({0, -0.02f, 0.24f}, Quat::Identity(), {0.18f, 0.13f, 0.08f}), snout);
-        mb.AddBox(Mat4::TRS({-0.045f, -0.01f, 0.282f}, Quat::Identity(), {0.03f, 0.045f, 0.02f}), nostril);
-        mb.AddBox(Mat4::TRS({ 0.045f, -0.01f, 0.282f}, Quat::Identity(), {0.03f, 0.045f, 0.02f}), nostril);
-        mb.AddBox(Mat4::TRS({-0.13f, 0.20f, 0.02f}, Quat::EulerDeg(10, 0, 20), {0.09f, 0.11f, 0.04f}), skin);
-        mb.AddBox(Mat4::TRS({ 0.13f, 0.20f, 0.02f}, Quat::EulerDeg(10, 0, -20), {0.09f, 0.11f, 0.04f}), skin);
-        mb.AddBox(Mat4::TRS({-0.11f, 0.07f, 0.23f}, Quat::Identity(), {0.04f, 0.04f, 0.02f}), eye);
-        mb.AddBox(Mat4::TRS({ 0.11f, 0.07f, 0.23f}, Quat::Identity(), {0.04f, 0.04f, 0.02f}), eye);
+        mb.AddBox(Mat4::TRS({0, 0.04f, 0.08f}, Quat::Identity(), {0.36f, 0.34f, 0.38f}), fur);
+        mb.AddBox(Mat4::TRS({0, -0.03f, 0.28f}, Quat::Identity(), {0.19f, 0.14f, 0.12f}), snout);
+        mb.AddBox(Mat4::TRS({-0.045f, -0.02f, 0.345f}, Quat::Identity(), {0.03f, 0.045f, 0.02f}), dark);
+        mb.AddBox(Mat4::TRS({ 0.045f, -0.02f, 0.345f}, Quat::Identity(), {0.03f, 0.045f, 0.02f}), dark);
+        mb.AddBox(Mat4::TRS({-0.11f, -0.02f, 0.29f}, Quat::EulerDeg(-25, 0, -18), {0.035f, 0.13f, 0.035f}), tusk);
+        mb.AddBox(Mat4::TRS({ 0.11f, -0.02f, 0.29f}, Quat::EulerDeg(-25, 0,  18), {0.035f, 0.13f, 0.035f}), tusk);
+        mb.AddBox(Mat4::TRS({-0.14f, 0.22f, 0.02f}, Quat::EulerDeg(10, 0, 18), {0.09f, 0.12f, 0.04f}), dark);
+        mb.AddBox(Mat4::TRS({ 0.14f, 0.22f, 0.02f}, Quat::EulerDeg(10, 0, -18), {0.09f, 0.12f, 0.04f}), dark);
+        mb.AddBox(Mat4::TRS({-0.11f, 0.08f, 0.23f}, Quat::Identity(), {0.04f, 0.04f, 0.02f}), eye);
+        mb.AddBox(Mat4::TRS({ 0.11f, 0.08f, 0.23f}, Quat::Identity(), {0.04f, 0.04f, 0.02f}), eye);
         mb.Upload(s.head);
         mb.Clear();
-        mb.AddBox(Mat4::TRS({0, -0.13f, 0}, Quat::Identity(), {0.12f, 0.26f, 0.12f}), skin);
-        mb.AddBox(Mat4::TRS({0, -0.29f, 0}, Quat::Identity(), {0.13f, 0.07f, 0.13f}), hoof);
+        mb.AddBox(Mat4::TRS({0, -0.14f, 0}, Quat::Identity(), {0.13f, 0.28f, 0.13f}), fur);
+        mb.AddBox(Mat4::TRS({0, -0.30f, 0}, Quat::Identity(), {0.13f, 0.07f, 0.13f}), hoof);
         mb.Upload(s.legL); mb.Upload(s.legR); mb.Upload(s.backLegL); mb.Upload(s.backLegR);
         mb.Clear();
-        mb.AddBox(Mat4::TRS({0, 0.04f, 0.0}, Quat::EulerDeg(-25, 0, 0), {0.05f, 0.11f, 0.05f}), skin);
-        mb.AddBox(Mat4::TRS({0, 0.09f, -0.04f}, Quat::EulerDeg(25, 0, 0), {0.05f, 0.09f, 0.05f}), snout);
+        mb.AddBox(Mat4::TRS({0, 0.03f, -0.04f}, Quat::EulerDeg(-22, 0, 0), {0.045f, 0.14f, 0.045f}), dark);
         mb.Upload(s.tail);
     }
 };
