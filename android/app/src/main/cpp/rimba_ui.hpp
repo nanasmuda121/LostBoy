@@ -33,6 +33,13 @@ struct UIEvents {
     std::function<void()> onSkipCinematic;
     std::function<void()> onSkipStoryFilm;
     std::function<void()> onCloseGuideModal;
+    std::function<void(int targetDay, int timePreset)> onTesterJumpDay;
+    std::function<void()> onTesterToggleGod;
+    std::function<void()> onTesterGiveGear;
+    std::function<void()> onTesterSpawnQueen;
+    std::function<void()> onTesterKillQueen;
+    std::function<void(int which)> onTesterTpLandmark;
+    std::function<void(int whichFilm)> onTesterPlayFilm;
     std::function<void()> onQuit;
     std::function<void(const std::string& url)> onOpenUrl;
     std::function<void(int tag, const std::string& title, const std::string& init)> onPromptText;
@@ -120,7 +127,7 @@ struct FontAtlas {
 class RimbaUI {
 public:
     enum HudWidget { HW_JOY = 0, HW_ACT, HW_JMP, HW_RUN, HW_SIT, HW_SNK, HW_HAND, HW_HB, HW_BARS, HW_SKILL, HW_BURST, HW_COUNT };
-    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Credits, Playing, Pause, Bag, Death, HudEdit, Map, VictoryEnding, StoryJournal };
+    enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Credits, Playing, Pause, Bag, Death, HudEdit, Map, VictoryEnding, StoryJournal, StoryTester };
     Screen screen = Screen::MainMenu;
     Screen returnFromSub = Screen::MainMenu;
     int selHudIdx = 0;
@@ -184,8 +191,9 @@ public:
 
     // New World form & Story Film states
     std::string nwWorld = "Dunia Baru", nwPlayer = "Man", nwSeed = "";
-    int nwDiff = 1, nwGender = 0, nwMode = 0; // nwMode: 0=Story 77H, 1=Kreatif, 2=Klasik
+    int nwDiff = 1, nwGender = 0, nwMode = 0; // nwMode: 0=Story 77H, 1=Kreatif, 2=Klasik, 3=Tester Story
     bool nwDC = true, nwWC = true;
+    bool storyTesterMode = false;
     bool storyGuideOpen = false;
     bool filmActive = false;
     bool filmHouseExplore = false;
@@ -637,6 +645,7 @@ public:
         else if (screen == Screen::Map) RenderMap(sh, tx, ps, world, bedSpawn, hasBed, storyHud);
         else if (screen == Screen::VictoryEnding) RenderVictoryEnding(sh, tx);
         else if (screen == Screen::StoryJournal) RenderStoryJournal(sh, tx, day, ps, storyHud);
+        else if (screen == Screen::StoryTester) RenderStoryTester(sh, tx, ps, gameT, day, storyHud);
 
         if (storyGuideOpen && !cfmOpen) RenderStoryGuideModal(sh, tx);
 
@@ -1055,6 +1064,13 @@ private:
             DrawText(sh, tx, storyHud->waveSub,   virtW * 0.5f, by0 + 26.0f, 10.5f, {0.92f, 0.94f, 0.98f, ba}, 1);
         }
 
+        if (!hudPreview && storyTesterMode && isStory) {
+            float ty = safeT + (storyHud && storyHud->bossActive ? 74.0f : 38.0f);
+            DrawBtn(sh, tx, safeL + 10.0f, ty + 48.0f, 118.0f, 26.0f, "TESTER H1-77", HexColor(0x7c36a8), CGGold(), 10.2f, [&]() {
+                scrollY = 0; screen = Screen::StoryTester;
+            });
+        }
+
         // Feed toast cleanly below top strip
         if (feedTimer > 0.0f && !feedMsg.empty() && !hudPreview) {
             float fy = (storyHud && storyHud->waveBannerT > 0.01f) ? (safeT + 112.0f) : (safeT + 50.0f);
@@ -1447,13 +1463,15 @@ private:
         DrawBtn(sh, tx, x + 195, y + 87, 285, 29, nwPlayer, CPanel(), CCream(), 13.0f, [&]() { if (ev.onPromptText) ev.onPromptText(2, "Nama Karakter", nwPlayer); });
 
         DrawText(sh, tx, "Mode Permainan:", x + 20, y + 128, 13.5f, CCream());
-        DrawBtn(sh, tx, x + 195,       y + 122, 91, 29, "Story 77H", nwMode == 0 ? CGreen() : CPanel(), CCream(), 11.4f, [&]() { nwMode = 0; });
-        DrawBtn(sh, tx, x + 195 + 97,  y + 122, 91, 29, "Klasik",    nwMode == 2 ? CGAqua() : CPanel(), CCream(), 11.8f, [&]() { nwMode = 2; });
-        DrawBtn(sh, tx, x + 195 + 194, y + 122, 91, 29, "Kreatif",   nwMode == 1 ? CGold()  : CPanel(), CCream(), 11.8f, [&]() { nwMode = 1; });
+        DrawBtn(sh, tx, x + 195, y + 122, 68, 29, "Story 77H", nwMode == 0 ? CGreen() : CPanel(), CCream(), 10.4f, [&]() { nwMode = 0; });
+        DrawBtn(sh, tx, x + 266, y + 122, 74, 29, "Tester", nwMode == 3 ? HexColor(0x7c36a8) : CPanel(), CCream(), 10.8f, [&]() { nwMode = 3; });
+        DrawBtn(sh, tx, x + 343, y + 122, 66, 29, "Klasik", nwMode == 2 ? CGAqua() : CPanel(), CCream(), 10.8f, [&]() { nwMode = 2; });
+        DrawBtn(sh, tx, x + 412, y + 122, 68, 29, "Kreatif", nwMode == 1 ? CGold() : CPanel(), CCream(), 10.8f, [&]() { nwMode = 1; });
         DrawText(sh, tx, nwMode == 1 ? "Kebal serangan/lapar & bebas ambil semua item!"
                        : (nwMode == 2 ? "Survival bebas tanpa progres cerita 77 hari."
-                                      : "Story 77 Hari: Siang aman, malam monster, Boss Ratu Day 77!"),
-                 x + 195, y + 156, 9.8f, nwMode == 1 ? CGold() : HexColor(0xbcd6ef));
+                       : (nwMode == 3 ? "Tester Story: Bisa lompat Hari 1-77, atur waktu, & uji Boss Ratu!"
+                                      : "Story 77 Hari: Siang aman, malam monster, Boss Ratu Day 77!")),
+                 x + 195, y + 156, 9.8f, nwMode == 1 ? CGold() : (nwMode == 3 ? HexColor(0xe6b8ff) : HexColor(0xbcd6ef)));
 
         DrawText(sh, tx, "Kesulitan:", x + 20, y + 181, 13.5f, CCream());
         const char* diffs[3] = {"Mudah", "Normal", "Sulit"};
@@ -1523,7 +1541,7 @@ private:
                 if (ry + 58 > bodyY && ry < bodyY + bodyH) {
                     DrawText(sh, tx, it.name, x + 22, ry + 6, 15.0f, CGold());
                     char sub[80];
-                    const char* mLabel = (it.mode == 1) ? "Kreatif" : (it.mode == 2 ? "Survival Klasik" : "Story 77H");
+                    const char* mLabel = (it.mode == 1) ? "Kreatif" : (it.mode == 2 ? "Survival Klasik" : (it.mode == 3 ? "Tester Story" : "Story 77H"));
                     std::snprintf(sub, sizeof(sub), "Hari %d · %s · %s · %s", it.day, mLabel,
                                   diffs[Clamp(float(it.diff), 0, 2) > 1.5f ? 2 : Clamp(float(it.diff), 0, 2) > 0.5f ? 1 : 0], it.playerName.c_str());
                     DrawText(sh, tx, sub, x + 22, ry + 30, 12.2f, {0.82f, 0.92f, 1.0f, 0.92f});
@@ -1715,10 +1733,13 @@ private:
 
     void RenderPause(const ShaderBank& sh, const TextureBank& tx, const std::string& wName) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.05f, 0.11f, 0.72f});
-        float w = 340, h = 400.0f, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        float w = 340, h = storyTesterMode ? 430.0f : 400.0f, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
         RenderHeader(sh, tx, x, y, w, "JEDA · LOSTBOY", [&]() { screen = Screen::Playing; });
-        float py = y + 50.0f, step = 46.0f, bh = 38.0f;
+        float py = y + 50.0f, step = storyTesterMode ? 42.0f : 46.0f, bh = storyTesterMode ? 36.0f : 38.0f;
         DrawBtn(sh, tx, x + 25, py, 290, bh, "Lanjutkan", CGold(), CCream(), 14.5f, [&]() { screen = Screen::Playing; }); py += step;
+        if (storyTesterMode) {
+            DrawBtn(sh, tx, x + 25, py, 290, bh, "Tester Story (Hari 1-77)", HexColor(0x7c36a8), CGGold(), 14.0f, [&]() { scrollY = 0; screen = Screen::StoryTester; }); py += step;
+        }
         DrawBtn(sh, tx, x + 25, py, 290, bh, "Alur Cerita (77 Hari)", HexColor(0x5b3478), CCream(), 14.0f, [&]() { scrollY = 0; screen = Screen::StoryJournal; }); py += step;
         DrawBtn(sh, tx, x + 25, py, 290, bh, "Simpan Game", CGold(), CCream(), 14.5f, [&]() { if (ev.onSave) ev.onSave(); ShowFeed("Game tersimpan"); }); py += step;
         DrawBtn(sh, tx, x + 25, py, 290, bh, "Pengaturan", CPanel(), CCream(), 14.5f, [&]() { returnFromSub = Screen::Pause; scrollY = 0; screen = Screen::Settings; }); py += step;
@@ -2504,6 +2525,97 @@ private:
         });
     }
 
+    void RenderStoryTester(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps, float gameT, int day, const StoryHUDInfo* st) {
+        DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.02f, 0.03f, 0.09f, 0.80f});
+        float w = std::min(610.0f, virtW - 24.0f), h = std::min(410.0f, virtH - 18.0f);
+        float x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
+        RenderHeader(sh, tx, x, y, w, "MODE TESTER STORY · HARI 1-77", [&]() { screen = Screen::Playing; });
+
+        float hr = std::fmod(std::max(0.0f, gameT) * 24.0f + 6.0f, 24.0f);
+        int hh = int(hr), mm = std::min(59, int((hr - hh) * 60.0f));
+        char hdr[96];
+        std::snprintf(hdr, sizeof(hdr), "Hari Aktif: %02d / 77  ·  Jam %02d:%02d  ·  %s",
+                      std::max(1, std::min(77, day)), hh, mm,
+                      (st && st->dangerNight) ? "MALAM BAHAYA" : "SIANG AMAN");
+        DrawText(sh, tx, hdr, virtW * 0.5f, y + 50.0f, 13.0f, CGold(), 1);
+
+        float bodyY = y + 74.0f, bodyH = h - 86.0f;
+        BeginScroll(x + 12.0f, bodyY, w - 24.0f, bodyH);
+        float ry = bodyY + 4.0f - scrollY;
+        float bx0 = x + 20.0f, bw = w - 48.0f;
+
+        if (ry + 36 > bodyY && ry < bodyY + bodyH) {
+            DrawText(sh, tx, "Geser Hari (+/-):", bx0, ry + 7.0f, 12.0f, CCream());
+            float cw = (bw - 130.0f) / 4.0f;
+            DrawBtn(sh, tx, bx0 + 130.0f, ry, cw - 6.0f, 32.0f, "-10 H", CPanel(), CCream(), 12.0f, [&, day]() { if (ev.onTesterJumpDay) ev.onTesterJumpDay(std::max(1, day - 10), -1); });
+            DrawBtn(sh, tx, bx0 + 130.0f + cw, ry, cw - 6.0f, 32.0f, "-1 H", CPanel(), CCream(), 12.0f, [&, day]() { if (ev.onTesterJumpDay) ev.onTesterJumpDay(std::max(1, day - 1), -1); });
+            DrawBtn(sh, tx, bx0 + 130.0f + cw * 2, ry, cw - 6.0f, 32.0f, "+1 H", CGreen(), CCream(), 12.0f, [&, day]() { if (ev.onTesterJumpDay) ev.onTesterJumpDay(std::min(77, day + 1), -1); });
+            DrawBtn(sh, tx, bx0 + 130.0f + cw * 3, ry, cw - 6.0f, 32.0f, "+10 H", CGreen(), CCream(), 12.0f, [&, day]() { if (ev.onTesterJumpDay) ev.onTesterJumpDay(std::min(77, day + 10), -1); });
+        }
+        ry += 42.0f;
+
+        if (ry + 78 > bodyY && ry < bodyY + bodyH) {
+            DrawText(sh, tx, "Loncat Langsung ke Hari Milestone (1-77):", bx0, ry, 12.0f, CGGold());
+            static const int kPresets[8] = {1, 10, 20, 21, 41, 61, 76, 77};
+            static const char* kNames[8] = {"H1 Awal", "H10", "H20 Raung", "H21 Repro", "H41 Penjara", "H61 Invasi", "H76", "H77 RATU"};
+            float pw4 = bw / 4.0f;
+            for (int i = 0; i < 8; ++i) {
+                int col = i % 4, row = i / 4;
+                int td = kPresets[i];
+                DrawBtn(sh, tx, bx0 + col * pw4, ry + 20.0f + row * 34.0f, pw4 - 6.0f, 29.0f, kNames[i],
+                        td == 77 ? CRed() : (td == day ? CGold() : CPanel()), CCream(), 11.2f,
+                        [&, td]() { if (ev.onTesterJumpDay) ev.onTesterJumpDay(td, -1); });
+            }
+        }
+        ry += 94.0f;
+
+        if (ry + 44 > bodyY && ry < bodyY + bodyH) {
+            DrawText(sh, tx, "Atur Jam:", bx0, ry + 7.0f, 12.0f, CCream());
+            float tw3 = (bw - 90.0f) / 3.0f;
+            DrawBtn(sh, tx, bx0 + 90.0f, ry, tw3 - 6.0f, 32.0f, "Pagi (07:00)", CGAqua(), CDark(), 11.2f, [&, day]() { if (ev.onTesterJumpDay) ev.onTesterJumpDay(day, 0); });
+            DrawBtn(sh, tx, bx0 + 90.0f + tw3, ry, tw3 - 6.0f, 32.0f, "Senja (18:10)", CAmber(), CDark(), 11.2f, [&, day]() { if (ev.onTesterJumpDay) ev.onTesterJumpDay(day, 1); });
+            DrawBtn(sh, tx, bx0 + 90.0f + tw3 * 2, ry, tw3 - 6.0f, 32.0f, "Malam (22:15)", HexColor(0x4b3b8f), CCream(), 11.2f, [&, day]() { if (ev.onTesterJumpDay) ev.onTesterJumpDay(day, 2); });
+        }
+        ry += 44.0f;
+
+        float bw2 = bw * 0.5f;
+        if (ry + 40 > bodyY && ry < bodyY + bodyH) {
+            DrawBtn(sh, tx, bx0, ry, bw2 - 6.0f, 34.0f, ps.creative ? "Kebal (God): AKTIF" : "Kebal (God): MATI",
+                    ps.creative ? CGold() : CPanel(), CCream(), 12.2f, [&]() { if (ev.onTesterToggleGod) ev.onTesterToggleGod(); });
+            DrawBtn(sh, tx, bx0 + bw2, ry, bw2 - 6.0f, 34.0f, "Isi Senjata, Zirah & Obor",
+                    CGreen(), CCream(), 12.0f, [&]() { if (ev.onTesterGiveGear) ev.onTesterGiveGear(); });
+        }
+        ry += 42.0f;
+
+        if (ry + 40 > bodyY && ry < bodyY + bodyH) {
+            DrawBtn(sh, tx, bx0, ry, bw2 - 6.0f, 34.0f, "Spawn Monster Ratu",
+                    HexColor(0x8e2438), CCream(), 12.2f, [&]() { screen = Screen::Playing; if (ev.onTesterSpawnQueen) ev.onTesterSpawnQueen(); });
+            DrawBtn(sh, tx, bx0 + bw2, ry, bw2 - 6.0f, 34.0f, "Kalahkan Ratu (Portal Pulang)",
+                    HexColor(0xb24a20), CGGold(), 11.5f, [&]() { screen = Screen::Playing; if (ev.onTesterKillQueen) ev.onTesterKillQueen(); });
+        }
+        ry += 42.0f;
+
+        if (ry + 40 > bodyY && ry < bodyY + bodyH) {
+            DrawBtn(sh, tx, bx0, ry, bw2 - 6.0f, 34.0f, "Teleport -> Sarang Ratu",
+                    CPanel(), CCream(), 11.8f, [&]() { screen = Screen::Playing; if (ev.onTesterTpLandmark) ev.onTesterTpLandmark(0); });
+            DrawBtn(sh, tx, bx0 + bw2, ry, bw2 - 6.0f, 34.0f, "Teleport -> Penjara Kuno",
+                    CPanel(), CCream(), 11.8f, [&]() { screen = Screen::Playing; if (ev.onTesterTpLandmark) ev.onTesterTpLandmark(1); });
+        }
+        ry += 42.0f;
+
+        if (ry + 40 > bodyY && ry < bodyY + bodyH) {
+            DrawBtn(sh, tx, bx0, ry, bw2 - 6.0f, 34.0f, "Putar Film Awal (Rumah)",
+                    HexColor(0x3a4d78), CCream(), 12.0f, [&]() { screen = Screen::Playing; if (ev.onTesterPlayFilm) ev.onTesterPlayFilm(1); });
+            DrawBtn(sh, tx, bx0 + bw2, ry, bw2 - 6.0f, 34.0f, "Putar Film Pulang",
+                    HexColor(0x3a6458), CCream(), 12.0f, [&]() { screen = Screen::Playing; if (ev.onTesterPlayFilm) ev.onTesterPlayFilm(2); });
+        }
+        ry += 44.0f;
+
+        maxScroll = std::max(0.0f, (ry + scrollY - bodyY) - bodyH + 10.0f);
+        EndScroll();
+        DrawScrollBar(sh, tx, x + w - 11, bodyY + 2, bodyH - 4);
+    }
+
     void RenderDeath(const ShaderBank& sh, const TextureBank& tx, int day = 1, bool storyMode = true) {
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.14f, 0.02f, 0.04f, 0.82f});
         float w = 420.0f, h = 236.0f, x = (virtW - w) * 0.5f, y = (virtH - h) * 0.5f;
@@ -2839,7 +2951,7 @@ private:
             }
             return;
         }
-        if (screen == Screen::WorldList || screen == Screen::Settings || screen == Screen::Help || screen == Screen::Bag || screen == Screen::Credits || screen == Screen::StoryJournal) {
+        if (screen == Screen::WorldList || screen == Screen::Settings || screen == Screen::Help || screen == Screen::Bag || screen == Screen::Credits || screen == Screen::StoryJournal || screen == Screen::StoryTester) {
             ptrs[pid] = {R_SCROLL, x, y, x, y, 0, 0, hitIdx, false};
             return;
         }

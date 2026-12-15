@@ -123,9 +123,10 @@ public:
 
     uint32_t seed = 1;
     float gameT = 0.3f, yaw = 0, pitch = 0.45f, zoomMul = 1.0f, zs = 1.0f;
-    int day = 1, difficulty = 1, gameMode = 0; // 0 = Story 77H, 1 = Kreatif, 2 = Klasik
+    int day = 1, difficulty = 1, gameMode = 0; // 0 = Story 77H, 1 = Kreatif, 2 = Klasik, 3 = Tester Story
     int snapshotSavedDay = -1;
-    bool StoryModeNow() const { return gameMode == 0; }
+    bool StoryModeNow() const { return gameMode == 0 || gameMode == 3; }
+    bool TesterModeNow() const { return gameMode == 3; }
     int filmMode = 0; // 0 = gameplay, 1 = IntroHome (WakeUp -> Explore House -> Kitchen Portal Ragdoll), 2 = OutroHome (Return Home)
     float filmT = 0.0f;
     int filmCues = 0;
@@ -326,7 +327,7 @@ public:
                 else if (ui.storyGuideOpen) { ui.storyGuideOpen = false; }
                 else if (ui.cfmOpen) { ui.cfmOpen = false; }
                 else if (ui.screen == RimbaUI::Screen::Playing) { ui.screen = RimbaUI::Screen::Pause; }
-                else if (ui.screen == RimbaUI::Screen::Pause || ui.screen == RimbaUI::Screen::Bag || ui.screen == RimbaUI::Screen::Map || ui.screen == RimbaUI::Screen::StoryJournal) { ui.screen = RimbaUI::Screen::Playing; }
+                else if (ui.screen == RimbaUI::Screen::Pause || ui.screen == RimbaUI::Screen::Bag || ui.screen == RimbaUI::Screen::Map || ui.screen == RimbaUI::Screen::StoryJournal || ui.screen == RimbaUI::Screen::StoryTester) { ui.screen = RimbaUI::Screen::Playing; }
                 else if (ui.screen == RimbaUI::Screen::Settings || ui.screen == RimbaUI::Screen::Help) { ui.screen = ui.returnFromSub; }
                 else if (ui.screen == RimbaUI::Screen::HudEdit) { SaveSys::SaveSettings(settings); ui.screen = RimbaUI::Screen::Settings; }
                 else if (ui.screen == RimbaUI::Screen::NewWorld || ui.screen == RimbaUI::Screen::WorldList) { ui.screen = RimbaUI::Screen::MainMenu; }
@@ -1057,7 +1058,7 @@ private:
             started = false;
             worldId.clear();
             story.cine = CinematicKind::None;
-            filmMode = 0; ui.filmActive = false; ui.filmHouseExplore = false; ui.storyGuideOpen = false;
+            filmMode = 0; ui.filmActive = false; ui.filmHouseExplore = false; ui.storyGuideOpen = false; ui.storyTesterMode = false;
             homeJumpQueued = false;
             ui.introCurtainAlpha = 0.0f;
             boy.ResetAnim(); boy.RebuildHeld("");
@@ -1075,6 +1076,23 @@ private:
         ui.ev.onSkipCinematic = [&]() { story.SkipCinematic(); };
         ui.ev.onSkipStoryFilm = [&]() { SkipStoryFilm(); };
         ui.ev.onCloseGuideModal = [&]() { ui.storyGuideOpen = false; };
+        ui.ev.onTesterJumpDay = [&](int td, int tp) { TesterJumpDay(td, tp); };
+        ui.ev.onTesterToggleGod = [&]() {
+            ps.creative = !ps.creative;
+            if (ps.creative) { ps.hp = ps.hu = ps.th = ps.st = ps.o2 = 100.0f; ps.tp = 36.6f; ps.cold = ps.hot = 0.0f; ps.exh = false; }
+            ui.ShowFeed(ps.creative ? "Tester: Kebal (God Mode) AKTIF" : "Tester: Kebal MATI");
+        };
+        ui.ev.onTesterGiveGear = [&]() { GiveCreativeStarterGear(true); };
+        ui.ev.onTesterSpawnQueen = [&]() { TesterSpawnQueen(); };
+        ui.ev.onTesterKillQueen = [&]() { TesterKillQueen(); };
+        ui.ev.onTesterTpLandmark = [&](int which) {
+            story.EnsureLandmarks(world, ps.x, ps.z);
+            Vec3 p = (which == 0) ? story.nestPos : story.prisonPos;
+            ps.x = p.x; ps.z = p.z - 6.0f; ps.y = std::max(0.5f, world.H(ps.x, ps.z));
+            world.UpdateChunks(ps.x, ps.z, GetViewRadius(), true);
+            ui.ShowFeed(which == 0 ? "Teleport ke Sarang The Queen" : "Teleport ke Penjara Kuno");
+        };
+        ui.ev.onTesterPlayFilm = [&](int wf) { StartStoryFilm(wf); };
         ui.ev.onQuit = [&]() { if (env && midQuit) env->CallVoidMethod(app->activity->clazz, midQuit); };
         ui.ev.onOpenUrl = [&](const std::string& url) {
             if (!env || !midOpenUrl) return;
@@ -1215,16 +1233,17 @@ private:
         worldName = wn.empty() ? "Dunia Baru" : wn;
         playerName = (pn.empty() || pn == "Woman" || pn == "Girl" || pn == "Boy") ? "Man" : pn;
         difficulty = std::max(0, std::min(2, diff));
-        gameMode = (mode >= 0 && mode <= 2) ? mode : 0;
+        gameMode = (mode >= 0 && mode <= 3) ? mode : 0;
         worldId = "w" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
 
         world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset(); story.Reset(); skills.ResetForWorld();
         ps = PlayerState{}; ps.gender = 0; ps.creative = (gameMode == 1); world.seed = seed;
+        ui.storyTesterMode = TesterModeNow();
         ui.storyGuideOpen = false;
         filmMode = 0; ui.filmActive = false; ui.filmHouseExplore = false; ui.introCurtainAlpha = 0.0f;
         homeJumpQueued = false;
-        if (ps.creative) {
-            GiveCreativeStarterGear();
+        if (ps.creative || TesterModeNow()) {
+            GiveCreativeStarterGear(false);
         }
         settings.dc = dc; settings.wc = wc; settings.gender = 0; SaveSys::SaveSettings(settings);
         day = 1; gameT = 0.05f; snapshotSavedDay = -1;
@@ -1262,8 +1281,9 @@ private:
 
         ps = PlayerState{};
         seed = d.seed; world.seed = seed;
-        gameMode = (d.mode >= 0 && d.mode <= 2) ? d.mode : 0;
+        gameMode = (d.mode >= 0 && d.mode <= 3) ? d.mode : 0;
         ps.creative = (gameMode == 1);
+        ui.storyTesterMode = TesterModeNow();
         ui.storyGuideOpen = false;
         filmMode = 0; ui.filmActive = false; ui.filmHouseExplore = false; ui.introCurtainAlpha = 0.0f;
         homeJumpQueued = false;
@@ -1364,7 +1384,7 @@ private:
         std::string curName = worldName, curP = playerName;
         int curDiff = difficulty;
         bool curDc = settings.dc, curWc = settings.wc;
-        int keepMode = 0;
+        int keepMode = (gameMode == 3) ? 3 : 0;
         if (!worldId.empty()) {
             SaveSys::ClearDaySnapshot(worldId);
         }
@@ -1372,7 +1392,7 @@ private:
         ui.ShowFeed("NEW GAME: Memulai ulang dari Day 01 / 77!");
     }
 
-    void GiveCreativeStarterGear() {
+    void GiveCreativeStarterGear(bool notifyToast = false) {
         auto addIf = [&](const char* id, int cnt) { if (inv.Count(id) < cnt) inv.Add(id, cnt - inv.Count(id)); };
         addIf("pedangB", 1); addIf("kapak", 1); addIf("beliung", 1);
         addIf("pancing3", 1); addIf("tenda", 1); addIf("perahu", 1); addIf("kapal_camp", 1);
@@ -1384,6 +1404,63 @@ private:
         if (inv.armor[1].empty()) inv.armor[1] = {"bajuB", 1};
         if (inv.armor[2].empty()) inv.armor[2] = {"celanaB", 1};
         if (inv.armor[3].empty()) inv.armor[3] = {"sepatuB", 1};
+        if (notifyToast) ui.ShowFeed("Perlengkapan tempur & bertahan hidup ditambahkan!");
+    }
+
+    void TesterJumpDay(int targetDay, int timePreset) {
+        day = std::max(1, std::min(77, targetDay));
+        if (timePreset == 0) gameT = 1.0f / 24.0f;         // 07:00 Pagi
+        else if (timePreset == 1) gameT = 12.18f / 24.0f;  // 18:10 Senja
+        else if (timePreset == 2) gameT = 16.25f / 24.0f;  // 22:15 Malam (Boleh Tidur!)
+
+        uint32_t keepExplore = story.storyFlags & (128u | 256u | 512u | 1024u);
+        story.storyFlags = keepExplore | 128u;
+        if (day > 20) story.storyFlags |= 1u;
+        if (day > 21) story.storyFlags |= 2u;
+        if (day > 41) story.storyFlags |= 4u;
+        if (day > 61) story.storyFlags |= 8u;
+        story.lastNotifiedDay = -1;
+        story.cine = CinematicKind::None;
+        story.rescueStep = 0;
+        story.wasNight = false;
+        for (auto& m : story.pool) m.active = false;
+        for (auto& b : story.bolts) b.active = false;
+        float fDayDummy = 0.0f;
+        TerrainInfo ti = WorldGen::Info(ps.x, ps.z, seed);
+        weather.Step(0.01f, gameT, day, fDayDummy, audio, water, {ps.x, ps.y, ps.z}, ti.biome, false, false, 0.0f, settings.dark, Clamp(int(std::round(settings.gfx)), 0, 3), seed);
+        SaveCurrentWorld();
+        ui.ShowFeed("Tester: Lompat ke Hari " + std::to_string(day) + " / 77");
+    }
+
+    void TesterSpawnQueen() {
+        day = 77;
+        gameT = 12.5f / 24.0f; // 18:30 dusk battle phase
+        story.storyFlags |= (128u | 1u | 2u | 4u | 8u | 16u);
+        story.storyFlags &= ~(32u | 64u);
+        story.rescueStep = 0;
+        story.cine = CinematicKind::None;
+        for (auto& m : story.pool) if (m.active) m.active = false;
+        float qx = ps.x + std::sin(ps.ry) * 14.0f;
+        float qz = ps.z + std::cos(ps.ry) * 14.0f;
+        if (world.H(qx, qz) < 0.8f) { qx = ps.x + 10.0f; qz = ps.z + 10.0f; }
+        story.SpawnMonster(MonsterKind::TheQueen, qx, qz, world, 77, difficulty, true);
+        audio.Play("queen_roar", 1.0f);
+        ui.ShowFeed("Tester: THE QUEEN muncul di hadapanmu!");
+    }
+
+    void TesterKillQueen() {
+        MonsterInst* q = story.FindQueen();
+        if (!q) {
+            day = 77;
+            gameT = 12.5f / 24.0f;
+            float qx = ps.x + std::sin(ps.ry) * 7.5f;
+            float qz = ps.z + std::cos(ps.ry) * 7.5f;
+            q = story.SpawnMonster(MonsterKind::TheQueen, qx, qz, world, 77, difficulty, true);
+        }
+        if (q) {
+            std::string dummy;
+            story.DamageMonster(*q, q->hp + 999.0f, std::sin(ps.ry), std::cos(ps.ry), ps, world, audio, dummy);
+        }
     }
 
     void StartStoryFilm(int mode) {
@@ -1425,6 +1502,7 @@ private:
         homeJumpQueued = false;
         ui.ClearAllTouches();
         boy.ResetAnim();
+        boy.RebuildHeld(inv.HeldId());
         if (m == 1) {
             yaw = 0.0f; pitch = 0.45f;
             ui.screen = RimbaUI::Screen::Playing;
@@ -3665,8 +3743,8 @@ private:
         std::string curH = inv.HeldId();
         Vec3 heldLightPos = (curH == "obor") ? boy.handRWorld.TransformPoint({0, 0.10f, 0.48f})
                                              : boy.handRWorld.TransformPoint({0, -0.04f, 0.24f});
-        float torchFlick = 2.55f + 0.22f * std::sin(simNow * 11.3f) + 0.12f * std::cos(simNow * 19.7f);
-        float heldLightPow = (ps.boatIdx < 0 && !ps.diving && curH == "lentera") ? 2.95f
+        float torchFlick = 2.05f + 0.18f * std::sin(simNow * 11.3f) + 0.10f * std::cos(simNow * 19.7f);
+        float heldLightPow = (ps.boatIdx < 0 && !ps.diving && curH == "lentera") ? 2.40f
                            : (ps.boatIdx < 0 && !ps.diving && curH == "obor") ? torchFlick : 0.0f;
         Vec3 lightRef = Lerp({ps.x, ps.y, ps.z}, camTarget, 0.28f);
         world.FillPointLights(lightRef, ptLights, ptCols, &heldLightPos, heldLightPow,
@@ -3969,11 +4047,11 @@ private:
                     drawObjFast(objMeshes.craftTable, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1}), textures.craftTableTop);
                 } else if (p.id == "obor") {
                     Mat4 TM = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
-                    drawObjFast(objMeshes.torchBody, TM, textures.barkTree, {1,1,1,1}, p.isOut ? Vec3{0,0,0} : Vec3{0.58f, 0.22f, 0.04f});
+                    drawObjFast(objMeshes.torchBody, TM, textures.barkTree, {1,1,1,1}, p.isOut ? Vec3{0,0,0} : Vec3{0.44f, 0.17f, 0.03f});
                 } else if (p.id == "lentera") {
                     glDisable(GL_CULL_FACE);
                     Mat4 LM = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
-                    drawObjFast(objMeshes.lanternMesh, LM, 0, {1,1,1,1}, {0.68f, 0.46f, 0.14f});
+                    drawObjFast(objMeshes.lanternMesh, LM, 0, {1,1,1,1}, {0.48f, 0.32f, 0.10f});
                     glEnable(GL_CULL_FACE);
                 } else if (p.id == "api") {
                     drawObjFast(objMeshes.fireLogs, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1}), textures.barkTree);
@@ -4313,22 +4391,31 @@ private:
         Vec3 camRight = Cross({0, 1, 0}, (camTarget - camPos).Normalized()).Normalized();
         Quat bQuat = Quat::EulerDeg(0, std::atan2(camPos.x - ps.x, camPos.z - ps.z) * kRad2Deg + 180.0f, 0);
 
-        // Additive Warm Ground Glow & Billowing Multi-Layer Flames
+        // Additive Warm Ground Glow & Billowing Multi-Layer Flames (damped per-cluster so stacked lights stay natural)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
         glUseProgram(shaders.unlit.prog);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.fireGlow); shaders.unlit.SetI1("u_tex", 0);
+        std::vector<Vec3> glowCenters;
         for (const auto& p : world.placed) {
             bool isLantern = (p.id == "lentera");
             if (!isLantern && p.isOut) continue;
+            if (p.id != "api" && p.id != "kapal_camp" && p.id != "obor" && !isLantern) continue;
+            Vec3 gp = (p.id == "api" || p.id == "kapal_camp") ? World::FireWorldPos(p) : Vec3{p.x, p.y + 0.04f, p.z};
+            int nearGlow = 0;
+            for (const auto& prev : glowCenters) {
+                if ((gp - prev).LenSq() < 7.84f) ++nearGlow;
+            }
+            float clusterMul = 1.0f / (1.0f + float(nearGlow) * 1.25f);
+            if (clusterMul < 0.16f) continue;
+            glowCenters.push_back(gp);
             if (p.id == "api" || p.id == "kapal_camp") {
-                Vec3 fp = World::FireWorldPos(p);
-                float glowA = (0.28f + 0.62f * (1.0f - weather.dayLight)) * Clamp01(p.fuel * 3.0f);
-                shaders.unlit.SetM4("u_mvp", vp * Mat4::Translate(fp));
+                float glowA = (0.20f + 0.44f * (1.0f - weather.dayLight)) * Clamp01(p.fuel * 3.0f) * clusterMul;
+                shaders.unlit.SetM4("u_mvp", vp * Mat4::Translate(gp));
                 shaders.unlit.SetV4("u_tint", {1, 0.65f, 0.28f, glowA});
                 objMeshes.fireGlowDisc.Draw();
-            } else if (p.id == "obor" || isLantern) {
-                float glowA = (0.22f + 0.55f * (1.0f - weather.dayLight)) * (isLantern ? 1.0f : 0.85f);
-                shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS({p.x, p.y + 0.04f, p.z}, Quat::Identity(), {0.55f, 1.0f, 0.55f}));
+            } else {
+                float glowA = (0.14f + 0.34f * (1.0f - weather.dayLight)) * (isLantern ? 1.0f : 0.85f) * clusterMul;
+                shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS(gp, Quat::Identity(), {0.55f, 1.0f, 0.55f}));
                 shaders.unlit.SetV4("u_tint", isLantern ? Vec4{1.0f, 0.80f, 0.36f, glowA} : Vec4{1.0f, 0.66f, 0.26f, glowA});
                 objMeshes.fireGlowDisc.Draw();
             }

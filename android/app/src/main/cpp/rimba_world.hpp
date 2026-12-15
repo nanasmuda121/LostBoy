@@ -1120,12 +1120,23 @@ public:
             float d2 = (lp.x - refPos.x)*(lp.x - refPos.x) + (lp.z - refPos.z)*(lp.z - refPos.z);
             if (d2 > 3600.0f) continue; // Keep placed lights active up to 60m away across the island/water!
             bool isFire = (p.id == "api" || p.id == "kapal_camp");
-            float I = isLantern ? 2.95f : (isFire ? 3.35f * (0.45f + 0.55f * p.fuel) : 2.55f);
+            float I = isLantern ? 2.45f : (isFire ? 2.70f * (0.45f + 0.55f * p.fuel) : 2.15f);
             Vec3 col = isFire ? Vec3{1.0f, 0.58f, 0.20f} : (isLantern ? Vec3{1.0f, 0.82f, 0.40f} : Vec3{1.0f, 0.72f, 0.32f});
             cands.push_back({d2, {lp.x, lp.y + (isFire ? 0.95f : isLantern ? 0.38f : 1.48f), lp.z, I}, col});
         }
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
-        for (int i = 0; i < 12 && i < int(cands.size()); ++i) { outPts[i] = cands[i].pt; outCols[i] = cands[i].col; }
+        int nOut = std::min(12, int(cands.size()));
+        for (int i = 0; i < nOut; ++i) {
+            // Damp overlapping clustered torches/lanterns so closely stacked lights pool warmly without stacking linearly
+            int nearCnt = 0;
+            for (int j = 0; j < i; ++j) {
+                Vec3 d = Vec3{cands[i].pt.x - outPts[j].x, cands[i].pt.y - outPts[j].y, cands[i].pt.z - outPts[j].z};
+                if (d.LenSq() < 6.76f) ++nearCnt;
+            }
+            outPts[i] = cands[i].pt;
+            if (nearCnt > 0) outPts[i].w *= 1.0f / (1.0f + float(nearCnt) * 0.72f);
+            outCols[i] = cands[i].col;
+        }
     }
 
 private:

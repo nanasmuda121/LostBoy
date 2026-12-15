@@ -298,18 +298,23 @@ void main() {
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 lit = baseCol * (u_ambCol * 0.72 + hemi * 0.45 + u_sunCol * ndl * sh * 1.15);
 
+    vec3 ptSum = vec3(0.0);
     for (int i = 0; i < 12; ++i) {
         if (u_pts[i].w > 0.01) {
             vec3 toL = u_pts[i].xyz - v_wp;
-            float d2 = dot(toL, toL) + 0.25;
+            float d2 = dot(toL, toL) + 0.70;
             if (d2 < 324.0) {
                 float d = sqrt(d2);
-                lit += baseCol * u_ptCols[i] * max(0.24, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.08 * d + 0.045 * d2));
+                ptSum += u_ptCols[i] * max(0.18, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.09 * d + 0.048 * d2));
             }
         }
     }
+    float pPeak = max(ptSum.r, max(ptSum.g, ptSum.b));
+    if (pPeak > 0.45) ptSum *= 1.0 / (1.0 + (pPeak - 0.45) * 0.78);
+    lit += baseCol * ptSum;
 
-    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : lit;
+    vec3 softLow = lit / (vec3(1.0) + max(lit - 0.75, vec3(0.0)) * 0.85);
+    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : softLow;
     float fogF = smoothstep(u_fogNear, max(u_fogNear + 1.0, u_fogFar), v_dist);
     vec3 fogC = (u_aces > 0.5) ? ToneACES(u_fogCol) : u_fogCol;
     fragColor = vec4(mix(outCol, fogC, fogF), 1.0);
@@ -407,18 +412,23 @@ void main() {
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.42 + u_sunCol * ndl * sh * 1.15) + u_emissive;
 
+    vec3 ptSum = vec3(0.0);
     for (int i = 0; i < 12; ++i) {
         if (u_pts[i].w > 0.01) {
             vec3 toL = u_pts[i].xyz - v_wp;
-            float d2 = dot(toL, toL) + 0.25;
+            float d2 = dot(toL, toL) + 0.70;
             if (d2 < 324.0) {
                 float d = sqrt(d2);
-                lit += base.rgb * u_ptCols[i] * max(0.24, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.08 * d + 0.045 * d2));
+                ptSum += u_ptCols[i] * max(0.18, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.09 * d + 0.048 * d2));
             }
         }
     }
+    float pPeak = max(ptSum.r, max(ptSum.g, ptSum.b));
+    if (pPeak > 0.45) ptSum *= 1.0 / (1.0 + (pPeak - 0.45) * 0.78);
+    lit += base.rgb * ptSum;
 
-    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : lit;
+    vec3 softLow = lit / (vec3(1.0) + max(lit - 0.75, vec3(0.0)) * 0.85);
+    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : softLow;
     float fogF = smoothstep(u_fogNear, max(u_fogNear + 1.0, u_fogFar), v_dist);
     vec3 fogC = (u_aces > 0.5) ? ToneACES(u_fogCol) : u_fogCol;
     fragColor = vec4(mix(outCol, fogC, fogF), base.a);
@@ -529,18 +539,23 @@ void main() {
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.42 + u_sunCol * ndl * sh * 1.15) + u_emissive;
 
+    vec3 ptSum = vec3(0.0);
     for (int i = 0; i < 12; ++i) {
         if (u_pts[i].w > 0.01) {
             vec3 toL = u_pts[i].xyz - v_wp;
-            float d2 = dot(toL, toL) + 0.25;
+            float d2 = dot(toL, toL) + 0.70;
             if (d2 < 324.0) {
                 float d = sqrt(d2);
-                lit += base.rgb * u_ptCols[i] * max(0.24, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.08 * d + 0.045 * d2));
+                ptSum += u_ptCols[i] * max(0.18, dot(n, toL / d)) * (u_pts[i].w / (1.0 + 0.09 * d + 0.048 * d2));
             }
         }
     }
+    float pPeak = max(ptSum.r, max(ptSum.g, ptSum.b));
+    if (pPeak > 0.45) ptSum *= 1.0 / (1.0 + (pPeak - 0.45) * 0.78);
+    lit += base.rgb * ptSum;
 
-    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : lit;
+    vec3 softLow = lit / (vec3(1.0) + max(lit - 0.75, vec3(0.0)) * 0.85);
+    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : softLow;
     float fogF = smoothstep(u_fogNear, max(u_fogNear + 1.0, u_fogFar), v_dist);
     vec3 fogC = (u_aces > 0.5) ? ToneACES(u_fogCol) : u_fogCol;
     fragColor = vec4(mix(outCol, fogC, fogF), 1.0);
@@ -651,19 +666,24 @@ void main() {
     vec3 hemi = mix(u_hemiGnd, u_hemiSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 lit = base.rgb * (u_ambCol * 0.72 + hemi * 0.45 + u_sunCol * ndl * fsh * 1.15) * (1.0 + v_shimmer);
 
+    vec3 ptSum = vec3(0.0);
     for (int i = 0; i < 12; ++i) {
         if (u_pts[i].w > 0.01) {
             vec3 toL = u_pts[i].xyz - v_wp;
-            float d2 = dot(toL, toL) + 0.25;
+            float d2 = dot(toL, toL) + 0.70;
             if (d2 < 324.0) {
                 float d = sqrt(d2);
-                float leafLit = max(0.38, dot(n, toL / d) * 0.55 + 0.45);
-                lit += base.rgb * u_ptCols[i] * leafLit * (u_pts[i].w / (1.0 + 0.08 * d + 0.045 * d2));
+                float leafLit = max(0.30, dot(n, toL / d) * 0.55 + 0.45);
+                ptSum += u_ptCols[i] * leafLit * (u_pts[i].w / (1.0 + 0.09 * d + 0.048 * d2));
             }
         }
     }
+    float pPeak = max(ptSum.r, max(ptSum.g, ptSum.b));
+    if (pPeak > 0.45) ptSum *= 1.0 / (1.0 + (pPeak - 0.45) * 0.78);
+    lit += base.rgb * ptSum;
 
-    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : lit;
+    vec3 softLow = lit / (vec3(1.0) + max(lit - 0.75, vec3(0.0)) * 0.85);
+    vec3 outCol = (u_aces > 0.5) ? ToneACES(lit) : softLow;
     float fogF = smoothstep(u_fogNear, max(u_fogNear + 1.0, u_fogFar), v_dist);
     vec3 fogC = (u_aces > 0.5) ? ToneACES(u_fogCol) : u_fogCol;
     fragColor = vec4(mix(outCol, fogC, fogF), 1.0);
