@@ -479,7 +479,7 @@ struct StorySystem {
                 m.moveSpeed = 2.75f; m.detectRange = 26.0f; m.atkRange = 2.65f; m.damage = int(20 * sc);
                 break;
             case MonsterKind::TheQueen:
-                m.hp = m.maxHp = 180.0f + float(diff) * 50.0f; m.radius = 1.45f; m.height = 4.40f; m.visualScale = 1.16f;
+                m.hp = m.maxHp = 680.0f + float(diff) * 220.0f; m.radius = 1.45f; m.height = 4.40f; m.visualScale = 1.16f;
                 m.moveSpeed = 3.15f; m.detectRange = 95.0f; m.atkRange = 3.60f; m.damage = 22 + diff * 6;
                 break;
             default: break;

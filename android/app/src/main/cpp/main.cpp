@@ -9,6 +9,7 @@
 #ifndef GL_TEXTURE_EXTERNAL_OES
 #define GL_TEXTURE_EXTERNAL_OES 0x8D65
 #endif
+#include <zlib.h>
 
 #include "rimba_math.hpp"
 #include "rimba_data.hpp"
@@ -894,95 +895,85 @@ private:
         }
     }
 
-    void LoadQuaterniusClips() {
-        if (!app || !app->activity || !app->activity->assetManager) return;
-        AAsset* a = AAssetManager_open(app->activity->assetManager, "QuaterniusUAL.bin", AASSET_MODE_BUFFER);
-        if (!a) return;
+    static bool ReadAssetData(AAssetManager* mgr, const char* name, std::vector<uint8_t>& out) {
+        out.clear();
+        if (!mgr || !name) return false;
+        AAsset* a = AAssetManager_open(mgr, name, AASSET_MODE_BUFFER);
+        if (!a) return false;
         off_t sz = AAsset_getLength(a);
-        if (sz > 0) {
-            std::vector<uint8_t> buf(static_cast<size_t>(sz));
-            AAsset_read(a, buf.data(), buf.size());
-            boy.hasAnim = boy.bank.LoadFromMemory(buf.data(), buf.size());
+        if (sz <= 0) { AAsset_close(a); return false; }
+        std::vector<uint8_t> raw(static_cast<size_t>(sz));
+        size_t got = 0;
+        while (got < raw.size()) {
+            int n = AAsset_read(a, raw.data() + got, raw.size() - got);
+            if (n <= 0) break;
+            got += size_t(n);
         }
         AAsset_close(a);
+        if (got != raw.size()) return false;
+        if (raw.size() >= 8 && std::memcmp(raw.data(), "ZLBP", 4) == 0) {
+            uint32_t origSz = 0;
+            std::memcpy(&origSz, raw.data() + 4, 4);
+            if (origSz == 0 || origSz > (128u << 20)) return false;
+            out.resize(origSz);
+            uLongf dstLen = origSz;
+            if (uncompress(out.data(), &dstLen, raw.data() + 8, static_cast<uLong>(raw.size() - 8)) != Z_OK || dstLen != origSz) {
+                out.clear();
+                return false;
+            }
+            return true;
+        }
+        out = std::move(raw);
+        return true;
+    }
+
+    void LoadQuaterniusClips() {
+        std::vector<uint8_t> buf;
+        if (app && app->activity && ReadAssetData(app->activity->assetManager, "QuaterniusUAL.bin", buf)) {
+            boy.hasAnim = boy.bank.LoadFromMemory(buf.data(), buf.size());
+        }
     }
 
     void LoadCustomModelsAsset() {
-        if (!app || !app->activity || !app->activity->assetManager) return;
-        AAsset* a = AAssetManager_open(app->activity->assetManager, "CustomModels.bin", AASSET_MODE_BUFFER);
-        if (!a) return;
-        off_t sz = AAsset_getLength(a);
-        if (sz > 0) {
-            std::vector<uint8_t> buf(static_cast<size_t>(sz));
-            AAsset_read(a, buf.data(), buf.size());
+        std::vector<uint8_t> buf;
+        if (app && app->activity && ReadAssetData(app->activity->assetManager, "CustomModels.bin", buf)) {
             entities.LoadCustomModels(buf.data(), buf.size());
         }
-        AAsset_close(a);
     }
 
     void LoadPlayerModelsAsset() {
-        if (!app || !app->activity || !app->activity->assetManager) return;
-        AAsset* a = AAssetManager_open(app->activity->assetManager, "PlayerModels.bin", AASSET_MODE_BUFFER);
-        if (!a) return;
-        off_t sz = AAsset_getLength(a);
-        if (sz > 0) {
-            std::vector<uint8_t> buf(static_cast<size_t>(sz));
-            AAsset_read(a, buf.data(), buf.size());
+        std::vector<uint8_t> buf;
+        if (app && app->activity && ReadAssetData(app->activity->assetManager, "PlayerModels.bin", buf)) {
             boy.LoadPlayerModels(buf.data(), buf.size());
         }
-        AAsset_close(a);
     }
 
     void LoadGameAudioAsset() {
-        if (!app || !app->activity || !app->activity->assetManager) return;
-        AAsset* a = AAssetManager_open(app->activity->assetManager, "GameAudio.bin", AASSET_MODE_BUFFER);
-        if (!a) return;
-        off_t sz = AAsset_getLength(a);
-        if (sz > 0) {
-            std::vector<uint8_t> buf(static_cast<size_t>(sz));
-            AAsset_read(a, buf.data(), buf.size());
+        std::vector<uint8_t> buf;
+        if (app && app->activity && ReadAssetData(app->activity->assetManager, "GameAudio.bin", buf)) {
             audio.LoadPack(buf.data(), buf.size());
         }
-        AAsset_close(a);
     }
 
     void LoadUIIconsAsset() {
-        if (!app || !app->activity || !app->activity->assetManager) return;
-        AAsset* a = AAssetManager_open(app->activity->assetManager, "UIIcons.bin", AASSET_MODE_BUFFER);
-        if (!a) return;
-        off_t sz = AAsset_getLength(a);
-        if (sz > 0) {
-            std::vector<uint8_t> buf(static_cast<size_t>(sz));
-            AAsset_read(a, buf.data(), buf.size());
+        std::vector<uint8_t> buf;
+        if (app && app->activity && ReadAssetData(app->activity->assetManager, "UIIcons.bin", buf)) {
             textures.LoadUIIcons(buf.data(), buf.size());
         }
-        AAsset_close(a);
     }
 
     void LoadUserModelsAsset() {
-        if (!app || !app->activity || !app->activity->assetManager) return;
-        AAsset* a = AAssetManager_open(app->activity->assetManager, "UserModels.bin", AASSET_MODE_BUFFER);
-        if (!a) return;
-        off_t sz = AAsset_getLength(a);
-        if (sz > 0) {
-            std::vector<uint8_t> buf(static_cast<size_t>(sz));
-            AAsset_read(a, buf.data(), buf.size());
+        std::vector<uint8_t> buf;
+        if (app && app->activity && ReadAssetData(app->activity->assetManager, "UserModels.bin", buf)) {
             userModels.LoadFromMemory(buf.data(), buf.size());
         }
-        AAsset_close(a);
     }
 
     void LoadMonsterModelsAsset() {
-        if (!app || !app->activity || !app->activity->assetManager) return;
-        AAsset* a = AAssetManager_open(app->activity->assetManager, "MonsterModels.bin", AASSET_MODE_BUFFER);
-        if (!a) return;
-        off_t sz = AAsset_getLength(a);
-        if (sz > 0) {
-            std::vector<uint8_t> buf(static_cast<size_t>(sz));
-            AAsset_read(a, buf.data(), buf.size());
+        std::vector<uint8_t> buf;
+        if (app && app->activity && ReadAssetData(app->activity->assetManager, "MonsterModels.bin", buf)) {
             monsterBank.LoadFromMemory(buf.data(), buf.size());
         }
-        AAsset_close(a);
     }
 
     void BuildShadowFBO(int res = 1024) {

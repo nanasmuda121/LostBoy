@@ -27,6 +27,7 @@ target_link_libraries(main PRIVATE
     EGL
     GLESv3
     OpenSLES
+    z
     m
 )
 
