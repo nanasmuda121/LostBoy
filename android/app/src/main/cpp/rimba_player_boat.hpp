@@ -94,6 +94,160 @@ public:
     }
 
     float swingT = 0, hitT = 0, jumpT = 0, sitEnterT = 0, sitExitT = 0, ld = 0;
+    void BuildHandChains(Mat4* lb, const Vec3* pv) const {
+        auto boneMat = [](const Vec3& locPos, const Quat& locRot) { return Mat4::TRS(locPos, locRot, {1,1,1}); };
+        auto buildHandChain = [&](int foreB, int baseB) {
+            const int H = baseB, T1 = baseB+1, T2 = baseB+2, I1 = baseB+3, I2 = baseB+4;
+            const int M1 = baseB+5, M2 = baseB+6, R1 = baseB+7, R2 = baseB+8, P1 = baseB+9, P2 = baseB+10;
+            lb[H]  = lb[foreB] * boneMat(pv[H]  - pv[foreB], fingerRot[H  - B_COUNT]);
+            lb[T1] = lb[H]     * boneMat(pv[T1] - pv[H],     fingerRot[T1 - B_COUNT]);
+            lb[T2] = lb[T1]    * boneMat(pv[T2] - pv[T1],    fingerRot[T2 - B_COUNT]);
+            lb[I1] = lb[H]     * boneMat(pv[I1] - pv[H],     fingerRot[I1 - B_COUNT]);
+            lb[I2] = lb[I1]    * boneMat(pv[I2] - pv[I1],    fingerRot[I2 - B_COUNT]);
+            lb[M1] = lb[H]     * boneMat(pv[M1] - pv[H],     fingerRot[M1 - B_COUNT]);
+            lb[M2] = lb[M1]    * boneMat(pv[M2] - pv[M1],    fingerRot[M2 - B_COUNT]);
+            lb[R1] = lb[H]     * boneMat(pv[R1] - pv[H],     fingerRot[R1 - B_COUNT]);
+            lb[R2] = lb[R1]    * boneMat(pv[R2] - pv[R1],    fingerRot[R2 - B_COUNT]);
+            lb[P1] = lb[H]     * boneMat(pv[P1] - pv[H],     fingerRot[P1 - B_COUNT]);
+            lb[P2] = lb[P1]    * boneMat(pv[P2] - pv[P1],    fingerRot[P2 - B_COUNT]);
+        };
+        buildHandChain(B_FORE_L, PB_HAND_L);
+        buildHandChain(B_FORE_R, PB_HAND_R);
+    }
+
+    void ApplyRagdollPose(const Vec3* p, float absorbScale, const Vec3& portalCtr, float now) {
+        const int gIdx = 0;
+        if (!playerModels[gIdx].valid) return;
+        const SkinnedPlayerModel& pm = playerModels[gIdx];
+        const Vec3* pv = pm.pivs;
+
+        rootWorld = (absorbScale < 0.999f)
+            ? (Mat4::TRS(portalCtr, Quat::Identity(), {absorbScale, absorbScale, absorbScale}) * Mat4::Translate(-portalCtr))
+            : Mat4::Identity();
+
+        Quat qHips  = Quat::FromAxes(p[10] - p[7], {0, 1, 0}, Cross(p[10] - p[7], p[1] - p[0]));
+        Quat qSpine = Quat::FromAxes(p[5]  - p[3], {0, 1, 0}, Cross(p[5]  - p[3], p[2] - p[1]));
+
+        Mat4 lb[PB_COUNT];
+        for (int b = 0; b < PB_COUNT; ++b) lb[b] = Mat4::Identity();
+
+        lb[B_HIPS]  = Mat4::TRS(p[0], qHips,  {1, 1, 1});
+        lb[B_SPINE] = Mat4::TRS(p[1], qSpine, {1, 1, 1});
+        lb[B_HEAD]  = Mat4::TRS(p[2], Quat::FromTo(qSpine.Rotate({0, 1, 0}), p[13] - p[2]) * qSpine, {1, 1, 1});
+
+        Quat qArmL  = Quat::FromTo(qSpine.Rotate(pv[B_FORE_L] - pv[B_ARM_L]), p[4] - p[3]) * qSpine;
+        lb[B_ARM_L] = Mat4::TRS(p[3], qArmL, {1, 1, 1});
+        Quat qForeL = Quat::FromTo(qArmL.Rotate(pm.handL - pv[B_FORE_L]), p[14] - p[4]) * qArmL;
+        lb[B_FORE_L]= Mat4::TRS(p[4], qForeL, {1, 1, 1});
+
+        Quat qArmR  = Quat::FromTo(qSpine.Rotate(pv[B_FORE_R] - pv[B_ARM_R]), p[6] - p[5]) * qSpine;
+        lb[B_ARM_R] = Mat4::TRS(p[5], qArmR, {1, 1, 1});
+        Quat qForeR = Quat::FromTo(qArmR.Rotate(pm.handR - pv[B_FORE_R]), p[15] - p[6]) * qArmR;
+        lb[B_FORE_R]= Mat4::TRS(p[6], qForeR, {1, 1, 1});
+
+        Quat qLegL  = Quat::FromTo(qHips.Rotate(pv[B_KNEE_L] - pv[B_LEG_L]), p[8] - p[7]) * qHips;
+        lb[B_LEG_L] = Mat4::TRS(p[7], qLegL, {1, 1, 1});
+        Quat qKneeL = Quat::FromTo(qLegL.Rotate(pv[B_FOOT_L] - pv[B_KNEE_L]), p[9] - p[8]) * qLegL;
+        lb[B_KNEE_L]= Mat4::TRS(p[8], qKneeL, {1, 1, 1});
+        lb[B_FOOT_L]= Mat4::TRS(p[9], qKneeL, {1, 1, 1});
+
+        Quat qLegR  = Quat::FromTo(qHips.Rotate(pv[B_KNEE_R] - pv[B_LEG_R]), p[11] - p[10]) * qHips;
+        lb[B_LEG_R] = Mat4::TRS(p[10], qLegR, {1, 1, 1});
+        Quat qKneeR = Quat::FromTo(qLegR.Rotate(pv[B_FOOT_R] - pv[B_KNEE_R]), p[12] - p[11]) * qLegR;
+        lb[B_KNEE_R]= Mat4::TRS(p[11], qKneeR, {1, 1, 1});
+        lb[B_FOOT_R]= Mat4::TRS(p[12], qKneeR, {1, 1, 1});
+
+        // Dynamic splayed ragdoll fingers in air!
+        float wiggle = std::sin(now * 9.0f) * 8.0f;
+        for (int sdi = 0; sdi < 2; ++sdi) {
+            float sd = (sdi == 0) ? -1.0f : 1.0f;
+            int bb = (sdi == 0) ? PB_HAND_L : PB_HAND_R;
+            fingerRot[bb - B_COUNT + 0] = Quat::EulerDeg(4.0f, 0.0f, -sd * 6.0f);
+            fingerRot[bb - B_COUNT + 1] = Quat::AxisAngle(Vec3{0.35f, -0.85f * sd, 0.0f}, (28.0f + wiggle) * kDeg2Rad);
+            fingerRot[bb - B_COUNT + 2] = Quat::AxisAngle(Vec3{0.15f, -0.95f * sd, 0.0f}, (26.0f + wiggle) * kDeg2Rad);
+            for (int f = 0; f < 4; ++f) {
+                fingerRot[bb - B_COUNT + 3 + f * 2] = Quat::AxisAngle({0, 0, 1}, -sd * (34.0f + f * 6.0f + wiggle) * kDeg2Rad);
+                fingerRot[bb - B_COUNT + 4 + f * 2] = Quat::AxisAngle({0, 0, 1}, -sd * (40.0f + f * 6.0f) * kDeg2Rad);
+            }
+        }
+        BuildHandChains(lb, pv);
+
+        for (int b = 0; b < PB_COUNT; ++b) {
+            boneWorld[b] = rootWorld * lb[b];
+            skinMats[b]  = lb[b] * Mat4::Translate(-pv[b]);
+            fpsSkinMats[b] = skinMats[b];
+        }
+        handLWorld = boneWorld[PB_HAND_L] * Mat4::Translate(pm.handL - pv[PB_HAND_L]);
+        handRWorld = boneWorld[PB_HAND_R] * Mat4::Translate(pm.handR - pv[PB_HAND_R]);
+    }
+
+    void RebuildBoneMatrices(const PlayerState& s, const World* world, float now) {
+        float bPitch = 0, bRoll = 0, bY = s.y;
+        if (world && s.boatIdx >= 0 && s.boatIdx < int(world->placed.size())) {
+            const auto& bp = world->placed[s.boatIdx];
+            bPitch = bp.bs.pitch * kRad2Deg;
+            bRoll = bp.bs.roll * kRad2Deg;
+            bY = bp.y;
+        }
+        if (s.boatIdx >= 0) {
+            float seatZ = -1.03f;
+            if (world && s.boatIdx < int(world->placed.size()) && world->placed[s.boatIdx].id == "kapal_camp") seatZ = 1.50f;
+            rootWorld = Mat4::TRS({s.x, bY, s.z}, Quat::EulerDeg(bPitch, s.ry * kRad2Deg, bRoll), {1,1,1})
+                      * Mat4::Translate({0.0f, 0.74f, seatZ});
+        } else {
+            float py = s.y + (s.sw ? std::sin(now * 2.38f) * 0.05f * (1.0f - 0.5f * s.sa) : 0.0f);
+            rootWorld = Mat4::TRS({s.x, py, s.z}, Quat::EulerDeg(0, s.ry * kRad2Deg, 0), {1,1,1});
+        }
+
+        auto boneMat = [](const Vec3& locPos, const Quat& locRot) { return Mat4::TRS(locPos, locRot, {1,1,1}); };
+        int gIdx = 0;
+        if (playerModels[gIdx].valid) {
+            const SkinnedPlayerModel& pm = playerModels[gIdx];
+            const Vec3* pv = pm.pivs;
+            Vec3 hipDelta = (curPose.hipsPos - Vec3{0, 0.95f, 0}) * (pv[B_HIPS].y / 0.95f);
+            Mat4 lb[PB_COUNT];
+            lb[B_HIPS]   = boneMat(pv[B_HIPS] + hipDelta, curPose.rot[B_HIPS]);
+            lb[B_SPINE]  = lb[B_HIPS]   * boneMat(pv[B_SPINE]  - pv[B_HIPS],  curPose.rot[B_SPINE]);
+            lb[B_HEAD]   = lb[B_SPINE]  * boneMat(pv[B_HEAD]   - pv[B_SPINE], curPose.rot[B_HEAD]);
+            lb[B_ARM_L]  = lb[B_SPINE]  * boneMat(pv[B_ARM_L]  - pv[B_SPINE], curPose.rot[B_ARM_L]);
+            lb[B_FORE_L] = lb[B_ARM_L]  * boneMat(pv[B_FORE_L] - pv[B_ARM_L], curPose.rot[B_FORE_L]);
+            lb[B_ARM_R]  = lb[B_SPINE]  * boneMat(pv[B_ARM_R]  - pv[B_SPINE], curPose.rot[B_ARM_R]);
+            lb[B_FORE_R] = lb[B_ARM_R]  * boneMat(pv[B_FORE_R] - pv[B_ARM_R], curPose.rot[B_FORE_R]);
+            lb[B_LEG_L]  = lb[B_HIPS]   * boneMat(pv[B_LEG_L]  - pv[B_HIPS],  curPose.rot[B_LEG_L]);
+            lb[B_KNEE_L] = lb[B_LEG_L]  * boneMat(pv[B_KNEE_L] - pv[B_LEG_L], curPose.rot[B_KNEE_L]);
+            lb[B_FOOT_L] = lb[B_KNEE_L] * boneMat(pv[B_FOOT_L] - pv[B_KNEE_L],curPose.rot[B_FOOT_L]);
+            lb[B_LEG_R]  = lb[B_HIPS]   * boneMat(pv[B_LEG_R]  - pv[B_HIPS],  curPose.rot[B_LEG_R]);
+            lb[B_KNEE_R] = lb[B_LEG_R]  * boneMat(pv[B_KNEE_R] - pv[B_LEG_R], curPose.rot[B_KNEE_R]);
+            lb[B_FOOT_R] = lb[B_KNEE_R] * boneMat(pv[B_FOOT_R] - pv[B_KNEE_R],curPose.rot[B_FOOT_R]);
+            BuildHandChains(lb, pv);
+
+            for (int b = 0; b < PB_COUNT; ++b) {
+                boneWorld[b] = rootWorld * lb[b];
+                skinMats[b]  = lb[b] * Mat4::Translate(-pv[b]);
+                fpsSkinMats[b] = skinMats[b];
+            }
+            fpsSkinMats[B_HEAD] = lb[B_SPINE] * Mat4::Translate({0.0f, -0.22f, -0.14f}) * Mat4::Scale({0.001f, 0.001f, 0.001f}) * Mat4::Translate(-pv[B_HEAD]);
+            handLWorld = boneWorld[PB_HAND_L] * Mat4::Translate(pm.handL - pv[PB_HAND_L]);
+            handRWorld = boneWorld[PB_HAND_R] * Mat4::Translate(pm.handR - pv[PB_HAND_R]);
+        } else {
+            boneWorld[B_HIPS]   = rootWorld * boneMat(curPose.hipsPos, curPose.rot[B_HIPS]);
+            boneWorld[B_SPINE]  = boneWorld[B_HIPS] * boneMat({0, 0.06f, 0}, curPose.rot[B_SPINE]);
+            boneWorld[B_HEAD]   = boneWorld[B_SPINE] * boneMat({0, 0.64f, 0}, curPose.rot[B_HEAD]);
+            boneWorld[B_ARM_L]  = boneWorld[B_SPINE] * boneMat({-0.26f, 0.56f, 0}, curPose.rot[B_ARM_L]);
+            boneWorld[B_FORE_L] = boneWorld[B_ARM_L] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_L]);
+            handLWorld          = boneWorld[B_FORE_L] * Mat4::Translate({0, -0.28f, 0});
+            boneWorld[B_ARM_R]  = boneWorld[B_SPINE] * boneMat({ 0.26f, 0.56f, 0}, curPose.rot[B_ARM_R]);
+            boneWorld[B_FORE_R] = boneWorld[B_ARM_R] * boneMat({0, -0.30f, 0}, curPose.rot[B_FORE_R]);
+            handRWorld          = boneWorld[B_FORE_R] * Mat4::Translate({0, -0.28f, 0});
+            boneWorld[B_LEG_L]  = boneWorld[B_HIPS] * boneMat({-0.11f, 0, 0}, curPose.rot[B_LEG_L]);
+            boneWorld[B_KNEE_L] = boneWorld[B_LEG_L] * boneMat({0, -0.46f, 0}, curPose.rot[B_KNEE_L]);
+            boneWorld[B_FOOT_L] = boneWorld[B_KNEE_L] * boneMat({0, -0.43f, 0}, curPose.rot[B_FOOT_L]);
+            boneWorld[B_LEG_R]  = boneWorld[B_HIPS] * boneMat({ 0.11f, 0, 0}, curPose.rot[B_LEG_R]);
+            boneWorld[B_KNEE_R] = boneWorld[B_LEG_R] * boneMat({0, -0.46f, 0}, curPose.rot[B_KNEE_R]);
+            boneWorld[B_FOOT_R] = boneWorld[B_KNEE_R] * boneMat({0, -0.43f, 0}, curPose.rot[B_FOOT_R]);
+        }
+    }
+
     float bowAimBlend = 0.0f, bowPullSmooth = 0.0f, bowReleaseT = 0.0f;
     float upperBlend = 0.0f, smoothVel = 0.0f, walkPhase = 0.0f, heldCarryBlend = 0.0f, prevRy = 0.0f, leanRoll = 0.0f;
     int prevGait = 0;
@@ -897,6 +1051,7 @@ public:
             lb[B_LEG_R]  = lb[B_HIPS]   * boneMat(pv[B_LEG_R]  - pv[B_HIPS],  curPose.rot[B_LEG_R]);
             lb[B_KNEE_R] = lb[B_LEG_R]  * boneMat(pv[B_KNEE_R] - pv[B_LEG_R], curPose.rot[B_KNEE_R]);
             lb[B_FOOT_R] = lb[B_KNEE_R] * boneMat(pv[B_FOOT_R] - pv[B_KNEE_R],curPose.rot[B_FOOT_R]);
+            // Note: BuildHandChains is invoked right after updating fingerRot below!
 
             // Natural anatomical Left & Right Hand + 10-Finger Posing (never stiff straight fingers!)
             {
@@ -986,23 +1141,7 @@ public:
                 applyHandSide(PB_HAND_R,  1.0f, tR);
             }
 
-            auto buildHandChain = [&](int foreB, int baseB) {
-                const int H = baseB, T1 = baseB+1, T2 = baseB+2, I1 = baseB+3, I2 = baseB+4;
-                const int M1 = baseB+5, M2 = baseB+6, R1 = baseB+7, R2 = baseB+8, P1 = baseB+9, P2 = baseB+10;
-                lb[H]  = lb[foreB] * boneMat(pv[H]  - pv[foreB], fingerRot[H  - B_COUNT]);
-                lb[T1] = lb[H]     * boneMat(pv[T1] - pv[H],     fingerRot[T1 - B_COUNT]);
-                lb[T2] = lb[T1]    * boneMat(pv[T2] - pv[T1],    fingerRot[T2 - B_COUNT]);
-                lb[I1] = lb[H]     * boneMat(pv[I1] - pv[H],     fingerRot[I1 - B_COUNT]);
-                lb[I2] = lb[I1]    * boneMat(pv[I2] - pv[I1],    fingerRot[I2 - B_COUNT]);
-                lb[M1] = lb[H]     * boneMat(pv[M1] - pv[H],     fingerRot[M1 - B_COUNT]);
-                lb[M2] = lb[M1]    * boneMat(pv[M2] - pv[M1],    fingerRot[M2 - B_COUNT]);
-                lb[R1] = lb[H]     * boneMat(pv[R1] - pv[H],     fingerRot[R1 - B_COUNT]);
-                lb[R2] = lb[R1]    * boneMat(pv[R2] - pv[R1],    fingerRot[R2 - B_COUNT]);
-                lb[P1] = lb[H]     * boneMat(pv[P1] - pv[H],     fingerRot[P1 - B_COUNT]);
-                lb[P2] = lb[P1]    * boneMat(pv[P2] - pv[P1],    fingerRot[P2 - B_COUNT]);
-            };
-            buildHandChain(B_FORE_L, PB_HAND_L);
-            buildHandChain(B_FORE_R, PB_HAND_R);
+            BuildHandChains(lb, pv);
 
             for (int b = 0; b < PB_COUNT; ++b) {
                 boneWorld[b] = rootWorld * lb[b];

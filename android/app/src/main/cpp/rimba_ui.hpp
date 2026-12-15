@@ -188,6 +188,7 @@ public:
     bool nwDC = true, nwWC = true;
     bool storyGuideOpen = false;
     bool filmActive = false;
+    bool filmHouseExplore = false;
     std::string filmTitle, filmSub;
 
     // Bag / Minecraft Craft / Creative Catalog / Contextual Interact state
@@ -300,9 +301,62 @@ public:
         actBtnOff = jmpBtnOff = {0, 0};
     }
 
+    void DrawGenshinAnalog(const ShaderBank& sh, const TextureBank& tx, const SettingsData& S, bool hudPreview = false) const {
+        Vec2 jc = (joyActive && !hudPreview) ? joyAnchor : JoyCenter(S);
+        float jRad = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
+        DrawRect(sh, tx.genshinCircle, jc.x - jRad, jc.y - jRad, jRad * 2, jRad * 2, {1, 1, 1, joyActive ? 0.85f : 0.48f});
+        float kRad = jRad * 0.42f;
+        DrawRect(sh, tx.circle, jc.x + joyX * jRad * 0.5f - kRad * 0.85f, jc.y + joyY * jRad * 0.5f - kRad * 0.85f,
+                 kRad * 1.7f, kRad * 1.7f, {0.92f, 0.82f, 0.56f, 0.36f});
+        DrawRect(sh, tx.genshinCircle, jc.x + joyX * jRad * 0.5f - kRad, jc.y + joyY * jRad * 0.5f - kRad, kRad * 2, kRad * 2, {1, 1, 1, 0.96f});
+    }
+
+    bool HandleExploreHudDown(int pid, float x, float y, const SettingsData& S) {
+        for (int i = int(hitboxes.size()) - 1; i >= 0; --i) {
+            const auto& h = hitboxes[i];
+            if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
+                if (audioPtr) audioPtr->Play("ui");
+                btnFlashX = h.x; btnFlashY = h.y; btnFlashT = 0.20f;
+                auto fn = h.onClick;
+                if (fn) fn();
+                return true;
+            }
+        }
+        Vec2 ac = ActCenter(S);
+        if (std::hypot(x - ac.x, y - ac.y) < 48.0f * HudSc(S, HW_ACT)) {
+            actHeld = true; actFlashT = 0.24f; ptrs[pid] = {R_ACT, x, y, x, y};
+            if (ev.onActionDown) ev.onActionDown();
+            return true;
+        }
+        Vec2 jpc = JmpCenter(S);
+        if (std::hypot(x - jpc.x, y - jpc.y) < 36.0f * HudSc(S, HW_JMP)) {
+            jmpHeld = true; jmpFlashT = 0.24f; ptrs[pid] = {R_JMP, x, y, x, y};
+            if (ev.onJump) ev.onJump();
+            return true;
+        }
+        float jx0, jy0, jx1, jy1;
+        JoyTouchRect(S, jx0, jy0, jx1, jy1);
+        if (x >= jx0 && x <= jx1 && y >= jy0 && y <= jy1) {
+            float rad = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
+            float pad = rad * 0.35f;
+            joyAnchor = {Clamp(x, jx0 + pad, jx1 - pad), Clamp(y, jy0 + pad, jy1 - pad)};
+            joyActive = true;
+            ptrs[pid] = {R_JOY, x, y, x, y};
+            UpdateJoystick(x, y, S);
+            return true;
+        }
+        return false;
+    }
+
     void OnPointerDown(int pid, float rawX, float rawY, const SettingsData& S, const Inventory& inv,
                        const Boats& boats, const FishingSystem& fishing, bool onBoat) {
         float x = rawX / uiScale, y = rawY / uiScale;
+        if (filmActive && filmHouseExplore && !cfmOpen && !storyGuideOpen && screen == Screen::Playing) {
+            if (HandleExploreHudDown(pid, x, y, S)) return;
+            ptrs[pid] = {R_CAM, x, y, x, y, 0, 0, -1, false};
+            RefreshCamPointers();
+            return;
+        }
         if (cfmOpen || filmActive || storyGuideOpen || screen != Screen::Playing) {
             HandleModalDown(pid, x, y, S);
             return;
@@ -546,7 +600,11 @@ public:
         hitboxes.clear();
 
         if (filmActive) {
-            RenderFilmOverlay(sh, tx);
+            if (filmHouseExplore) {
+                RenderHouseExploreHUD(sh, tx, S);
+            } else {
+                RenderFilmOverlay(sh, tx);
+            }
             if (introCurtainAlpha > 0.005f && tx.white) {
                 DrawRect(sh, tx.white, 0, 0, virtW, virtH,
                          {introCurtainRgb.x, introCurtainRgb.y, introCurtainRgb.z, Clamp01(introCurtainAlpha)});
@@ -1100,13 +1158,7 @@ private:
             DrawBtn(sh, tx, tx0 - 106.0f, ty0 + 118.0f, 94.0f, 36.0f, "Turun", CRed(), CCream(), 12.5f, ev.onDismount);
         } else {
             // Floating dynamic Genshin Analog (#joy) - centers wherever the player taps inside its area
-            Vec2 jc = (joyActive && !hudPreview) ? joyAnchor : JoyCenter(S);
-            float jRad = 58.0f * Clamp(S.joy * HudSc(S, HW_JOY), 0.65f, 1.85f);
-            DrawRect(sh, tx.genshinCircle, jc.x - jRad, jc.y - jRad, jRad * 2, jRad * 2, {1, 1, 1, joyActive ? 0.85f : 0.48f});
-            float kRad = jRad * 0.42f;
-            DrawRect(sh, tx.circle, jc.x + joyX * jRad * 0.5f - kRad * 0.85f, jc.y + joyY * jRad * 0.5f - kRad * 0.85f,
-                     kRad * 1.7f, kRad * 1.7f, {0.92f, 0.82f, 0.56f, 0.36f});
-            DrawRect(sh, tx.genshinCircle, jc.x + joyX * jRad * 0.5f - kRad, jc.y + joyY * jRad * 0.5f - kRad, kRad * 2, kRad * 2, {1, 1, 1, 0.96f});
+            DrawGenshinAnalog(sh, tx, S, hudPreview);
 
             // Genshin Impact Radial Combat & Action Cluster (#act, #jmp, #runB, #sitB, #snk, #hand)
             Vec2 ac = ActCenter(S) + (hudPreview ? Vec2{0, 0} : actBtnOff);
@@ -2392,6 +2444,36 @@ private:
             DrawBtn(sh, tx, virtW - safeR - 98.0f, virtH - barH - 36.0f, 84.0f, 28.0f, "Lewati >>",
                     {0.08f, 0.10f, 0.16f, 0.78f}, CGGold(), 12.0f, [&]() { if (ev.onSkipCinematic) ev.onSkipCinematic(); });
         }
+    }
+
+    void RenderHouseExploreHUD(const ShaderBank& sh, const TextureBank& tx, const SettingsData& S) {
+        // Pure exploration HUD inside Grandpa's House: ONLY Walk analog, Jump, Punch, Camera drag & Skip!
+        float ow = std::min(430.0f, virtW - safeL - safeR - 140.0f);
+        float ox = (virtW - ow) * 0.5f, oy = safeT + 10.0f;
+        DrawBox(sh, tx, ox, oy, ow, 38.0f, {0.06f, 0.08f, 0.14f, 0.80f}, {0.92f, 0.78f, 0.42f, 0.75f});
+        DrawText(sh, tx, filmTitle.empty() ? "RUMAH KAKEK" : filmTitle, virtW * 0.5f, oy + 4.5f, 11.2f, CGGold(), 1);
+        DrawText(sh, tx, filmSub.empty() ? "Pergi ke dapur untuk memeriksa suara ribut!" : filmSub, virtW * 0.5f, oy + 20.5f, 10.0f, CCream(), 1);
+
+        if (feedTimer > 0.0f && !feedMsg.empty()) {
+            DrawText(sh, tx, feedMsg, virtW * 0.5f, oy + 46.0f, 13.5f, CGGold(), 1);
+        }
+
+        DrawBtn(sh, tx, virtW - safeR - 108.0f, safeT + 12.0f, 94.0f, 30.0f, "Lewati >>",
+                {0.08f, 0.10f, 0.16f, 0.86f}, CGGold(), 12.0f, [&]() { if (ev.onSkipStoryFilm) ev.onSkipStoryFilm(); });
+
+        DrawGenshinAnalog(sh, tx, S, false);
+
+        Vec2 ac = ActCenter(S) + actBtnOff;
+        float asc = HudSc(S, HW_ACT);
+        float actF = (actHeld || actFlashT > 0.0f) ? std::max(actHeld ? 1.0f : 0.0f, Clamp01(actFlashT / 0.24f)) : 0.0f;
+        DrawGenshinCircleBtn(sh, tx, ac.x, ac.y, 44.0f * asc, tx.GetUIIcon("hand"),
+                             actF > 0.0f ? CBtnGreen(actF) : Vec4{0, 0, 0, 0});
+
+        Vec2 jpc = JmpCenter(S) + jmpBtnOff;
+        float jsc = HudSc(S, HW_JMP);
+        float jmpF = (jmpHeld || jmpFlashT > 0.0f) ? std::max(jmpHeld ? 1.0f : 0.0f, Clamp01(jmpFlashT / 0.24f)) : 0.0f;
+        DrawGenshinCircleBtn(sh, tx, jpc.x, jpc.y, 32.0f * jsc, tx.GetUIIcon("up"),
+                             jmpF > 0.0f ? CBtnGreen(jmpF) : Vec4{0, 0, 0, 0});
     }
 
     void RenderFilmOverlay(const ShaderBank& sh, const TextureBank& tx) {
