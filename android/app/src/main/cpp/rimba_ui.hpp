@@ -1374,7 +1374,7 @@ private:
         // Bottom-right Main Menu Creator Credit watermark ("Dibuat oleh NanasMuda")
         float crX = virtW - safeR - 18.0f, crY = virtH - safeB - 38.0f;
         DrawText(sh, tx, "Dibuat oleh NanasMuda", crX, crY, 13.0f, CGold(), 2);
-        DrawText(sh, tx, "adnan-ferdiansyah.cv · TikTok @nanasofc", crX, crY + 17.0f, 9.8f, {0.82f, 0.93f, 1.0f, 0.88f}, 2);
+        DrawText(sh, tx, "adnan-ferdiansyah.my.id · TikTok @nanasofc", crX, crY + 17.0f, 9.8f, {0.82f, 0.93f, 1.0f, 0.88f}, 2);
     }
 
     void RenderHeader(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, const std::string& title, std::function<void()> onClose) {
@@ -1650,9 +1650,9 @@ private:
         DrawText(sh, tx, "Dibuat oleh NanasMuda", virtW * 0.5f, y + 64.0f, 20.0f, CGold(), 1);
         DrawText(sh, tx, "LostBoy", virtW * 0.5f, y + 92.0f, 13.5f, CCream(), 1);
 
-        DrawBtn(sh, tx, x + 50.0f, y + 124.0f, w - 100.0f, 38.0f, "Portofolio: adnan-ferdiansyah.cv", CPanel(), CGAqua(), 13.5f, [&]() {
-            if (ev.onOpenUrl) ev.onOpenUrl("https://adnan-ferdiansyah.cv");
-            ShowFeed("Membuka adnan-ferdiansyah.cv");
+        DrawBtn(sh, tx, x + 50.0f, y + 124.0f, w - 100.0f, 38.0f, "Portofolio: adnan-ferdiansyah.my.id", CPanel(), CGAqua(), 13.5f, [&]() {
+            if (ev.onOpenUrl) ev.onOpenUrl("https://adnan-ferdiansyah.my.id/");
+            ShowFeed("Membuka adnan-ferdiansyah.my.id");
         });
         DrawBtn(sh, tx, x + 50.0f, y + 172.0f, w - 100.0f, 38.0f, "TikTok: @nanasofc", CPanel(), CGGold(), 13.5f, [&]() {
             if (ev.onOpenUrl) ev.onOpenUrl("https://www.tiktok.com/@nanasofc");
