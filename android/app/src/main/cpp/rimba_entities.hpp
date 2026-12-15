@@ -12,7 +12,7 @@
 
 namespace rimba {
 
-enum class EntityType { Zombie = 0, Sheep, Cow, Horse, Chicken };
+enum class EntityType { Zombie = 0, Sheep, Cow, Horse, Chicken, Pig };
 
 struct EntityMeshSet {
     // Procedural fallback / Sheep meshes
@@ -93,7 +93,7 @@ struct WorldEntity {
 
 class EntityManager {
 public:
-    EntityMeshSet meshes[5]{};
+    EntityMeshSet meshes[6]{};
     std::vector<EntityMeshSet> zombieExtras;
     std::vector<GLuint> customTexPool;
     const AnimBank* animBankPtr = nullptr;
@@ -108,6 +108,7 @@ public:
         BuildCowMesh();
         BuildHorseMesh();
         BuildChickenMesh();
+        BuildPigMesh();
     }
 
     bool LoadCustomModels(const uint8_t* data, size_t size) {
@@ -173,6 +174,7 @@ public:
             else if (mname == "cow") etIdx = int(EntityType::Cow);
             else if (mname == "chicken") etIdx = int(EntityType::Chicken);
             else if (mname == "horse") etIdx = int(EntityType::Horse);
+            else if (mname == "pig") etIdx = int(EntityType::Pig);
 
             if (isZombieExtra && ni > 0) {
                 EntityMeshSet em;
@@ -195,7 +197,7 @@ public:
     }
 
     void DestroyGL() {
-        for (int i = 0; i < 5; ++i) meshes[i].Destroy();
+        for (int i = 0; i < 6; ++i) meshes[i].Destroy();
         for (auto& zv : zombieExtras) zv.Destroy();
         zombieExtras.clear();
         for (GLuint t : customTexPool) if (t) glDeleteTextures(1, &t);
@@ -223,6 +225,7 @@ public:
             case EntityType::Cow: return "Sapi";
             case EntityType::Horse: return "Kuda";
             case EntityType::Chicken: return "Ayam";
+            case EntityType::Pig: return "Babi";
         }
         return "Hewan";
     }
@@ -349,6 +352,7 @@ public:
             case EntityType::Cow:     return {e.x + sy * 0.52f, e.y + 0.96f, e.z + cy * 0.52f};
             case EntityType::Sheep:   return {e.x + sy * 0.36f, e.y + 0.72f, e.z + cy * 0.36f};
             case EntityType::Chicken: return {e.x + sy * 0.16f, e.y + 0.42f, e.z + cy * 0.16f};
+            case EntityType::Pig:     return {e.x + sy * 0.34f, e.y + 0.62f, e.z + cy * 0.34f};
             default:                  return {e.x, e.y + 1.0f, e.z};
         }
     }
@@ -509,9 +513,10 @@ public:
                 if (slp > 1.8f) continue;
 
                 float r = rng.Next();
-                EntityType et = (r < 0.30f) ? EntityType::Sheep
-                              : (r < 0.56f) ? EntityType::Cow
-                              : (r < 0.78f) ? EntityType::Horse
+                EntityType et = (r < 0.25f) ? EntityType::Sheep
+                              : (r < 0.46f) ? EntityType::Cow
+                              : (r < 0.64f) ? EntityType::Horse
+                              : (r < 0.82f) ? EntityType::Pig
                                             : EntityType::Chicken;
                 AddEntity(et, sx, inf.h, sz);
                 break;
@@ -555,6 +560,7 @@ public:
             case EntityType::Cow:     e.hp = e.maxHp = 18.0f; e.radius = 0.72f; break;
             case EntityType::Horse:   e.hp = e.maxHp = 24.0f; e.radius = 0.78f; break;
             case EntityType::Chicken: e.hp = e.maxHp =  6.0f; e.radius = 0.34f; break;
+            case EntityType::Pig:     e.hp = e.maxHp = 14.0f; e.radius = 0.52f; break;
         }
         list.push_back(e);
         return e.id;
@@ -588,6 +594,8 @@ public:
                 return std::strcmp(kind, "die") == 0 ? "horse_die" : (std::strcmp(kind, "hurt") == 0 ? "horse_hurt" : "horse_idle");
             case EntityType::Chicken:
                 return std::strcmp(kind, "die") == 0 ? "chicken_die" : (std::strcmp(kind, "hurt") == 0 ? "chicken_hurt" : "chicken_idle");
+            case EntityType::Pig:
+                return std::strcmp(kind, "die") == 0 ? "pig_die" : (std::strcmp(kind, "hurt") == 0 ? "pig_hurt" : "pig_idle");
         }
         return "sheep_idle";
     }
@@ -690,8 +698,8 @@ public:
             };
             for (auto& pr : pairs) AddRagdollLink(e, pr[0], pr[1]);
         } else {
-            // Quadruped (Horse, Cow, Sheep): rigid 5-point torso box + floppy head, hooves & tail!
-            bool customQuad = (m.hasCustom && (e.type == EntityType::Cow || e.type == EntityType::Horse) && m.pivs.size() >= 7);
+            // Quadruped (Horse, Cow, Sheep, Pig): rigid 5-point torso box + floppy head, hooves & tail!
+            bool customQuad = (m.hasCustom && (e.type == EntityType::Cow || e.type == EntityType::Horse || e.type == EntityType::Pig) && m.pivs.size() >= 7);
             float bodyY = customQuad ? m.pivs[0].y : 0.62f;
             float fz = customQuad ? m.pivs[2].z : 0.34f;
             float bz = customQuad ? m.pivs[4].z : -0.34f;
@@ -699,10 +707,11 @@ public:
             float hw = customQuad ? std::abs(m.pivs[2].x) : 0.20f;
             Vec3 headTip = (e.type == EntityType::Sheep) ? Vec3{0, 0.74f, 0.78f}
                          : (e.type == EntityType::Cow)   ? Vec3{0, 1.20f, 1.02f}
+                         : (e.type == EntityType::Pig)   ? Vec3{0, 0.72f, 0.66f}
                                                          : Vec3{0, 1.38f, 0.94f};
             Vec3 headNeck = customQuad ? m.pivs[1] : Vec3{0, 0.76f, 0.42f};
-            Vec3 tailTip = customQuad ? (m.pivs[6] + Vec3{0, -0.45f, -0.24f}) : Vec3{0, 0.37f, -0.66f};
-            float hoofBz = customQuad ? (bz - 0.10f) : bz;
+            Vec3 tailTip = customQuad ? (m.pivs[6] + Vec3{0, (e.type == EntityType::Pig ? 0.14f : -0.45f), -0.22f}) : Vec3{0, 0.37f, -0.66f};
+            float hoofBz = (customQuad && e.type != EntityType::Pig) ? (bz - 0.10f) : bz;
             float tipBiasX = (rng.Next() < 0.5f ? -1.0f : 1.0f) * (2.3f + rng.Next() * 1.4f);
             Vec3 sideTopVel = topVel + Vec3{std::cos(e.ry) * tipBiasX, 0.9f, -std::sin(e.ry) * tipBiasX};
             Vec3 loc[12] = {
@@ -820,6 +829,10 @@ public:
             case EntityType::Chicken:
                 dropItem("dagingM", 1);
                 dropItem("serat", 1);
+                break;
+            case EntityType::Pig:
+                dropItem("dagingM", 1 + rng.RangeInt(0, 2));
+                if (rng.Next() < 0.45f) dropItem("kulit", 1);
                 break;
         }
         if (playSfx) audio.Play(VoiceKey(e.type, "die"), 0.95f, 0.94f + rng.Next() * 0.12f);
@@ -1075,7 +1088,7 @@ public:
                 } else if (e.fleeing) {
                     e.stateTimer -= dt;
                     wantMove = true;
-                    targetSpd = (e.type == EntityType::Horse) ? 5.0f : (e.type == EntityType::Chicken ? 3.8f : 4.2f);
+                    targetSpd = (e.type == EntityType::Horse) ? 5.0f : (e.type == EntityType::Chicken ? 3.8f : (e.type == EntityType::Pig ? 4.4f : 4.2f));
                     if (e.stateTimer <= 0.0f) e.fleeing = false;
                 } else if (e.type == EntityType::Chicken && !e.hitched && pd < 5.5f * sneakFactor && ps.mv > 0.3f) {
                     e.fleeing = true;
@@ -1103,7 +1116,7 @@ public:
                         e.wanderYaw = std::atan2(e.hitchPos.x - e.x, e.hitchPos.z - e.z);
                     }
                     wantMove = e.moving;
-                    targetSpd = wantMove ? (e.type == EntityType::Horse ? 1.95f : 1.35f) : 0.0f;
+                    targetSpd = wantMove ? (e.type == EntityType::Horse ? 1.95f : (e.type == EntityType::Pig ? 1.45f : 1.35f)) : 0.0f;
                     e.grazeAmt = Lerp(e.grazeAmt, wantMove ? 0.0f : 1.0f, std::min(1.0f, dt * 4.0f));
                 }
                 if (e.chillT > 0.0f) targetSpd *= 0.50f;
@@ -1212,6 +1225,16 @@ public:
     }
 
 private:
+    struct QuadDims { float hipY, fz, lx, headY, headZ, ty; };
+    static QuadDims GetQuadDims(EntityType t) {
+        switch (t) {
+            case EntityType::Cow:   return {0.56f, 0.44f, 0.24f, 0.88f, 0.65f, 0.92f};
+            case EntityType::Horse: return {0.76f, 0.56f, 0.22f, 1.24f, 0.74f, 1.06f};
+            case EntityType::Pig:   return {0.34f, 0.30f, 0.16f, 0.58f, 0.40f, 0.66f};
+            default:                return {0.45f, 0.34f, 0.18f, 0.72f, 0.48f, 0.62f}; // Sheep fallback
+        }
+    }
+
     template <typename DrawStdFn, typename DrawSkinnedFn>
     void RenderRagdoll(const WorldEntity& e, const EntityMeshSet& m, GLuint tex, const Vec4& tint,
                        DrawStdFn&& drawStd, DrawSkinnedFn&& drawSkinned) const {
@@ -1247,7 +1270,7 @@ private:
                 bones[11] = boneFrom(11, p[12] - p[11], (pv[12] - pv[11]), qKR);
                 Quat qFR  = Quat::FromTo(qKR.Rotate(pv[12] - pv[11]), p[12] - p[11]) * qKR;
                 bones[12] = Mat4::TRS(p[12], qFR, {1,1,1}) * Mat4::Translate(-pv[12]);
-            } else if ((e.type == EntityType::Cow || e.type == EntityType::Horse) && m.pivs.size() >= 7) {
+            } else if ((e.type == EntityType::Cow || e.type == EntityType::Horse || e.type == EntityType::Pig) && m.pivs.size() >= 7) {
                 const Vec3* pv = m.pivs.data();
                 Vec3 coreC = (p[0] + p[1]) * 0.5f;
                 Quat qBody = Quat::FromAxes(p[4] - p[3], p[2] - coreC, p[1] - p[0]);
@@ -1282,19 +1305,15 @@ private:
         }
 
         // Procedural Sheep / fallback multi-limb ragdoll
-        if (e.type == EntityType::Sheep || e.type == EntityType::Cow || e.type == EntityType::Horse) {
+        if (e.type == EntityType::Sheep || e.type == EntityType::Cow || e.type == EntityType::Horse || e.type == EntityType::Pig) {
             Vec3 coreC = (p[0] + p[1]) * 0.5f;
             Quat qBody = Quat::FromAxes(p[4] - p[3], {0,1,0}, p[1] - p[0]);
             Mat4 bMat = Mat4::TRS(coreC - qBody.Rotate(e.rdTorsoRestOff), qBody, {1,1,1});
             drawStd(m.body, bMat, 0, tint);
-            float hipY = (e.type == EntityType::Sheep) ? 0.45f : (e.type == EntityType::Cow ? 0.56f : 0.76f);
-            float fz = (e.type == EntityType::Sheep) ? 0.34f : (e.type == EntityType::Cow ? 0.44f : 0.56f);
-            float lx = (e.type == EntityType::Sheep) ? 0.18f : (e.type == EntityType::Cow ? 0.24f : 0.22f);
-            float headY = (e.type == EntityType::Sheep) ? 0.72f : (e.type == EntityType::Cow ? 0.88f : 1.24f);
-            float headZ = (e.type == EntityType::Sheep) ? 0.48f : (e.type == EntityType::Cow ? 0.65f : 0.74f);
-            Vec3 wH = bMat.TransformPoint({0, headY, headZ});
+            QuadDims qd = GetQuadDims(e.type);
+            Vec3 wH = bMat.TransformPoint({0, qd.headY, qd.headZ});
             drawStd(m.head, Mat4::TRS(wH, Quat::FromTo(qBody.Rotate({0,0,1}), p[6] - wH) * qBody, {1,1,1}), 0, tint);
-            Vec3 sockets[4] = {{-lx, hipY, fz}, {lx, hipY, fz}, {-lx, hipY, -fz}, {lx, hipY, -fz}};
+            Vec3 sockets[4] = {{-qd.lx, qd.hipY, qd.fz}, {qd.lx, qd.hipY, qd.fz}, {-qd.lx, qd.hipY, -qd.fz}, {qd.lx, qd.hipY, -qd.fz}};
             const GPUMesh* legMs[4] = {&m.legL, &m.legR, &m.backLegL, &m.backLegR};
             for (int l = 0; l < 4; ++l) {
                 Vec3 ws = bMat.TransformPoint(sockets[l]);
@@ -1302,8 +1321,7 @@ private:
                 drawStd(*legMs[l], Mat4::TRS(ws, ql, {1,1,1}), 0, tint);
             }
             if (m.tail.vao) {
-                float ty = (e.type == EntityType::Horse) ? 1.06f : (e.type == EntityType::Cow ? 0.92f : 0.62f);
-                Vec3 wT = bMat.TransformPoint({0, ty, -fz - 0.16f});
+                Vec3 wT = bMat.TransformPoint({0, qd.ty, -qd.fz - 0.16f});
                 drawStd(m.tail, Mat4::TRS(wT, Quat::FromTo(qBody.Rotate({0,-0.4f,-1}), p[11] - wT) * qBody, {1,1,1}), 0, tint);
             }
         } else {
@@ -1370,8 +1388,8 @@ private:
                 lb[B_KNEE_R] = lb[B_LEG_R]  * Mat4::TRS(pv[B_KNEE_R] - pv[B_LEG_R],  pose.rot[B_KNEE_R],{1,1,1});
                 lb[B_FOOT_R] = lb[B_KNEE_R] * Mat4::TRS(pv[B_FOOT_R] - pv[B_KNEE_R], pose.rot[B_FOOT_R],{1,1,1});
                 for (int b = 0; b < B_COUNT; ++b) bones[b] = lb[b] * Mat4::Translate(-pv[b]);
-            } else if ((e.type == EntityType::Cow || e.type == EntityType::Horse) && m.pivs.size() >= 7) {
-                float legAng = (e.type == EntityType::Horse ? 34.0f : 26.0f) * stride * std::sin(ph);
+            } else if ((e.type == EntityType::Cow || e.type == EntityType::Horse || e.type == EntityType::Pig) && m.pivs.size() >= 7) {
+                float legAng = (e.type == EntityType::Horse ? 34.0f : (e.type == EntityType::Pig ? 30.0f : 26.0f)) * stride * std::sin(ph);
                 float legOpp = -legAng;
                 float grazePitch = e.grazeAmt * (26.0f + 8.0f * std::sin(now * 3.2f + e.id));
                 float gallPitch = (e.type == EntityType::Horse) ? std::cos(ph) * 6.0f * stride : 0.0f;
@@ -1387,7 +1405,10 @@ private:
                 setBone(3, Quat::EulerDeg(legOpp, 0, 0));
                 setBone(4, Quat::EulerDeg(legOpp * 0.95f, 0, 0));
                 setBone(5, Quat::EulerDeg(legAng * 0.95f, 0, 0));
-                setBone(6, Quat::EulerDeg(12.0f + stride * 20.0f, std::sin(now * 3.0f + e.id) * (8.0f + 16.0f * stride), 0));
+                float tailPitch = (e.type == EntityType::Pig) ? (4.0f + stride * 12.0f) : (12.0f + stride * 20.0f);
+                float tailYaw = std::sin(now * (e.type == EntityType::Pig ? 6.5f : 3.0f) + e.id)
+                              * (e.type == EntityType::Pig ? (14.0f + 22.0f * stride) : (8.0f + 16.0f * stride));
+                setBone(6, Quat::EulerDeg(tailPitch, tailYaw, 0));
             } else if (e.type == EntityType::Chicken && m.pivs.size() >= 6) {
                 float legAng = 32.0f * stride * std::sin(ph);
                 float flap = e.fleeing ? std::abs(std::sin(now * 22.0f)) * 50.0f : 4.0f;
@@ -1420,27 +1441,21 @@ private:
             drawStd(m.armR, root * Mat4::TRS({ 0.27f, 1.38f, 0.03f}, Quat::EulerDeg(-82.0f - armBob, 0, -4.0f), {1,1,1}), 0, tint);
             drawStd(m.legL, root * Mat4::TRS({-0.11f, 0.78f, 0}, Quat::EulerDeg(lSw, 0, 0), {1,1,1}), 0, tint);
             drawStd(m.legR, root * Mat4::TRS({ 0.11f, 0.78f, 0}, Quat::EulerDeg(rSw, 0, 0), {1,1,1}), 0, tint);
-        } else if (e.type == EntityType::Sheep || e.type == EntityType::Cow || e.type == EntityType::Horse) {
+        } else if (e.type == EntityType::Sheep || e.type == EntityType::Cow || e.type == EntityType::Horse || e.type == EntityType::Pig) {
             float legAng = (e.type == EntityType::Horse ? 36.0f : 28.0f) * stride * std::sin(ph);
             float legOpp = -legAng;
-            float hipY = (e.type == EntityType::Sheep) ? 0.45f : (e.type == EntityType::Cow ? 0.56f : 0.76f);
-            float fz = (e.type == EntityType::Sheep) ? 0.34f : (e.type == EntityType::Cow ? 0.44f : 0.56f);
-            float bz = -fz;
-            float lx = (e.type == EntityType::Sheep) ? 0.18f : (e.type == EntityType::Cow ? 0.24f : 0.22f);
-            float headY = (e.type == EntityType::Sheep) ? 0.72f : (e.type == EntityType::Cow ? 0.88f : 1.24f);
-            float headZ = (e.type == EntityType::Sheep) ? 0.48f : (e.type == EntityType::Cow ? 0.65f : 0.74f);
+            QuadDims qd = GetQuadDims(e.type);
             float grazePitch = e.grazeAmt * (28.0f + 10.0f * std::sin(now * 3.4f + e.id));
             float gallopPitch = (e.type == EntityType::Horse) ? std::cos(ph) * 6.0f * stride : 0.0f;
 
-            drawStd(m.head,     root * Mat4::TRS({0, headY, headZ}, Quat::EulerDeg(grazePitch + gallopPitch, std::sin(now * 0.9f + e.id) * 5.0f, 0), {1,1,1}), 0, tint);
-            drawStd(m.legL,     root * Mat4::TRS({-lx, hipY, fz}, Quat::EulerDeg(legAng, 0, 0), {1,1,1}), 0, tint);
-            drawStd(m.legR,     root * Mat4::TRS({ lx, hipY, fz}, Quat::EulerDeg(legOpp, 0, 0), {1,1,1}), 0, tint);
-            drawStd(m.backLegL, root * Mat4::TRS({-lx, hipY, bz}, Quat::EulerDeg(legOpp * 0.95f, 0, 0), {1,1,1}), 0, tint);
-            drawStd(m.backLegR, root * Mat4::TRS({ lx, hipY, bz}, Quat::EulerDeg(legAng * 0.95f, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.head,     root * Mat4::TRS({0, qd.headY, qd.headZ}, Quat::EulerDeg(grazePitch + gallopPitch, std::sin(now * 0.9f + e.id) * 5.0f, 0), {1,1,1}), 0, tint);
+            drawStd(m.legL,     root * Mat4::TRS({-qd.lx, qd.hipY,  qd.fz}, Quat::EulerDeg(legAng, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.legR,     root * Mat4::TRS({ qd.lx, qd.hipY,  qd.fz}, Quat::EulerDeg(legOpp, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.backLegL, root * Mat4::TRS({-qd.lx, qd.hipY, -qd.fz}, Quat::EulerDeg(legOpp * 0.95f, 0, 0), {1,1,1}), 0, tint);
+            drawStd(m.backLegR, root * Mat4::TRS({ qd.lx, qd.hipY, -qd.fz}, Quat::EulerDeg(legAng * 0.95f, 0, 0), {1,1,1}), 0, tint);
             if (m.tail.vao) {
                 float tw = std::sin(now * 3.0f + e.id) * (10.0f + 18.0f * stride);
-                float ty = (e.type == EntityType::Horse) ? 1.06f : (e.type == EntityType::Cow ? 0.92f : 0.62f);
-                drawStd(m.tail, root * Mat4::TRS({0, ty, bz - 0.16f}, Quat::EulerDeg(18.0f + stride * 25.0f, tw, 0), {1,1,1}), 0, tint);
+                drawStd(m.tail, root * Mat4::TRS({0, qd.ty, -qd.fz - 0.16f}, Quat::EulerDeg(18.0f + stride * 25.0f, tw, 0), {1,1,1}), 0, tint);
             }
         } else {
             float legAng = 34.0f * stride * std::sin(ph);
@@ -1560,6 +1575,32 @@ private:
         mb.Clear();
         mb.AddBox(Mat4::TRS({0, -0.10f, 0}, Quat::Identity(), {0.04f, 0.20f, 0.04f}), leg);
         mb.Upload(s.legL); mb.Upload(s.legR);
+    }
+
+    void BuildPigMesh() {
+        auto& s = meshes[int(EntityType::Pig)];
+        Vec4 skin = HexColor(0xec9a9c), snout = HexColor(0xf5b3b6), nostril = HexColor(0x6b2b2d), eye = HexColor(0x141214), hoof = HexColor(0x3a2621);
+        MeshBuilder mb;
+        mb.AddBox(Mat4::TRS({0, 0.48f, -0.02f}, Quat::Identity(), {0.50f, 0.42f, 0.86f}), skin);
+        mb.Upload(s.body);
+        mb.Clear();
+        mb.AddBox(Mat4::TRS({0, 0.04f, 0.06f}, Quat::Identity(), {0.34f, 0.34f, 0.34f}), skin);
+        mb.AddBox(Mat4::TRS({0, -0.02f, 0.24f}, Quat::Identity(), {0.18f, 0.13f, 0.08f}), snout);
+        mb.AddBox(Mat4::TRS({-0.045f, -0.01f, 0.282f}, Quat::Identity(), {0.03f, 0.045f, 0.02f}), nostril);
+        mb.AddBox(Mat4::TRS({ 0.045f, -0.01f, 0.282f}, Quat::Identity(), {0.03f, 0.045f, 0.02f}), nostril);
+        mb.AddBox(Mat4::TRS({-0.13f, 0.20f, 0.02f}, Quat::EulerDeg(10, 0, 20), {0.09f, 0.11f, 0.04f}), skin);
+        mb.AddBox(Mat4::TRS({ 0.13f, 0.20f, 0.02f}, Quat::EulerDeg(10, 0, -20), {0.09f, 0.11f, 0.04f}), skin);
+        mb.AddBox(Mat4::TRS({-0.11f, 0.07f, 0.23f}, Quat::Identity(), {0.04f, 0.04f, 0.02f}), eye);
+        mb.AddBox(Mat4::TRS({ 0.11f, 0.07f, 0.23f}, Quat::Identity(), {0.04f, 0.04f, 0.02f}), eye);
+        mb.Upload(s.head);
+        mb.Clear();
+        mb.AddBox(Mat4::TRS({0, -0.13f, 0}, Quat::Identity(), {0.12f, 0.26f, 0.12f}), skin);
+        mb.AddBox(Mat4::TRS({0, -0.29f, 0}, Quat::Identity(), {0.13f, 0.07f, 0.13f}), hoof);
+        mb.Upload(s.legL); mb.Upload(s.legR); mb.Upload(s.backLegL); mb.Upload(s.backLegR);
+        mb.Clear();
+        mb.AddBox(Mat4::TRS({0, 0.04f, 0.0}, Quat::EulerDeg(-25, 0, 0), {0.05f, 0.11f, 0.05f}), skin);
+        mb.AddBox(Mat4::TRS({0, 0.09f, -0.04f}, Quat::EulerDeg(25, 0, 0), {0.05f, 0.09f, 0.05f}), snout);
+        mb.Upload(s.tail);
     }
 };
 

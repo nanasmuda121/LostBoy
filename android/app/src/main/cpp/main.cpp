@@ -2830,7 +2830,7 @@ private:
                     for (const auto& e : entities.list) {
                         if (e.mounted || e.hp <= 0.0f) continue;
                         float dx = rayP.x - e.x, dz = rayP.z - e.z;
-                        float topH = (e.type == EntityType::Zombie) ? 1.95f : 1.50f;
+                        float topH = (e.type == EntityType::Zombie) ? 1.95f : (e.type == EntityType::Pig ? 1.08f : 1.50f);
                         if (dx * dx + dz * dz <= (e.radius + 0.30f) * (e.radius + 0.30f) &&
                             rayP.y >= e.y && rayP.y <= e.y + topH) {
                             focalPt = rayP; hitAny = true; break;
@@ -3379,7 +3379,7 @@ private:
                         for (auto& e : entities.list) {
                             if (e.mounted || e.hp <= 0.0f) continue;
                             float dx = next.x - e.x, dz = next.z - e.z;
-                            float topH = (e.type == EntityType::Zombie) ? 1.95f : 1.50f;
+                            float topH = (e.type == EntityType::Zombie) ? 1.95f : (e.type == EntityType::Pig ? 1.08f : 1.50f);
                             if (dx * dx + dz * dz < (e.radius + 0.34f) * (e.radius + 0.34f) &&
                                 next.y >= e.y - 0.10f && next.y <= e.y + topH) {
                                 float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
