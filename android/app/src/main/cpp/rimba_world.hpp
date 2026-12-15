@@ -36,6 +36,7 @@ struct PlacedObj {
     int parentBoatIdx = -1;
     bool parentOnCargo = false;
     Vec3 boatLocalPos{};
+    float boatLocalRy = 0.0f;
     BoatPhysics bs;
     CargoPhysics cargo;
 };
@@ -46,6 +47,9 @@ struct WorldDrop {
     Vec3 pos, vel;
     float age = 0, gameAge = 0, pd = 0.5f, ph = 0;
     bool fullNotified = false;
+    int parentBoatIdx = -1;
+    bool parentOnCargo = false;
+    Vec3 boatLocalPos{};
 };
 
 struct FallingTree {
@@ -125,6 +129,9 @@ public:
     }
 
     static bool IsBoat(const std::string& id) { return id == "perahu" || id == "kapal_camp"; }
+    static bool CanPlaceOnBoat(const std::string& id) {
+        return id == "obor" || id == "lentera" || id == "api" || id == "meja_kerja";
+    }
 
     static Vec3 BoatPointWorld(const PlacedObj& b, const Vec3& lp) {
         return Mat4::TRS({b.x, b.y, b.z}, Quat::EulerDeg(b.bs.pitch * kRad2Deg, b.ry * kRad2Deg, b.bs.roll * kRad2Deg), {1,1,1}).TransformPoint(lp);
@@ -263,6 +270,26 @@ public:
             }
         }
         return -1;
+    }
+
+    void SyncBoatChildren() {
+        for (auto& obj : placed) {
+            if (obj.parentBoatIdx < 0) continue;
+            if (obj.parentBoatIdx >= int(placed.size())) { obj.parentBoatIdx = -1; continue; }
+            const PlacedObj& b = placed[obj.parentBoatIdx];
+            if (!IsBoat(b.id) || (obj.parentOnCargo && !b.hasCargo)) {
+                obj.parentBoatIdx = -1;
+                continue;
+            }
+            float parentYaw = (obj.parentOnCargo && b.cargo.init) ? b.cargo.ry : b.ry;
+            Vec3 wp = obj.parentOnCargo
+                ? CargoWorldPoint(b, obj.boatLocalPos.x, obj.boatLocalPos.y, obj.boatLocalPos.z)
+                : BoatPointWorld(b, obj.boatLocalPos);
+            obj.x = wp.x; obj.y = wp.y; obj.z = wp.z;
+            obj.ry = WrapAngle(parentYaw + obj.boatLocalRy);
+            obj.bs.pitch = (obj.parentOnCargo && b.cargo.init) ? b.cargo.pitch : b.bs.pitch;
+            obj.bs.roll  = (obj.parentOnCargo && b.cargo.init) ? b.cargo.roll  : b.bs.roll;
+        }
     }
 
     bool IsPointSheltered(const Vec3& fp) const {
@@ -718,6 +745,7 @@ public:
             for (int j = 0; j < int(placed.size()); ++j) {
                 if (j == selfIdx) continue;
                 const auto& p = placed[j];
+                if (p.parentBoatIdx == selfIdx) continue;
                 if (IsBoat(p.id)) {
                     float osy = std::sin(p.ry), ocy = std::cos(p.ry);
                     float pdx = wx - p.x, pdz = wz - p.z;
@@ -843,7 +871,7 @@ public:
 
     float PlY(const std::string& id, float x, float z) const {
         if (IsBoat(id)) return -0.9f;
-        if (id == "obor" || id == "lentera") {
+        if (CanPlaceOnBoat(id)) {
             float dk = BoatDeck(x, z);
             if (dk > -1e8f) return dk;
         }
@@ -870,12 +898,48 @@ public:
             for (const auto& p : placed) if ((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 72.0f) return "Terlalu dekat bangunan lain";
             return "";
         }
-        if ((id == "obor" || id == "lentera") && BoatDeck(x, z) > -1e8f) {
-            for (const auto& p : placed) {
-                if (IsBoat(p.id)) continue;
-                if ((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < 0.22f) return "Terlalu dekat benda lain";
+        {
+            bool onC = false; Vec3 loc{}; float dkY = 0.0f;
+            int bi = FindBoatUnder(x, z, onC, loc, dkY);
+            if (bi >= 0) {
+                if (!CanPlaceOnBoat(id)) {
+                    return (id == "tenda") ? "Tenda terlalu besar untuk dek kapal (pakai Kapal Camp)" : "Benda ini tidak bisa ditaruh di kapal";
+                }
+                const PlacedObj& b = placed[bi];
+                bool small = (id == "obor" || id == "lentera");
+                if (!onC) {
+                    float bm = BoatHalfBeamFor(b.id, loc.z);
+                    float margin = small ? 0.14f : 0.42f;
+                    float maxBow = (b.id == "kapal_camp") ? 4.05f : 3.90f;
+                    if (std::abs(loc.x) > std::max(0.18f, bm - margin) || loc.z < -3.22f || loc.z > maxBow) {
+                        return "Terlalu dekat tepi dek kapal";
+                    }
+                    if (b.id == "perahu") {
+                        if (std::hypot(loc.x, loc.z + 1.03f) < (small ? 0.46f : 0.86f)) return "Terlalu dekat kemudi kapal";
+                        if (!small && std::abs(loc.x) < 0.88f && loc.z > -0.78f && loc.z < 1.32f) return "Terhalang kabin perahu";
+                    } else if (b.id == "kapal_camp") {
+                        if (std::hypot(loc.x, loc.z - 1.50f) < (small ? 0.46f : 0.82f)) return "Terlalu dekat kemudi kapal";
+                        if (!small) {
+                            if (loc.x < -0.25f && loc.z > -2.55f && loc.z < -0.25f) return "Terhalang tenda kapal";
+                            if (std::hypot(loc.x - 1.05f, loc.z - 0.15f) < 0.80f) return "Terhalang meja kerja kapal";
+                            if (std::hypot(loc.x - 0.96f, loc.z + 2.02f) < 0.80f) return "Terhalang api unggun kapal";
+                            if (std::abs(loc.x) < 1.02f && loc.z > 1.75f && loc.z < 2.55f) return "Terhalang konsol kapal";
+                        }
+                    }
+                } else {
+                    float margin = small ? 0.14f : 0.42f;
+                    if (loc.z > -0.82f || loc.z < -4.35f + (small ? 0.0f : 0.32f) || std::abs(loc.x) > 1.24f - (small ? 0.0f : margin)) {
+                        return "Terlalu dekat tepi kargo kapal";
+                    }
+                }
+                for (const auto& p : placed) {
+                    if (IsBoat(p.id)) continue;
+                    bool pSmall = (p.id == "obor" || p.id == "lentera");
+                    float minD = (small && pSmall) ? 0.26f : (small || pSmall ? 0.56f : 0.92f);
+                    if ((p.x - x)*(p.x - x) + (p.z - z)*(p.z - z) < minD * minD) return "Terlalu dekat benda lain";
+                }
+                return "";
             }
-            return "";
         }
         float n = Footprint(id), hw = n * 0.45f;
         float pts[5][2] = {{0,0},{-hw,-hw},{hw,-hw},{-hw,hw},{hw,hw}};
@@ -950,25 +1014,23 @@ public:
         if (IsBoat(heldId)) {
             ghostPos = {pos.x + fwd.x * 5.8f, -0.9f, pos.z + fwd.y * 5.8f};
             ghostRotY = ry;
-        } else if (heldId == "obor" || heldId == "lentera") {
-            float tx = pos.x + fwd.x * 2.15f, tz = pos.z + fwd.y * 2.15f;
-            float dk = BoatDeck(tx, tz);
-            if (dk > -1e8f) {
-                ghostPos = {tx, dk, tz};
-                ghostRotY = ry;
+        } else {
+            float dd = (heldId == "tenda") ? 4.8f : 2.15f;
+            float tx = pos.x + fwd.x * dd, tz = pos.z + fwd.y * dd;
+            bool onC = false; Vec3 loc{}; float dkY = 0.0f;
+            int bi = FindBoatUnder(tx, tz, onC, loc, dkY);
+            if (bi >= 0) {
+                const PlacedObj& b = placed[bi];
+                float parentYaw = (onC && b.cargo.init) ? b.cargo.ry : b.ry;
+                float q = kPi * 0.5f;
+                ghostPos = {tx, dkY, tz};
+                ghostRotY = parentYaw + std::round(WrapAngle(ry - parentYaw) / q) * q;
             } else {
                 float gx = std::floor(tx) + 0.5f, gz = std::floor(tz) + 0.5f;
                 ghostPos = {gx, PlY(heldId, gx, gz), gz};
                 float q = kPi * 0.5f;
-                ghostRotY = std::round(ry / q) * q;
+                ghostRotY = std::round((heldId == "tenda" ? ry + kPi : ry) / q) * q;
             }
-        } else {
-            float dd = heldId == "tenda" ? 4.8f : 2.2f;
-            float gx = std::floor(pos.x + fwd.x * dd) + 0.5f;
-            float gz = std::floor(pos.z + fwd.y * dd) + 0.5f;
-            ghostPos = {gx, PlY(heldId, gx, gz), gz};
-            float q = kPi * 0.5f;
-            ghostRotY = std::round((heldId == "tenda" ? ry + kPi : ry) / q) * q;
         }
         ghostValid = ValidPlacement(ghostPos.x, ghostPos.z, heldId, ghostRotY);
     }

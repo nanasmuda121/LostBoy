@@ -25,13 +25,30 @@ struct PlayerState {
     float cold = 0, hot = 0;
 };
 
+enum PlayerBoneId {
+    PB_HAND_L = B_COUNT,
+    PB_THUMB1_L, PB_THUMB2_L,
+    PB_INDEX1_L, PB_INDEX2_L,
+    PB_MID1_L,   PB_MID2_L,
+    PB_RING1_L,  PB_RING2_L,
+    PB_PINKY1_L, PB_PINKY2_L,
+    PB_HAND_R,
+    PB_THUMB1_R, PB_THUMB2_R,
+    PB_INDEX1_R, PB_INDEX2_R,
+    PB_MID1_R,   PB_MID2_R,
+    PB_RING1_R,  PB_RING2_R,
+    PB_PINKY1_R, PB_PINKY2_R,
+    PB_COUNT
+};
+static constexpr int kFingerRotCount = PB_COUNT - B_COUNT;
+
 struct SkinnedPlayerModel {
     enum BodyPart { PART_HEAD = 0, PART_TORSO, PART_ARMS, PART_HANDS, PART_HIPS, PART_LEGS, PART_FEET, PART_TORSO_LOW, PART_COUNT };
     SkinnedGPUMesh mesh;
     SkinnedGPUMesh parts[PART_COUNT];
     bool hasParts = false;
     GLuint tex = 0;
-    Vec3 pivs[B_COUNT]{};
+    Vec3 pivs[PB_COUNT]{};
     Vec3 handL{0, 0.9f, 0}, handR{0, 0.9f, 0};
     bool doubleSided = true;
     bool alphaCut = true;
@@ -58,12 +75,23 @@ public:
     AnimPlayer anim, upperAnim;
     AnimPose curPose;
     Mat4 rootWorld = Mat4::Identity();
-    Mat4 skinMats[16]{};
-    Mat4 fpsSkinMats[16]{};
-    Mat4 boneWorld[B_COUNT]{};
+    Mat4 skinMats[PB_COUNT]{};
+    Mat4 fpsSkinMats[PB_COUNT]{};
+    Mat4 boneWorld[PB_COUNT]{};
+    Quat fingerRot[kFingerRotCount]{};
+    bool fingerInit = false;
     Mat4 handLWorld = Mat4::Identity();
     Mat4 handRWorld = Mat4::Identity();
     bool hasAnim = false;
+
+    BoyRig() {
+        for (int b = 0; b < PB_COUNT; ++b) {
+            skinMats[b] = Mat4::Identity();
+            fpsSkinMats[b] = Mat4::Identity();
+            boneWorld[b] = Mat4::Identity();
+        }
+        for (int b = 0; b < kFingerRotCount; ++b) fingerRot[b] = Quat::Identity();
+    }
 
     float swingT = 0, hitT = 0, jumpT = 0, sitEnterT = 0, sitExitT = 0, ld = 0;
     float bowAimBlend = 0.0f, bowPullSmooth = 0.0f, bowReleaseT = 0.0f;
@@ -175,11 +203,29 @@ public:
                 glGenerateMipmap(GL_TEXTURE_2D);
                 off += pxBytes;
             }
-            Vec3 pv[B_COUNT]{}, hL{}, hR{};
-            uint8_t nReadPiv = std::min<uint8_t>(npiv, B_COUNT);
+            Vec3 pv[PB_COUNT]{}, hL{}, hR{};
+            uint8_t nReadPiv = std::min<uint8_t>(npiv, PB_COUNT);
             if (nReadPiv > 0 && !readBytes(pv, size_t(nReadPiv) * sizeof(Vec3))) return false;
-            if (npiv > B_COUNT) off += size_t(npiv - B_COUNT) * sizeof(Vec3);
+            if (npiv > PB_COUNT) off += size_t(npiv - PB_COUNT) * sizeof(Vec3);
             if (!readBytes(&hL, sizeof(Vec3)) || !readBytes(&hR, sizeof(Vec3))) return false;
+            if (nReadPiv <= B_COUNT) {
+                // Fallback anatomical pivots if an older 13-bone pack is loaded
+                for (int sd_i = 0; sd_i < 2; ++sd_i) {
+                    float sd = sd_i == 0 ? -1.0f : 1.0f;
+                    int bb = sd_i == 0 ? PB_HAND_L : PB_HAND_R;
+                    pv[bb + 0]  = {sd * 0.282f, 0.876f, 0.008f};
+                    pv[bb + 1]  = {sd * 0.278f, 0.858f, 0.056f};
+                    pv[bb + 2]  = {sd * 0.273f, 0.836f, 0.075f};
+                    pv[bb + 3]  = {sd * 0.290f, 0.816f, 0.053f};
+                    pv[bb + 4]  = {sd * 0.293f, 0.778f, 0.054f};
+                    pv[bb + 5]  = {sd * 0.290f, 0.814f, 0.028f};
+                    pv[bb + 6]  = {sd * 0.293f, 0.772f, 0.029f};
+                    pv[bb + 7]  = {sd * 0.288f, 0.815f, 0.002f};
+                    pv[bb + 8]  = {sd * 0.291f, 0.775f, 0.002f};
+                    pv[bb + 9]  = {sd * 0.286f, 0.816f,-0.025f};
+                    pv[bb + 10] = {sd * 0.287f, 0.788f,-0.025f};
+                }
+            }
 
             std::vector<SkinnedVertex> verts(nv);
             std::vector<uint32_t> idx(ni);
@@ -189,7 +235,7 @@ public:
             if (gid < 2 && ni > 0) {
                 SkinnedPlayerModel& pm = playerModels[gid];
                 pm.tex = tex;
-                for (int b = 0; b < B_COUNT; ++b) pm.pivs[b] = pv[b];
+                for (int b = 0; b < PB_COUNT; ++b) pm.pivs[b] = pv[b];
                 pm.handL = hL;
                 pm.handR = hR;
                 pm.doubleSided = (ds != 0);
@@ -216,6 +262,7 @@ public:
                     else if (b == B_SPINE) slot = SkinnedPlayerModel::PART_TORSO;
                     else if (b == B_ARM_L || b == B_ARM_R) slot = SkinnedPlayerModel::PART_ARMS;
                     else if (b == B_FORE_L || b == B_FORE_R) slot = (cy < wristY) ? SkinnedPlayerModel::PART_HANDS : SkinnedPlayerModel::PART_ARMS;
+                    else if (b >= PB_HAND_L) slot = SkinnedPlayerModel::PART_HANDS;
                     else if (b == B_HIPS) slot = SkinnedPlayerModel::PART_HIPS;
                     else if (b == B_LEG_L || b == B_KNEE_L || b == B_LEG_R || b == B_KNEE_R) slot = SkinnedPlayerModel::PART_LEGS;
                     else if (b == B_FOOT_L || b == B_FOOT_R) slot = SkinnedPlayerModel::PART_FEET;
@@ -340,6 +387,8 @@ public:
         upperBlend = smoothVel = heldCarryBlend = leanRoll = 0;
         prevGait = 0;
         skillAnim = SkillAnim::None; wasAir = false; restartClip = false; restartAction = false;
+        fingerInit = false;
+        for (int b = 0; b < kFingerRotCount; ++b) fingerRot[b] = Quat::Identity();
         anim.Reset(); upperAnim.Reset();
     }
 
@@ -789,7 +838,7 @@ public:
             const SkinnedPlayerModel& pm = playerModels[gIdx];
             const Vec3* pv = pm.pivs;
             Vec3 hipDelta = (curPose.hipsPos - Vec3{0, 0.95f, 0}) * (pv[B_HIPS].y / 0.95f);
-            Mat4 lb[B_COUNT];
+            Mat4 lb[PB_COUNT];
             lb[B_HIPS]   = boneMat(pv[B_HIPS] + hipDelta, curPose.rot[B_HIPS]);
             lb[B_SPINE]  = lb[B_HIPS]   * boneMat(pv[B_SPINE]  - pv[B_HIPS],  curPose.rot[B_SPINE]);
             lb[B_HEAD]   = lb[B_SPINE]  * boneMat(pv[B_HEAD]   - pv[B_SPINE], curPose.rot[B_HEAD]);
@@ -848,16 +897,122 @@ public:
             lb[B_LEG_R]  = lb[B_HIPS]   * boneMat(pv[B_LEG_R]  - pv[B_HIPS],  curPose.rot[B_LEG_R]);
             lb[B_KNEE_R] = lb[B_LEG_R]  * boneMat(pv[B_KNEE_R] - pv[B_LEG_R], curPose.rot[B_KNEE_R]);
             lb[B_FOOT_R] = lb[B_KNEE_R] * boneMat(pv[B_FOOT_R] - pv[B_KNEE_R],curPose.rot[B_FOOT_R]);
-            for (int b = 0; b < B_COUNT; ++b) {
+
+            // Natural anatomical Left & Right Hand + 10-Finger Posing (never stiff straight fingers!)
+            {
+                struct HandTarget {
+                    float wristIn = 6.0f, wristFwd = 0.0f, thumb1 = 20.0f, thumb2 = 18.0f;
+                    float mcp[4] = {18, 23, 29, 35}, pip[4] = {24, 30, 36, 42};
+                };
+                auto lerpHand = [](const HandTarget& a, const HandTarget& b, float u) -> HandTarget {
+                    HandTarget o;
+                    o.wristIn = Lerp(a.wristIn, b.wristIn, u);
+                    o.wristFwd = Lerp(a.wristFwd, b.wristFwd, u);
+                    o.thumb1 = Lerp(a.thumb1, b.thumb1, u);
+                    o.thumb2 = Lerp(a.thumb2, b.thumb2, u);
+                    for (int k = 0; k < 4; ++k) {
+                        o.mcp[k] = Lerp(a.mcp[k], b.mcp[k], u);
+                        o.pip[k] = Lerp(a.pip[k], b.pip[k], u);
+                    }
+                    return o;
+                };
+                float sway = std::sin(now * 2.1f) * 2.5f;
+                HandTarget tRelax{5.5f, 0.0f, 20.0f, 18.0f, {17 + sway*0.4f, 22 + sway*0.5f, 28 + sway*0.6f, 34 + sway*0.7f}, {24 + sway*0.5f, 30 + sway*0.6f, 36 + sway*0.7f, 42 + sway*0.8f}};
+                HandTarget tJog  {8.0f, 6.0f, 32.0f, 28.0f, {44, 50, 56, 62}, {52, 58, 64, 70}};
+                HandTarget tFist {9.0f, 6.0f, 44.0f, 40.0f, {76, 80, 82, 84}, {84, 88, 90, 90}};
+                HandTarget tGrip {8.0f, 8.0f, 42.0f, 38.0f, {68, 74, 78, 80}, {76, 82, 84, 84}};
+                HandTarget tHook {6.0f, 10.0f, 28.0f, 24.0f, {66, 70, 72, 82}, {76, 82, 84, 86}};
+                HandTarget tSwim {4.0f, 4.0f, 14.0f, 12.0f, {12, 15, 19, 24}, {15, 18, 23, 28}};
+                HandTarget tSleep{2.5f, 0.0f, 16.0f, 14.0f, {20, 26, 32, 38}, {26, 33, 39, 45}};
+
+                float runU = Smooth(Clamp01(smoothVel / 6.5f));
+                HandTarget tL = lerpHand(tRelax, tJog, runU);
+                HandTarget tR = lerpHand(tRelax, tJog, runU);
+
+                if (busy && s.sit && s.boatIdx < 0 && !s.sw) {
+                    tL = tGrip; tL.wristFwd = 6.0f;
+                    tR = tRelax; tR.wristIn = 7.0f;
+                } else if (s.boatIdx >= 0) {
+                    tL = tGrip; tR = tGrip;
+                } else if (s.sl > 0.0f && s.lieA > 0.25f) {
+                    tL = tSleep; tR = tSleep;
+                } else if (s.mountIdx >= 0) {
+                    tL = tGrip;
+                    tR = (swingT > 0.0f && heldId.empty()) ? tFist : tGrip;
+                } else if ((bowAimBlend > 0.04f || bowReleaseT > 0.01f) && heldId == "busur") {
+                    tL = tGrip;
+                    float drawU = Clamp01(std::max(bowAimBlend, bowReleaseT > 0.0f ? 0.5f : 0.0f));
+                    tR = lerpHand(tRelax, tHook, drawU);
+                } else if (rodOverride) {
+                    tR = tGrip; tR.wristFwd = 12.0f;
+                    if (rodTwoHand) tL = tGrip;
+                } else if (s.sw) {
+                    tL = tSwim;
+                    tR = !heldId.empty() ? tGrip : tSwim;
+                } else {
+                    if (skillAnim != SkillAnim::None) {
+                        tR = !heldId.empty() ? tGrip : tFist;
+                        tL = tFist;
+                    } else if (swingT > 0.0f && heldId.empty()) {
+                        tR = tFist;
+                        if (actionSwing) tL = lerpHand(tRelax, tFist, 0.65f);
+                    } else if (!heldId.empty()) {
+                        if (heldId == "busur") {
+                            tL = tGrip;
+                            tR = lerpHand(tRelax, tJog, runU * 0.6f);
+                        } else {
+                            tR = tGrip;
+                            if (heldId == "pedang" || heldId == "pedangB" || heldId == "tombak") tR.wristFwd = 14.0f;
+                            else if (heldId == "kapak" || heldId == "beliung") tR.wristFwd = 10.0f;
+                        }
+                    }
+                }
+
+                float fBlend = !fingerInit ? 1.0f : std::min(1.0f, dt * 14.0f);
+                fingerInit = true;
+                auto applyHandSide = [&](int baseB, float sd, const HandTarget& ht) {
+                    auto sm = [&](int idx, const Quat& tgt) {
+                        fingerRot[idx] = Quat::Slerp(fingerRot[idx], tgt, fBlend);
+                    };
+                    sm(baseB - B_COUNT + 0, Quat::EulerDeg(-ht.wristFwd, 0.0f, -sd * ht.wristIn));
+                    sm(baseB - B_COUNT + 1, Quat::AxisAngle(Vec3{0.35f, -0.85f * sd, 0.0f}, ht.thumb1 * kDeg2Rad));
+                    sm(baseB - B_COUNT + 2, Quat::AxisAngle(Vec3{0.15f, -0.95f * sd, 0.0f}, ht.thumb2 * kDeg2Rad));
+                    for (int f = 0; f < 4; ++f) {
+                        sm(baseB - B_COUNT + 3 + f * 2, Quat::AxisAngle({0.0f, 0.0f, 1.0f}, -sd * ht.mcp[f] * kDeg2Rad));
+                        sm(baseB - B_COUNT + 4 + f * 2, Quat::AxisAngle({0.0f, 0.0f, 1.0f}, -sd * ht.pip[f] * kDeg2Rad));
+                    }
+                };
+                applyHandSide(PB_HAND_L, -1.0f, tL);
+                applyHandSide(PB_HAND_R,  1.0f, tR);
+            }
+
+            auto buildHandChain = [&](int foreB, int baseB) {
+                const int H = baseB, T1 = baseB+1, T2 = baseB+2, I1 = baseB+3, I2 = baseB+4;
+                const int M1 = baseB+5, M2 = baseB+6, R1 = baseB+7, R2 = baseB+8, P1 = baseB+9, P2 = baseB+10;
+                lb[H]  = lb[foreB] * boneMat(pv[H]  - pv[foreB], fingerRot[H  - B_COUNT]);
+                lb[T1] = lb[H]     * boneMat(pv[T1] - pv[H],     fingerRot[T1 - B_COUNT]);
+                lb[T2] = lb[T1]    * boneMat(pv[T2] - pv[T1],    fingerRot[T2 - B_COUNT]);
+                lb[I1] = lb[H]     * boneMat(pv[I1] - pv[H],     fingerRot[I1 - B_COUNT]);
+                lb[I2] = lb[I1]    * boneMat(pv[I2] - pv[I1],    fingerRot[I2 - B_COUNT]);
+                lb[M1] = lb[H]     * boneMat(pv[M1] - pv[H],     fingerRot[M1 - B_COUNT]);
+                lb[M2] = lb[M1]    * boneMat(pv[M2] - pv[M1],    fingerRot[M2 - B_COUNT]);
+                lb[R1] = lb[H]     * boneMat(pv[R1] - pv[H],     fingerRot[R1 - B_COUNT]);
+                lb[R2] = lb[R1]    * boneMat(pv[R2] - pv[R1],    fingerRot[R2 - B_COUNT]);
+                lb[P1] = lb[H]     * boneMat(pv[P1] - pv[H],     fingerRot[P1 - B_COUNT]);
+                lb[P2] = lb[P1]    * boneMat(pv[P2] - pv[P1],    fingerRot[P2 - B_COUNT]);
+            };
+            buildHandChain(B_FORE_L, PB_HAND_L);
+            buildHandChain(B_FORE_R, PB_HAND_R);
+
+            for (int b = 0; b < PB_COUNT; ++b) {
                 boneWorld[b] = rootWorld * lb[b];
                 skinMats[b]  = lb[b] * Mat4::Translate(-pv[b]);
                 fpsSkinMats[b] = skinMats[b];
             }
-            for (int b = B_COUNT; b < 16; ++b) { skinMats[b] = Mat4::Identity(); fpsSkinMats[b] = Mat4::Identity(); }
             // In FPS mode, collapse ONLY the head cleanly inside upper chest so arms/tools/legs/feet stay 100% visible!
             fpsSkinMats[B_HEAD] = lb[B_SPINE] * Mat4::Translate({0.0f, -0.22f, -0.14f}) * Mat4::Scale({0.001f, 0.001f, 0.001f}) * Mat4::Translate(-pv[B_HEAD]);
-            handLWorld = boneWorld[B_FORE_L] * Mat4::Translate(pm.handL - pv[B_FORE_L]);
-            handRWorld = boneWorld[B_FORE_R] * Mat4::Translate(pm.handR - pv[B_FORE_R]);
+            handLWorld = boneWorld[PB_HAND_L] * Mat4::Translate(pm.handL - pv[PB_HAND_L]);
+            handRWorld = boneWorld[PB_HAND_R] * Mat4::Translate(pm.handR - pv[PB_HAND_R]);
         } else {
             boneWorld[B_HIPS]   = rootWorld * boneMat(curPose.hipsPos, curPose.rot[B_HIPS]);
             boneWorld[B_SPINE]  = boneWorld[B_HIPS] * boneMat({0, 0.06f, 0}, curPose.rot[B_SPINE]);

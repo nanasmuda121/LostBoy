@@ -1266,17 +1266,29 @@ private:
         inv.held = d.hd;
         for (const auto& r : d.removed) world.removed.insert(r);
         for (const auto& pl : d.placed) {
-            world.placed.push_back({pl.id, pl.x, world.PlY(pl.id, pl.x, pl.z), pl.z, pl.ry, pl.fuel, 0, 0, false, (pl.flags & 1) != 0, -1, false, {}, {}, {}});
+            world.placed.push_back({pl.id, pl.x, world.PlY(pl.id, pl.x, pl.z), pl.z, pl.ry, pl.fuel, 0, 0, false, (pl.flags & 1) != 0, -1, false, {}, 0.0f, {}, {}});
             if (world.placed.back().hasCargo) World::InitCargoHinge(world.placed.back());
         }
         for (size_t i = 0; i < world.placed.size(); ++i) {
             auto& obj = world.placed[i];
-            if (obj.id != "obor" && obj.id != "lentera") continue;
+            if (!World::CanPlaceOnBoat(obj.id)) continue;
             bool onC = false; Vec3 loc{}; float dkY = 0;
             int bi = world.FindBoatUnder(obj.x, obj.z, onC, loc, dkY);
-            if (bi >= 0) { obj.parentBoatIdx = bi; obj.parentOnCargo = onC; obj.boatLocalPos = loc; obj.y = dkY; }
+            if (bi >= 0) {
+                const PlacedObj& b = world.placed[bi];
+                float parentYaw = (onC && b.cargo.init) ? b.cargo.ry : b.ry;
+                obj.parentBoatIdx = bi;
+                obj.parentOnCargo = onC;
+                obj.boatLocalPos = loc;
+                obj.boatLocalRy = WrapAngle(obj.ry - parentYaw);
+                obj.y = dkY;
+            }
         }
-        for (const auto& dr : d.drops) world.SpawnDrop(dr.id, dr.n, {dr.x, world.H(dr.x, dr.z) + 0.3f, dr.z}, {0,0,0}, 0);
+        world.SyncBoatChildren();
+        for (const auto& dr : d.drops) {
+            float dh = std::max(world.H(dr.x, dr.z), world.BoatDeck(dr.x, dr.z));
+            world.SpawnDrop(dr.id, dr.n, {dr.x, dh + 0.3f, dr.z}, {0,0,0}, 0);
+        }
         spawn = {d.spX, d.spZ}; hasBedSpawn = d.hasBed; bedSpawn = {d.bdX, d.bdZ};
         settings.dc = d.dc != 0; settings.wc = d.wc != 0;
         weather.Reset(settings.dc, settings.wc);
@@ -1762,7 +1774,7 @@ private:
             shaders.skinnedObj.SetV4("u_tint", {1, 1, 1, 1});
             shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
             shaders.skinnedObj.SetM4("u_model", boy.rootWorld);
-            shaders.skinnedObj.SetM4Array("u_bones[0]", boy.skinMats, 16);
+            shaders.skinnedObj.SetM4Array("u_bones[0]", boy.skinMats, PB_COUNT);
             pm.mesh.Draw();
             if (pm.doubleSided) glEnable(GL_CULL_FACE);
         }
@@ -2034,7 +2046,7 @@ private:
             shaders.skinnedObj.SetV4("u_tint", {0.95f, 0.92f, 0.90f, 1.0f});
             shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
             shaders.skinnedObj.SetM4("u_model", M);
-            shaders.skinnedObj.SetM4Array("u_bones[0]", bones, 16);
+            shaders.skinnedObj.SetM4Array("u_bones[0]", bones, PB_COUNT);
             m.Draw();
             if (ds) glEnable(GL_CULL_FACE);
         });
@@ -2654,12 +2666,18 @@ private:
             }
             if (world.ghostValid) {
                 world.ClearGrassNear(world.ghostPos.x, world.ghostPos.z, id == "tenda" ? 2.8f : 1.0f);
-                int pBi = -1; bool pOnC = false; Vec3 pLoc{}; float pDkY = world.ghostPos.y;
-                if (id == "obor" || id == "lentera") {
+                int pBi = -1; bool pOnC = false; Vec3 pLoc{}; float pLocRy = 0.0f; float pDkY = world.ghostPos.y;
+                if (World::CanPlaceOnBoat(id)) {
                     int bi = world.FindBoatUnder(world.ghostPos.x, world.ghostPos.z, pOnC, pLoc, pDkY);
-                    if (bi >= 0) { pBi = bi; pLoc.y = 0.57f; }
+                    if (bi >= 0) {
+                        const PlacedObj& b = world.placed[bi];
+                        float parentYaw = (pOnC && b.cargo.init) ? b.cargo.ry : b.ry;
+                        pBi = bi;
+                        pLocRy = WrapAngle(world.ghostRotY - parentYaw);
+                    }
                 }
-                world.placed.push_back({id, world.ghostPos.x, pBi >= 0 ? pDkY : world.ghostPos.y, world.ghostPos.z, world.ghostRotY, 1.0f, 0, 0, false, false, pBi, pOnC, pLoc, {}, {}});
+                world.placed.push_back({id, world.ghostPos.x, pBi >= 0 ? pDkY : world.ghostPos.y, world.ghostPos.z, world.ghostRotY, 1.0f, 0, 0, false, false, pBi, pOnC, pLoc, pLocRy, {}, {}});
+                if (pBi >= 0) world.SyncBoatChildren();
                 if (id == "tenda") {
                     hasBedSpawn = true;
                     bedSpawn = {world.ghostPos.x, world.ghostPos.z};
@@ -2740,6 +2758,10 @@ private:
                 for (auto& obj : world.placed) {
                     if (obj.parentBoatIdx == pIdx) obj.parentBoatIdx = -1;
                     else if (obj.parentBoatIdx > pIdx) obj.parentBoatIdx--;
+                }
+                for (auto& dr : world.drops) {
+                    if (dr.parentBoatIdx == pIdx) dr.parentBoatIdx = -1;
+                    else if (dr.parentBoatIdx > pIdx) dr.parentBoatIdx--;
                 }
                 for (auto& ent : entities.list) {
                     if (ent.boatIdx > pIdx) ent.boatIdx--;
@@ -3055,6 +3077,7 @@ private:
             if (ps.boatIdx >= 0) {
                 std::string bt; int bv = 0;
                 boats.Step(sdt, world, water, ps, audio, yaw, ui.camDragging, bt, bv);
+                world.SyncBoatChildren();
                 if (!bt.empty()) ui.ShowFeed(bt); if (bv) Vibrate(bv);
             } else {
                 float gh = world.H(ps.x, ps.z), dep = -0.35f - gh;
@@ -3158,25 +3181,11 @@ private:
 
         ps.at = std::max(0.0f, ps.at - sdt);
 
-        // Pose unboarded boats, sync ship-mounted torches/lanterns, & update drops / falling trees
+        // Pose unboarded boats, sync ship-mounted items/lights, & update drops / falling trees
         for (int i = 0; i < int(world.placed.size()); ++i) {
             if (World::IsBoat(world.placed[i].id) && i != ps.boatIdx) boats.Pose(world.placed[i], sdt, false, world.seed);
         }
-        for (auto& obj : world.placed) {
-            if (obj.parentBoatIdx >= 0 && obj.parentBoatIdx < int(world.placed.size())) {
-                const PlacedObj& b = world.placed[obj.parentBoatIdx];
-                if (World::IsBoat(b.id) && (!obj.parentOnCargo || b.hasCargo)) {
-                    Vec3 wp = obj.parentOnCargo
-                        ? World::CargoWorldPoint(b, obj.boatLocalPos.x, obj.boatLocalPos.y, obj.boatLocalPos.z)
-                        : World::BoatPointWorld(b, obj.boatLocalPos);
-                    obj.x = wp.x; obj.y = wp.y; obj.z = wp.z;
-                    obj.bs.pitch = (obj.parentOnCargo && b.cargo.init) ? b.cargo.pitch : b.bs.pitch;
-                    obj.bs.roll  = (obj.parentOnCargo && b.cargo.init) ? b.cargo.roll  : b.bs.roll;
-                } else {
-                    obj.parentBoatIdx = -1;
-                }
-            }
-        }
+        world.SyncBoatChildren();
         for (int i = int(world.falling.size()) - 1; i >= 0; --i) {
             auto& f = world.falling[i];
             if (!f.landed) {
@@ -3204,14 +3213,41 @@ private:
                 world.drops.erase(world.drops.begin() + i);
                 continue;
             }
-            float gh = world.H(d.pos.x, d.pos.z);
-            d.vel.y -= 18.0f * sdt; d.pos += d.vel * sdt;
-            if (gh < -0.35f && !GameData::IsHeavy(d.id)) {
-                float sf = -0.3f + std::sin(simNow * 1.4f + d.ph) * 0.03f;
-                if (d.pos.y <= sf && d.vel.y <= 0) { d.pos.y = sf; d.vel.y = 0; d.vel.x *= 0.95f; d.vel.z *= 0.95f; }
+            if (d.parentBoatIdx >= 0 && d.parentBoatIdx < int(world.placed.size()) &&
+                World::IsBoat(world.placed[d.parentBoatIdx].id) &&
+                (!d.parentOnCargo || world.placed[d.parentBoatIdx].hasCargo)) {
+                const PlacedObj& b = world.placed[d.parentBoatIdx];
+                Vec3 wp = d.parentOnCargo
+                    ? World::CargoWorldPoint(b, d.boatLocalPos.x, d.boatLocalPos.y, d.boatLocalPos.z)
+                    : World::BoatPointWorld(b, d.boatLocalPos);
+                d.pos = wp;
+                d.vel = {0, 0, 0};
             } else {
-                float fy = gh + 0.16f;
-                if (d.pos.y <= fy && d.vel.y <= 0) { d.pos.y = fy; if (d.vel.y < -1.6f) d.vel.y = -d.vel.y * 0.38f; else d.vel = {0,0,0}; }
+                d.parentBoatIdx = -1;
+                float gh = world.H(d.pos.x, d.pos.z);
+                bool dOnC = false; Vec3 dLoc{}; float dkY = -1e9f;
+                int dBi = world.FindBoatUnder(d.pos.x, d.pos.z, dOnC, dLoc, dkY);
+                d.vel.y -= 18.0f * sdt; d.pos += d.vel * sdt;
+                if (dBi >= 0 && d.pos.y >= dkY - 0.55f && d.pos.y <= dkY + 0.16f && d.vel.y <= 0.0f) {
+                    if (d.vel.y < -1.8f) {
+                        d.pos.y = dkY + 0.16f;
+                        d.vel.y = -d.vel.y * 0.34f;
+                    } else {
+                        d.parentBoatIdx = dBi;
+                        d.parentOnCargo = dOnC;
+                        d.boatLocalPos = {dLoc.x, dLoc.y + 0.14f, dLoc.z};
+                        d.vel = {0, 0, 0};
+                        const PlacedObj& b = world.placed[dBi];
+                        d.pos = dOnC ? World::CargoWorldPoint(b, d.boatLocalPos.x, d.boatLocalPos.y, d.boatLocalPos.z)
+                                     : World::BoatPointWorld(b, d.boatLocalPos);
+                    }
+                } else if (gh < -0.35f && !GameData::IsHeavy(d.id)) {
+                    float sf = -0.3f + std::sin(simNow * 1.4f + d.ph) * 0.03f;
+                    if (d.pos.y <= sf && d.vel.y <= 0) { d.pos.y = sf; d.vel.y = 0; d.vel.x *= 0.95f; d.vel.z *= 0.95f; }
+                } else {
+                    float fy = gh + 0.16f;
+                    if (d.pos.y <= fy && d.vel.y <= 0) { d.pos.y = fy; if (d.vel.y < -1.6f) d.vel.y = -d.vel.y * 0.38f; else d.vel = {0,0,0}; }
+                }
             }
             if (d.age > d.pd && !busy && ps.hp > 0) {
                 float dd = std::hypot(ps.x - d.pos.x, ps.z - d.pos.z);
@@ -3222,7 +3258,8 @@ private:
                         d.n -= tk; audio.Play("pick");
                         if (d.n <= 0) world.drops.erase(world.drops.begin() + i);
                     }
-                } else if (dd < 2.8f && d.age > 0.9f) {
+                } else if (dd < 2.8f && d.age > 0.9f && inv.FreeRoom(d.id) > 0) {
+                    d.parentBoatIdx = -1;
                     d.pos = Lerp(d.pos, {ps.x, ps.y + 0.8f, ps.z}, std::min(1.0f, sdt * 7.0f));
                 }
             }
@@ -3882,7 +3919,7 @@ private:
             DrawSkinnedCharacterAndArmor(gShIdx, boy.skinMats, false,
                 [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds, float) {
                     ensureSkSh();
-                    shSkinnedDraw(m, M, bones, tex, tint, ds, 16);
+                    shSkinnedDraw(m, M, bones, tex, tint, ds, PB_COUNT);
                 });
             entities.RenderShadows({qx, ps.y, qz}, 36.0f, simNow,
                 [&](const GPUMesh& m, const Mat4& M, GLuint, const Vec4&) {
@@ -4130,7 +4167,7 @@ private:
                 shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
             };
             bool skinnedBound = false;
-            auto drawSkinnedFast = [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds, float alphaCut = 0.0f) {
+            auto drawSkinnedFast = [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds, float alphaCut = 0.0f, int boneCnt = 16) {
                 if (!skinnedBound) { initSkinnedFrame(); skinnedBound = true; }
                 if (ds) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
                 glActiveTexture(GL_TEXTURE0);
@@ -4140,7 +4177,7 @@ private:
                 shaders.skinnedObj.SetV4("u_tint", tint);
                 shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
                 shaders.skinnedObj.SetM4("u_model", M);
-                shaders.skinnedObj.SetM4Array("u_bones[0]", bones, 16);
+                shaders.skinnedObj.SetM4Array("u_bones[0]", bones, std::min(46, std::max(1, boneCnt)));
                 m.Draw();
                 if (ds) glEnable(GL_CULL_FACE);
             };
@@ -4220,12 +4257,12 @@ private:
                 } else if (p.id == "tenda") {
                     glDisable(GL_CULL_FACE);
                     const auto* tm = userModels.GetStatic("tenda");
-                    drawObjFast(tm ? tm->mesh : objMeshes.tentMesh, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}), 0);
+                    drawObjFast(tm ? tm->mesh : objMeshes.tentMesh, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1}), 0);
                     glEnable(GL_CULL_FACE);
                 } else if (p.id == "meja_kerja") {
-                    drawObjFast(objMeshes.craftTable, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(0, p.ry * kRad2Deg, 0), {1,1,1}), textures.craftTableTop);
+                    drawObjFast(objMeshes.craftTable, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1}), textures.craftTableTop);
                 } else if (p.id == "obor") {
-                    Mat4 TM = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, 0, p.bs.roll * kRad2Deg), {1,1,1});
+                    Mat4 TM = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
                     drawObjFast(objMeshes.torchBody, TM, textures.barkTree, {1,1,1,1}, p.isOut ? Vec3{0,0,0} : Vec3{0.58f, 0.22f, 0.04f});
                 } else if (p.id == "lentera") {
                     glDisable(GL_CULL_FACE);
@@ -4233,7 +4270,7 @@ private:
                     drawObjFast(objMeshes.lanternMesh, LM, 0, {1,1,1,1}, {0.68f, 0.46f, 0.14f});
                     glEnable(GL_CULL_FACE);
                 } else if (p.id == "api") {
-                    drawObjFast(objMeshes.fireLogs, Mat4::TRS({p.x, p.y, p.z}, Quat::Identity(), {1,1,1}), textures.barkTree);
+                    drawObjFast(objMeshes.fireLogs, Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1}), textures.barkTree);
                 }
             }
             if (!isRefl) {
@@ -4252,7 +4289,10 @@ private:
                 int gIdx = 0;
                 const Mat4* activeSkinMats = isFpsRender ? boy.fpsSkinMats : boy.skinMats;
                 if (boy.playerModels[gIdx].valid) {
-                    DrawSkinnedCharacterAndArmor(gIdx, activeSkinMats, isFpsRender, drawSkinnedFast);
+                    DrawSkinnedCharacterAndArmor(gIdx, activeSkinMats, isFpsRender,
+                        [&](const SkinnedGPUMesh& m, const Mat4& M, const Mat4* bones, GLuint tex, const Vec4& tint, bool ds, float ac) {
+                            drawSkinnedFast(m, M, bones, tex, tint, ds, ac, PB_COUNT);
+                        });
                 } else {
                     bool hasHelm  = !inv.armor[0].empty() && userModels.GetArmor(gIdx, inv.armor[0].id);
                     bool hasVest  = !inv.armor[1].empty() && userModels.GetArmor(gIdx, inv.armor[1].id);
@@ -4598,12 +4638,14 @@ private:
             if (p.isOut) continue;
             if (p.id == "api" || p.id == "kapal_camp") {
                 Vec3 fp = World::FireWorldPos(p);
+                Mat4 FM = Mat4::TRS(fp, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
                 float fk = (0.45f + 0.55f * std::min(1.0f, p.fuel * 3.0f)) * (1.0f - 0.45f * Clamp01(p.dw));
                 float sc = (0.85f + 0.2f * std::sin(simNow * 14 + p.x)) * fk * (p.id == "kapal_camp" ? 0.84f : 1.0f);
                 float layers[4][4] = {{0,0,0.95f,1.45f}, {0.13f,0.10f,0.60f,1.02f}, {-0.12f,-0.13f,0.52f,0.90f}, {0,0,0.38f,0.72f}};
                 float seeds[4] = {1.3f, 4.7f, 8.1f, 11.9f};
                 for (int l = 0; l < 4; ++l) {
-                    shaders.flame.SetV3("u_origin", {fp.x + layers[l][0], fp.y + 0.14f, fp.z + layers[l][1]});
+                    Vec3 orig = (p.id == "api") ? FM.TransformPoint({layers[l][0], 0.14f, layers[l][1]}) : Vec3{fp.x + layers[l][0], fp.y + 0.14f, fp.z + layers[l][1]};
+                    shaders.flame.SetV3("u_origin", orig);
                     shaders.flame.SetF1("u_width", layers[l][2] * sc);
                     shaders.flame.SetF1("u_height", layers[l][3] * sc);
                     shaders.flame.SetF1("u_seed", p.x * 0.5f + seeds[l]);
@@ -4611,12 +4653,14 @@ private:
                     objMeshes.flameQuad.Draw();
                 }
             } else if (p.id == "obor") {
-                shaders.flame.SetV3("u_origin", {p.x, p.y + 1.32f, p.z});
+                Mat4 TM = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
+                shaders.flame.SetV3("u_origin", TM.TransformPoint({0, 1.32f, 0}));
                 shaders.flame.SetF1("u_width", 0.34f); shaders.flame.SetF1("u_height", 0.60f);
                 shaders.flame.SetF1("u_seed", p.z * 0.7f); shaders.flame.SetF1("u_intensity", 1.0f);
                 objMeshes.flameQuad.Draw();
             } else if (p.id == "lentera") {
-                shaders.flame.SetV3("u_origin", {p.x, p.y + 0.25f, p.z});
+                Mat4 LM = Mat4::TRS({p.x, p.y, p.z}, Quat::EulerDeg(p.bs.pitch * kRad2Deg, p.ry * kRad2Deg, p.bs.roll * kRad2Deg), {1,1,1});
+                shaders.flame.SetV3("u_origin", LM.TransformPoint({0, 0.25f, 0}));
                 shaders.flame.SetF1("u_width", 0.16f); shaders.flame.SetF1("u_height", 0.26f);
                 shaders.flame.SetF1("u_seed", p.x * 0.9f); shaders.flame.SetF1("u_intensity", 1.15f);
                 objMeshes.flameQuad.Draw();
