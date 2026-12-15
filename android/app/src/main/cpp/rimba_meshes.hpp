@@ -358,7 +358,7 @@ struct ObjectMeshBank {
     GPUMesh trunkTree, trunkBirch, trunkAutumn, trunkPine;
     GPUMesh crownTree, crownBirch, crownAutumn, crownPine;
     GPUMesh cactus[3], rock, ore, bushWood, bushLeaves, bushBerries, grassMesh;
-    GPUMesh boatHull, boatGlass, boatWheel, boatCargo, boatCampHull, boatCampGlass, boatCampBench, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, dynRope, fireLogs, fireGlowDisc, tentMesh, craftTable;
+    GPUMesh boatHull, boatGlass, boatWheel, boatCargo, boatCampHull, boatCampGlass, boatCampBench, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, dynRope, dynTracer, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
     GPUMesh vfxDisc, vfxCrescent, vfxPillar, vfxOrb;
     GPUMesh menuSnowGround, menuSnowPine, menuSpear, menuSnowMtn;
@@ -420,6 +420,39 @@ struct ObjectMeshBank {
                 idx.push_back(r0 + s);  idx.push_back(r1 + s);  idx.push_back(r1 + ns);
                 idx.push_back(r0 + s);  idx.push_back(r1 + ns); idx.push_back(r0 + ns);
             }
+        }
+        dst.UpdateDynamic(verts, idx);
+    }
+
+    // Tapered screen-facing additive bullet/arrow tracer ribbon with glowing tip and clean tail fade
+    static void BuildArrowTracerRibbon(const Vec3* pts, int nPts, const Vec3& camPos, float halfW,
+                                       const Vec4& headCol, const Vec4& tailCol, GPUMesh& dst) {
+        if (!pts || nPts < 2) return;
+        std::vector<Vertex> verts;
+        std::vector<uint32_t> idx;
+        verts.reserve(size_t(nPts) * 2);
+        idx.reserve(size_t(nPts - 1) * 6);
+        for (int i = 0; i < nPts; ++i) {
+            Vec3 tan = (i == 0) ? (pts[1] - pts[0])
+                     : (i == nPts - 1) ? (pts[nPts - 1] - pts[nPts - 2])
+                     : (pts[i + 1] - pts[i - 1]);
+            if (tan.LenSq() < 1e-8f) tan = {0, 0, 1};
+            else tan = tan.Normalized();
+            Vec3 toCam = camPos - pts[i];
+            Vec3 side = Cross(tan, toCam);
+            if (side.LenSq() < 1e-8f) side = Cross(tan, {0, 1, 0});
+            if (side.LenSq() < 1e-8f) side = {1, 0, 0};
+            side = side.Normalized();
+            float u = float(i) / float(nPts - 1);
+            float w = halfW * (0.14f + 0.86f * u);
+            Vec4 col = LerpColor(tailCol, headCol, u);
+            verts.push_back({pts[i] - side * w, {0, 1, 0}, {0.0f, u}, col});
+            verts.push_back({pts[i] + side * w, {0, 1, 0}, {1.0f, u}, col});
+        }
+        for (int i = 0; i < nPts - 1; ++i) {
+            uint32_t a = uint32_t(i * 2), b = a + 1, c = a + 2, d = a + 3;
+            idx.push_back(a); idx.push_back(b); idx.push_back(d);
+            idx.push_back(a); idx.push_back(d); idx.push_back(c);
         }
         dst.UpdateDynamic(verts, idx);
     }
@@ -528,35 +561,34 @@ struct ObjectMeshBank {
             auto putCards = [&](const Vec3& pos, float sz) {
                 Vec4 c = sampleCol(pos);
                 Vec3 rN = Vec3{pos.x - ctr.x, (pos.y - ctr.y) * 0.7f + 0.35f, pos.z - ctr.z}.Normalized();
-                for (int k = 0; k < 2; ++k) {
-                    Vec3 n = (rN * 0.55f + Vec3{0, 0.32f, 0} + rv() * 0.85f).Normalized();
-                    float s2 = sz * (0.82f + rng.Next() * 0.38f);
-                    cl.AddLeafCard(pos, n, rng.Next() * kTau, s2, s2, c, rN);
-                }
+                Vec3 n = (rN * 0.62f + Vec3{0, 0.38f, 0} + rv() * 0.72f).Normalized();
+                float s2 = sz * (0.94f + rng.Next() * 0.36f);
+                cl.AddLeafCard(pos, n, rng.Next() * kTau, s2, s2, c, rN);
             };
-            for (const auto& t : tips) for (int j = 0; j < 2; ++j) putCards(t.p + rv() * (cs * 0.34f) + t.d * (cs * 0.14f), cs);
-            for (const auto& g : segs) if (rng.Next() < 0.78f) putCards(Lerp(g.s, g.e, 0.5f + rng.Next() * 0.4f) + rv() * (cs * 0.28f), cs * 0.9f);
-            for (int k = 0; k < 16 && !segs.empty(); ++k) {
+            for (const auto& t : tips) putCards(t.p + rv() * (cs * 0.28f) + t.d * (cs * 0.14f), cs * 1.12f);
+            for (const auto& g : segs) if (rng.Next() < 0.68f) putCards(Lerp(g.s, g.e, 0.55f + rng.Next() * 0.38f) + rv() * (cs * 0.24f), cs * 0.96f);
+            for (int k = 0; k < 6 && !segs.empty(); ++k) {
                 const auto& g = segs[rng.RangeInt(0, int(segs.size()))];
-                putCards(Lerp(g.s, g.e, 0.35f + rng.Next() * 0.65f) + rv() * (cs * 0.4f), cs * 0.84f);
+                putCards(Lerp(g.s, g.e, 0.45f + rng.Next() * 0.52f) + rv() * (cs * 0.32f), cs * 0.92f);
             }
 
             tw.Upload(trunkDst);
             cl.Upload(crownDst);
         };
 
-        buildBroad(trunkTree, crownTree, 31u, 3.25f, 0.33f, 0.48f, 6, 0.46f, 0.68f, 1.18f, 1.95f, 1.72f, 5, false,
-                   {{2.8f, 0x2f7d2b}, {4.9f, 0x52ad42}, {7.1f, 0x8ad658}});
-        buildBroad(trunkBirch, crownBirch, 53u, 4.75f, 0.17f, 0.42f, 7, 0.38f, 0.32f, 0.74f, 1.40f, 1.24f, 3, true,
-                   {{3.3f, 0x9eb844}, {6.2f, 0xe4e276}});
-        buildBroad(trunkAutumn, crownAutumn, 79u, 2.85f, 0.37f, 0.48f, 6, 0.44f, 0.85f, 1.30f, 1.92f, 1.82f, 5, false,
-                   {{2.5f, 0x458b34}, {3.6f, 0x86b438}, {4.5f, 0xe0aa34}, {5.2f, 0xe8742c}, {6.4f, 0xc63420}});
+        // Tall elevated trunks & airy high canopies (~55% less overdraw, well clear of camera & player head)
+        buildBroad(trunkTree, crownTree, 31u, 5.40f, 0.35f, 0.46f, 5, 0.62f, 0.64f, 1.12f, 2.05f, 1.88f, 5, false,
+                   {{4.8f, 0x2f7d2b}, {7.0f, 0x52ad42}, {9.4f, 0x8ad658}});
+        buildBroad(trunkBirch, crownBirch, 53u, 6.80f, 0.19f, 0.40f, 6, 0.58f, 0.34f, 0.72f, 1.48f, 1.38f, 3, true,
+                   {{5.2f, 0x9eb844}, {8.8f, 0xe4e276}});
+        buildBroad(trunkAutumn, crownAutumn, 79u, 5.00f, 0.38f, 0.46f, 5, 0.60f, 0.80f, 1.24f, 2.00f, 1.96f, 5, false,
+                   {{4.3f, 0x458b34}, {5.4f, 0x86b438}, {6.4f, 0xe0aa34}, {7.2f, 0xe8742c}, {8.6f, 0xc63420}});
 
-        // Remodeled Alpine Spruce (sweeping J-curved tiered boughs + 12 whorls + tall leader spire)
+        // Tall Remodeled Alpine Spruce (high clean trunk base, 8 tiered whorls, low overdraw)
         {
             MeshBuilder tw, cl;
             Mulberry rng(117u);
-            float th = 6.9f, r0 = 0.24f, y0 = 1.45f, rb = 2.05f;
+            float th = 9.40f, r0 = 0.27f, y0 = 3.10f, rb = 2.15f;
             int N = 7;
             Vec3 spPts[8];
             spPts[0] = {0, -0.42f, 0};
@@ -566,43 +598,42 @@ struct ObjectMeshBank {
                 float rA = r0 * (1.28f - 1.16f * u0) * (1.0f + 0.36f * std::max(0.0f, 1.0f - u0 * 4.0f));
                 float rB = std::max(0.012f, r0 * (1.28f - 1.16f * u1) * (1.0f + 0.36f * std::max(0.0f, 1.0f - u1 * 4.0f)));
                 tw.AddCylinder(spPts[i - 1], spPts[i] - spPts[i - 1], (spPts[i] - spPts[i - 1]).Len(),
-                               rA, rB, 8, {1, 1, 1, 1}, i == N, false, 1.5f);
+                               rA, rB, 7, {1, 1, 1, 1}, i == N, false, 1.5f);
             }
             for (int i = 0; i < 4; ++i) {
                 float yw = i * kTau / 4.0f + rng.Next() * 0.5f;
-                tw.AddCylinder({std::cos(yw) * 0.11f, 0.18f, std::sin(yw) * 0.11f},
-                               Vec3{std::cos(yw) * 0.86f, -0.48f, std::sin(yw) * 0.86f}.Normalized(), 0.66f, 0.15f, 0.025f, 5, {1,1,1,1});
+                tw.AddCylinder({std::cos(yw) * 0.12f, 0.18f, std::sin(yw) * 0.12f},
+                               Vec3{std::cos(yw) * 0.86f, -0.48f, std::sin(yw) * 0.86f}.Normalized(), 0.72f, 0.16f, 0.025f, 5, {1,1,1,1});
             }
             auto pCol = [&](float y, float r) {
-                float t = Clamp01((y - 1.4f) / 5.7f);
+                float t = Clamp01((y - 3.0f) / 6.2f);
                 Vec4 c = t < 0.5f ? LerpColor(HexColor(0x1a522c), HexColor(0x2d7c42), t * 2.0f)
                                   : LerpColor(HexColor(0x2d7c42), HexColor(0x4ea858), (t - 0.5f) * 2.0f);
                 float k = 1.15f * (0.58f + 0.42f * Clamp01(r / 1.6f));
                 return Vec4{c.x * k, c.y * k, c.z * k, 1.0f};
             };
-            for (int i = 0; i < 12; ++i) {
-                float t = i / 11.0f;
-                float y = y0 + (th - y0 - 0.55f) * t;
-                float Rl = rb * (1.0f - std::pow(t, 0.88f) * 0.88f) + 0.24f;
-                int nb = 6 - (t > 0.72f ? 1 : 0);
+            for (int i = 0; i < 8; ++i) {
+                float t = i / 7.0f;
+                float y = y0 + (th - y0 - 0.65f) * t;
+                float Rl = rb * (1.0f - std::pow(t, 0.88f) * 0.86f) + 0.28f;
+                int nb = 5 - (t > 0.72f ? 1 : 0);
                 float off = rng.Next() * kTau;
                 for (int j = 0; j < nb; ++j) {
                     float az = off + j * kTau / nb + (rng.Next() - 0.5f) * 0.35f;
-                    Vec3 d0 = Vec3{std::cos(az), -0.34f * (1.0f - t * 0.65f), std::sin(az)}.Normalized();
-                    Vec3 d1 = Vec3{std::cos(az),  0.14f + 0.18f * t, std::sin(az)}.Normalized();
-                    float len = Rl * (0.88f + rng.Next() * 0.26f);
+                    Vec3 d0 = Vec3{std::cos(az), -0.26f * (1.0f - t * 0.65f), std::sin(az)}.Normalized();
+                    Vec3 d1 = Vec3{std::cos(az),  0.18f + 0.18f * t, std::sin(az)}.Normalized();
+                    float len = Rl * (0.90f + rng.Next() * 0.24f);
                     Vec3 s{std::cos(az) * 0.04f, y + (rng.Next() - 0.5f) * 0.08f, std::sin(az) * 0.04f};
                     Vec3 mid = s + d0 * (len * 0.55f);
-                    tw.AddCylinder(s, d0, len * 0.55f, 0.046f, 0.024f, 4, {1,1,1,1}, false);
-                    tw.AddCylinder(mid, d1, len * 0.48f, 0.024f, 0.010f, 4, {1,1,1,1}, false);
+                    tw.AddCylinder(s, d0, len * 0.55f, 0.048f, 0.025f, 4, {1,1,1,1}, false);
+                    tw.AddCylinder(mid, d1, len * 0.48f, 0.025f, 0.010f, 4, {1,1,1,1}, false);
                     Vec4 col = pCol(y, len * 0.7f);
                     Vec3 rN = Vec3{std::cos(az), 0.45f, std::sin(az)}.Normalized();
-                    cl.AddSprigCard(s, d0, len * 0.72f, len * 0.72f, 0.0f, col, rN);
-                    cl.AddSprigCard(mid * 0.85f + s * 0.15f, d1, len * 0.75f, len * 0.82f, 0.68f * ((j & 1) ? 1.0f : -1.0f), col, rN);
+                    cl.AddSprigCard(s + d0 * (len * 0.10f), (d1 * 0.65f + d0 * 0.35f).Normalized(), len * 1.05f, len * 0.96f, 0.28f * ((j & 1) ? 1.0f : -1.0f), col, rN);
                 }
             }
-            cl.AddSprigCard({0, th - 0.68f, 0}, {0, 1, 0}, 1.05f, 0.92f, 0.0f, HexColor(0x52aa5a), {0, 1, 0});
-            cl.AddSprigCard({0, th - 0.68f, 0}, {0, 1, 0}, 1.05f, 0.92f, 1.57f, HexColor(0x52aa5a), {0, 1, 0});
+            cl.AddSprigCard({0, th - 0.78f, 0}, {0, 1, 0}, 1.25f, 1.05f, 0.0f, HexColor(0x52aa5a), {0, 1, 0});
+            cl.AddSprigCard({0, th - 0.78f, 0}, {0, 1, 0}, 1.25f, 1.05f, 1.57f, HexColor(0x52aa5a), {0, 1, 0});
             tw.Upload(trunkPine);
             cl.Upload(crownPine);
         }
@@ -1411,7 +1442,7 @@ struct ObjectMeshBank {
         rock.Destroy(); ore.Destroy();
         bushWood.Destroy(); bushLeaves.Destroy(); bushBerries.Destroy(); grassMesh.Destroy();
         boatHull.Destroy(); boatGlass.Destroy(); boatWheel.Destroy(); boatCargo.Destroy(); boatCampHull.Destroy(); boatCampGlass.Destroy(); boatCampBench.Destroy();
-        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); ropeSeg.Destroy(); dynRope.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
+        torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); ropeSeg.Destroy(); dynRope.Destroy(); dynTracer.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();
         vfxDisc.Destroy(); vfxCrescent.Destroy(); vfxPillar.Destroy(); vfxOrb.Destroy();

@@ -465,10 +465,40 @@ public:
             mb.AddCylinder({0,-0.02f,-0.05f}, {0,0,1}, 0.18f, 0.024f, 0.024f, 7, leather);
             mb.AddBox(Mat4::TRS({0,0,0.12f}, Quat::Identity(), {0.22f,0.04f,0.04f}), gold);
             mb.AddBox(Mat4::TRS({0,0,0.42f}, Quat::Identity(), {0.025f,0.07f,0.54f}), steel);
+        } else if (id == "pedang_api") {
+            heldHasFlame = true;
+            Vec4 crimson = HexColor(0x98241c), edgeGold = HexColor(0xffb83c);
+            mb.AddCylinder({0,-0.02f,-0.08f}, {0,0,1}, 0.24f, 0.028f, 0.026f, 8, HexColor(0x281414));
+            mb.AddBox(Mat4::TRS({0,0,-0.10f}, Quat::Identity(), {0.06f,0.06f,0.06f}), gold);
+            mb.AddBox(Mat4::TRS({0,0,0.16f}, Quat::Identity(), {0.30f,0.065f,0.055f}), gold);
+            mb.AddBox(Mat4::TRS({0,0,0.54f}, Quat::Identity(), {0.032f,0.11f,0.74f}), crimson);
+            mb.AddBox(Mat4::TRS({0,0,0.54f}, Quat::Identity(), {0.040f,0.045f,0.68f}), edgeGold);
+            mb.AddCylinder({0,0,0.91f}, {0,0,1}, 0.14f, 0.055f, 0.004f, 4, edgeGold);
+        } else if (id == "kapak_perang") {
+            Vec4 hWood = HexColor(0x5a341a), bladeS = HexColor(0xb8c4d4), glowG = HexColor(0x4be090);
+            mb.AddCylinder({0,-0.02f,-0.14f}, {0,0,1}, 1.04f, 0.030f, 0.026f, 8, hWood);
+            mb.AddBox(Mat4::TRS({0,-0.02f,0.74f}, Quat::Identity(), {0.07f,0.08f,0.16f}), gold);
+            mb.AddBox(Mat4::TRS({0,-0.15f,0.75f}, Quat::EulerDeg(10,0,0), {0.036f,0.28f,0.24f}), bladeS);
+            mb.AddBox(Mat4::TRS({0, 0.11f,0.75f}, Quat::EulerDeg(-10,0,0), {0.036f,0.24f,0.20f}), HexColor(0x909aa8));
+            mb.AddBlob({0,-0.02f,0.75f}, {0.048f,0.048f,0.048f}, 0, 1, glowG, 4, 6);
         } else if (id == "tombak") {
             mb.AddCylinder({0,-0.02f,-0.25f}, {0,0,1}, 1.18f, 0.022f, 0.020f, 7, wood);
             mb.AddCylinder({0,-0.02f,0.92f}, {0,0,1}, 0.24f, 0.045f, 0.004f, 4, HexColor(0xb8c0cc));
             mb.AddBox(Mat4::TRS({0,-0.02f,0.88f}, Quat::Identity(), {0.055f,0.055f,0.04f}), gold);
+        } else if (id == "tombak_petir") {
+            Vec4 darkShaft = HexColor(0x3a2a4c), boltBlue = HexColor(0x78dcff);
+            mb.AddCylinder({0,-0.02f,-0.32f}, {0,0,1}, 1.38f, 0.024f, 0.022f, 8, darkShaft);
+            mb.AddBox(Mat4::TRS({0,-0.02f,1.02f}, Quat::Identity(), {0.20f,0.055f,0.055f}), gold);
+            mb.AddCylinder({0,-0.02f,1.04f}, {0,0,1}, 0.34f, 0.045f, 0.004f, 4, boltBlue);
+            mb.AddCylinder({-0.10f,-0.02f,1.02f}, {0,0,1}, 0.22f, 0.024f, 0.003f, 4, HexColor(0xbceeff));
+            mb.AddCylinder({ 0.10f,-0.02f,1.02f}, {0,0,1}, 0.22f, 0.024f, 0.003f, 4, HexColor(0xbceeff));
+        } else if (id == "crossbow") {
+            Vec4 darkW = HexColor(0x5c381c), steel = HexColor(0x4a6884), crystal = HexColor(0x68eaff);
+            mb.AddBox(Mat4::TRS({0,-0.01f,0.12f}, Quat::Identity(), {0.065f,0.075f,0.44f}), darkW);
+            mb.AddBox(Mat4::TRS({0,0.028f,0.16f}, Quat::Identity(), {0.048f,0.028f,0.34f}), gold);
+            mb.AddBox(Mat4::TRS({ 0.15f,0.02f,0.28f}, Quat::EulerDeg(0,-22,0), {0.26f,0.028f,0.045f}), steel);
+            mb.AddBox(Mat4::TRS({-0.15f,0.02f,0.28f}, Quat::EulerDeg(0, 22,0), {0.26f,0.028f,0.045f}), steel);
+            mb.AddBox(Mat4::TRS({0,0.045f,0.24f}, Quat::Identity(), {0.024f,0.024f,0.28f}), crystal);
         } else if (id == "busur") {
             mb.AddBox(Mat4::TRS({0, 0.0f, 0.015f}, Quat::Identity(), {0.040f, 0.14f, 0.044f}), leather);
             for (int k = -4; k <= 4; ++k) {
@@ -589,7 +619,8 @@ public:
         std::string target = "Idle_Loop";
         float speed = 1.0f, fade = 0.16f;
         float sp = s.sl > 0.0f ? s.slsp : (busy ? (s.sit ? 0.0f : s.mv) : Clamp01(smoothVel / 5.4f));
-        bool isTool = heldId == "kapak" || heldId == "beliung" || heldId == "pedang" || heldId == "pedangB" || heldId == "tombak";
+        bool isTool = heldId == "kapak" || heldId == "beliung" || heldId == "pedang" || heldId == "pedangB" ||
+                      heldId == "tombak" || heldId == "pedang_api" || heldId == "kapak_perang" || heldId == "tombak_petir";
         bool hasHeld = !heldId.empty() && heldId.rfind("pancing", 0) != 0;
 
         if (s.hp <= 0.0f) { prevGait = 0; target = "Death01"; speed = 1.0f; fade = 0.14f; }
@@ -683,7 +714,7 @@ public:
             float uSpd = 1.80f;
             if (hitT > 0.0f) { uClip = "Hit_Chest"; uSpd = 1.20f; }
             else if (actionPickup) { uClip = "Consume"; uSpd = 2.05f; }
-            else if (heldId == "kapak" || heldId == "beliung") { uClip = "TreeChopping_Loop"; uSpd = 1.95f; }
+            else if (heldId == "kapak" || heldId == "beliung" || heldId == "kapak_perang") { uClip = "TreeChopping_Loop"; uSpd = heldId == "kapak_perang" ? 1.75f : 1.95f; }
             else if (actionSwing || isTool) {
                 static const char* kSw[3] = {"Sword_Regular_A", "Sword_Attack", "Sword_Regular_B"};
                 static const float kSwSpd[3] = {1.05f, 2.55f, 1.15f};
@@ -809,7 +840,7 @@ public:
         }
 
         // Spyglass & Fluid Left-Hold + Right-Hand Draw Archer Pose
-        float tgtAim = (bowCharge > 0.001f && heldId == "busur" && s.sl <= 0.0f && s.hp > 0.0f && s.boatIdx < 0) ? 1.0f : 0.0f;
+        float tgtAim = (bowCharge > 0.001f && (heldId == "busur" || heldId == "crossbow") && s.sl <= 0.0f && s.hp > 0.0f && s.boatIdx < 0) ? 1.0f : 0.0f;
         bowAimBlend += (tgtAim - bowAimBlend) * std::min(1.0f, dt * 11.0f);
         float tgtPull = (tgtAim > 0.5f) ? Smooth(Clamp01(bowCharge)) : 0.0f;
         bowPullSmooth += (tgtPull - bowPullSmooth) * std::min(1.0f, dt * 15.0f);
@@ -817,6 +848,16 @@ public:
         if (spyglass && s.sl <= 0.0f && s.hp > 0.0f) {
             curPose.rot[B_ARM_R]  = Quat::EulerDeg(-98.0f + Clamp(camPitch * kRad2Deg * 0.55f, -24.0f, 24.0f), 14.0f, 16.0f);
             curPose.rot[B_FORE_R] = Quat::EulerDeg(-92.0f, -10.0f, 0);
+        } else if ((bowAimBlend > 0.005f || bowReleaseT > 0.001f) && heldId == "crossbow" && s.sl <= 0.0f && s.hp > 0.0f && s.boatIdx < 0) {
+            float rec = (bowReleaseT > 0.0f) ? std::sin(Clamp01(bowReleaseT / 0.30f) * kPi) : 0.0f;
+            float b = Clamp01(std::max(bowAimBlend, (bowReleaseT > 0.0f) ? 0.85f * Clamp01(bowReleaseT / 0.30f) : 0.0f));
+            float pt = Clamp(camPitch * kRad2Deg * 0.72f, -36.0f, 36.0f);
+            curPose.rot[B_SPINE]  = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(2.0f, -12.0f, 0), b * 0.8f);
+            curPose.rot[B_HEAD]   = Quat::Slerp(curPose.rot[B_HEAD],  Quat::EulerDeg(-2.0f + pt * 0.5f, 14.0f, 0), b);
+            curPose.rot[B_ARM_R]  = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-88.0f + pt - rec * 9.0f, 6.0f, 0), b);
+            curPose.rot[B_FORE_R] = Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-10.0f + rec * 14.0f, 0, 0), b);
+            curPose.rot[B_ARM_L]  = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-66.0f + pt, 38.0f, 4.0f), b);
+            curPose.rot[B_FORE_L] = Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-42.0f, 0, 0), b);
         } else if ((bowAimBlend > 0.005f || bowReleaseT > 0.001f) && heldId == "busur" && s.sl <= 0.0f && s.hp > 0.0f && s.boatIdx < 0) {
             float rec = (bowReleaseT > 0.0f) ? std::sin(Clamp01(bowReleaseT / 0.30f) * kPi) : 0.0f;
             float b = Clamp01(std::max(bowAimBlend, (bowReleaseT > 0.0f) ? 0.85f * Clamp01(bowReleaseT / 0.30f) : 0.0f));
@@ -1117,8 +1158,8 @@ public:
                             tR = lerpHand(tRelax, tJog, runU * 0.6f);
                         } else {
                             tR = tGrip;
-                            if (heldId == "pedang" || heldId == "pedangB" || heldId == "tombak") tR.wristFwd = 14.0f;
-                            else if (heldId == "kapak" || heldId == "beliung") tR.wristFwd = 10.0f;
+                            if (heldId == "pedang" || heldId == "pedangB" || heldId == "pedang_api" || heldId == "tombak" || heldId == "tombak_petir") tR.wristFwd = 14.0f;
+                            else if (heldId == "kapak" || heldId == "beliung" || heldId == "kapak_perang" || heldId == "crossbow") tR.wristFwd = 10.0f;
                         }
                     }
                 }

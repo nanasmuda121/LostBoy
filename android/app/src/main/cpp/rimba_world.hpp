@@ -74,12 +74,23 @@ struct ArrowProj {
     Vec3 pos{}, vel{}, dir{0, 0, 1};
     float age = 0.0f;
     bool stuck = false;
-    int damage = 8;
+    int damage = 5;
     int stuckEntId = -1;
     Vec3 localOff{};
     float localYaw = 0.0f;
     float pitchUp = 0.0f;
     std::string stuckObjKey;
+    bool isCrossbow = false;
+    std::vector<Vec3> trail;
+};
+
+struct ArrowTraceFx {
+    std::vector<Vec3> pts;
+    float age = 0.0f;
+    float life = 0.48f;
+    bool hitEnemy = false;
+    float halfW = 0.065f;
+    Vec4 col{1.0f, 0.86f, 0.36f, 1.0f};
 };
 
 class World {
@@ -91,6 +102,7 @@ public:
     std::vector<WorldDrop> drops;
     std::vector<FallingTree> falling;
     std::vector<ArrowProj> arrows;
+    std::vector<ArrowTraceFx> arrowTraces;
     std::vector<Particle> embers, smoke;
 
     std::string ghostId;
@@ -111,6 +123,7 @@ public:
         drops.clear();
         falling.clear();
         arrows.clear();
+        arrowTraces.clear();
         embers.clear();
         smoke.clear();
         ghostId.clear();
@@ -1099,6 +1112,12 @@ public:
         };
         stepP(embers);
         stepP(smoke);
+        for (int i = int(arrowTraces.size()) - 1; i >= 0; --i) {
+            arrowTraces[i].age += dt;
+            if (arrowTraces[i].age >= arrowTraces[i].life) {
+                arrowTraces.erase(arrowTraces.begin() + i);
+            }
+        }
     }
 
     void FillPointLights(const Vec3& refPos, Vec4 outPts[12], Vec3 outCols[12], const Vec3* heldLightPos = nullptr, float heldLightPower = 0.0f,
@@ -1145,7 +1164,8 @@ private:
     void PopulateChunkObjects(Chunk& ch) {
         const GameData& gd = GameData::Get();
         float ox = ch.cx * ChunkSize, oz = ch.cz * ChunkSize;
-        for (int j = 0; j < 15; ++j) {
+        int treeCnt = 0;
+        for (int j = 0; j < 12; ++j) {
             uint32_t cellSeed = seed ^ (uint32_t(ch.cx) * 73856093u) ^ (uint32_t(ch.cz) * 19349663u) ^ (uint32_t(j) * 83492791u);
             Mulberry mr(cellSeed);
             float lx = mr.Next() * ChunkSize, lz = mr.Next() * ChunkSize;
@@ -1154,17 +1174,29 @@ private:
             if (inf.h < 0.45f) continue;
             ObjType ot;
             if (!gd.PickSpawn(inf.biome, mr.Next(), ot)) continue;
+            const ObjDef& def = gd.objects.at(int(ot));
+            if (def.tree) {
+                if (treeCnt >= 3) continue;
+                bool crowded = false;
+                for (const auto& prev : ch.objs) {
+                    const ObjDef& pdef = gd.objects.at(int(prev.type));
+                    float dx = prev.x - wx, dz = prev.z - wz;
+                    float minD = pdef.tree ? 5.8f : 2.1f;
+                    if (dx * dx + dz * dz < minD * minD) { crowded = true; break; }
+                }
+                if (crowded) continue;
+            }
             std::string key = std::to_string(ch.cx) + "," + std::to_string(ch.cz) + "," + std::to_string(j);
             if (removed.find(key) != removed.end()) continue;
-            const ObjDef& def = gd.objects.at(int(ot));
             WorldObject o;
             o.key = key; o.type = ot; o.x = wx; o.y = inf.h - 0.05f; o.z = wz;
-            o.scale = 0.85f + mr.Next() * 0.45f;
+            o.scale = def.tree ? (0.92f + mr.Next() * 0.36f) : (0.85f + mr.Next() * 0.45f);
             o.rotY = mr.Next() * kTau;
             o.radius = def.radius * o.scale;
             o.hp = def.hp;
             o.variant = mr.RangeInt(0, std::max(1, def.variants));
             ch.objs.push_back(std::move(o));
+            if (def.tree) ++treeCnt;
         }
     }
 };

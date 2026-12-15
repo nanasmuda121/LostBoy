@@ -180,6 +180,8 @@ public:
     bool hudSpyglass = false;
     bool hudBowDrawing = false;
     float hudBowCharge = 0.0f;
+    float hitMarkerT = 0.0f;
+    bool hitMarkerCrit = false;
     std::string compassText;
 
     void OpenMap(float px, float pz) {
@@ -269,6 +271,7 @@ public:
         feedTimer = 3.2f;
     }
     void FlashDamage() { dmgAlpha = 0.55f; }
+    void TriggerHitMarker(bool crit = false) { hitMarkerT = 0.28f; hitMarkerCrit = crit; }
 
     void AskConfirm(const std::string& msg, std::function<void()> yes, std::function<void()> no = nullptr) {
         cfmMsg = msg; cfmYes = std::move(yes); cfmNo = std::move(no); cfmOpen = true;
@@ -281,7 +284,7 @@ public:
         if (dmgAlpha > 0) dmgAlpha = std::max(0.0f, dmgAlpha - dt * 2.5f);
         if (introCurtainAlpha > 0) introCurtainAlpha = std::max(0.0f, introCurtainAlpha - unscaledDt / 0.30f);
         auto dec = [&](float& v) { if (v > 0.0f) v = std::max(0.0f, v - unscaledDt); };
-        dec(actFlashT); dec(jmpFlashT); dec(runFlashT); dec(sitFlashT); dec(snkFlashT); dec(handFlashT); dec(btnFlashT);
+        dec(actFlashT); dec(jmpFlashT); dec(runFlashT); dec(sitFlashT); dec(snkFlashT); dec(handFlashT); dec(btnFlashT); dec(hitMarkerT);
         fpsTimer += unscaledDt;
         fpsCounter++;
         if (fpsTimer >= 0.4f) {
@@ -404,7 +407,8 @@ public:
         else if (ap.role == R_ACT || ap.role == R_JMP) {
             std::string hid = inv.HeldId();
             bool ok = hid.empty() || hid == "kapak" || hid == "beliung" || hid == "pedang" || hid == "pedangB" ||
-                      hid == "tombak" || hid == "busur" || hid == "teropong";
+                      hid == "pedang_api" || hid == "kapak_perang" || hid == "tombak_petir" ||
+                      hid == "tombak" || hid == "busur" || hid == "crossbow" || hid == "teropong";
             if (!ok) return;
             if (!ap.moved && std::hypot(x - ap.sx, y - ap.sy) < 6.0f) return;
             ap.moved = true; aimHeld = true;
@@ -1386,10 +1390,11 @@ private:
             DrawRect(sh, tx.white, cx - 1.0f, cy - 20.0f, 2.0f, 12.0f, {0.98f, 0.85f, 0.45f, 0.85f});
             DrawRect(sh, tx.white, cx - 1.0f, cy + 8.0f, 2.0f, 12.0f, {0.98f, 0.85f, 0.45f, 0.85f});
             DrawText(sh, tx, "TEROPONG 4.0x · GESER BIDIK", cx, cy + R - 20.0f, 11.5f, CGold(), 1);
-        } else if (!hudPreview && (hudBowDrawing || inv.HeldId() == "busur" || inv.HeldId() == "teropong") && !fishing.fightActive && !fishing.grillActive) {
+        } else if (!hudPreview && (hudBowDrawing || inv.HeldId() == "busur" || inv.HeldId() == "crossbow" || inv.HeldId() == "teropong") && !fishing.fightActive && !fishing.grillActive) {
             float cx = virtW * 0.5f, cy = virtH * 0.5f;
+            bool isCb = (inv.HeldId() == "crossbow");
             float gap = hudBowDrawing ? Lerp(22.0f, 4.0f, hudBowCharge) : 14.0f;
-            Vec4 rc = (hudBowDrawing && hudBowCharge > 0.72f) ? CGreen() : CGold();
+            Vec4 rc = (hudBowDrawing && hudBowCharge > 0.72f) ? CGreen() : (isCb ? HexColor(0x68eaff) : CGold());
             DrawRect(sh, tx.white, cx - 2.0f, cy - 2.0f, 4.0f, 4.0f, CCream());
             DrawRect(sh, tx.white, cx - gap - 9.0f, cy - 1.0f, 9.0f, 2.0f, rc);
             DrawRect(sh, tx.white, cx + gap, cy - 1.0f, 9.0f, 2.0f, rc);
@@ -1398,8 +1403,22 @@ private:
             if (hudBowDrawing) {
                 float bw = 88.0f;
                 DrawBox(sh, tx, cx - bw * 0.5f, cy + 32.0f, bw, 8.0f, CSlot(), CPanel());
-                DrawRect(sh, tx.rounded, cx - bw * 0.5f, cy + 32.0f, bw * Clamp01(hudBowCharge), 8.0f, hudBowCharge > 0.72f ? CGreen() : CGold());
+                DrawRect(sh, tx.rounded, cx - bw * 0.5f, cy + 32.0f, bw * Clamp01(hudBowCharge), 8.0f, hudBowCharge > 0.72f ? CGreen() : rc);
             }
+        }
+        // Crisp Hit-Confirmation Crosshair X-Marker when projectile/strike connects!
+        if (!hudPreview && hitMarkerT > 0.0f && !fishing.fightActive && !fishing.grillActive) {
+            float cx = virtW * 0.5f, cy = virtH * 0.5f;
+            float u = Clamp01(hitMarkerT / 0.28f);
+            float r0 = Lerp(12.0f, 6.0f, u), r1 = r0 + 7.5f;
+            Vec4 hc = hitMarkerCrit ? Vec4{0.42f, 0.96f, 1.0f, u} : Vec4{1.0f, 0.36f, 0.16f, u};
+            auto drawDiag = [&](float sx, float sy) {
+                for (int k = 0; k < 5; ++k) {
+                    float t = Lerp(r0, r1, k / 4.0f);
+                    DrawRect(sh, tx.white, cx + sx * t - 1.5f, cy + sy * t - 1.5f, 3.0f, 3.0f, hc);
+                }
+            };
+            drawDiag(-1, -1); drawDiag(1, -1); drawDiag(-1, 1); drawDiag(1, 1);
         }
     }
 

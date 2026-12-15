@@ -127,10 +127,10 @@ public:
 
     static SkillElem ElemForWeapon(const std::string& heldId, bool swimming) {
         if (swimming) return SkillElem::Hydro;
-        if (heldId == "pedang" || heldId == "pedangB" || heldId == "obor" || heldId == "lentera") return SkillElem::Pyro;
-        if (heldId == "tombak") return SkillElem::Electro;
-        if (heldId == "busur") return SkillElem::Cryo;
-        if (heldId == "kapak" || heldId == "beliung") return SkillElem::Geo;
+        if (heldId == "pedang" || heldId == "pedangB" || heldId == "pedang_api" || heldId == "obor" || heldId == "lentera") return SkillElem::Pyro;
+        if (heldId == "tombak" || heldId == "tombak_petir") return SkillElem::Electro;
+        if (heldId == "busur" || heldId == "crossbow") return SkillElem::Cryo;
+        if (heldId == "kapak" || heldId == "beliung" || heldId == "kapak_perang") return SkillElem::Geo;
         return SkillElem::Anemo;
     }
 
@@ -270,7 +270,9 @@ public:
     // Called from main.cpp on normal swing/hit to emit Genshin slash trails & build Burst Energy
     void OnNormalSwing(const PlayerState& ps, const std::string& heldId, int comboStep) {
         if (ps.boatIdx >= 0 || ps.sl > 0.0f || ps.sw) return;
-        bool isMeleeTool = (heldId == "pedang" || heldId == "pedangB" || heldId == "tombak" || heldId == "kapak" || heldId == "beliung");
+        bool isMeleeTool = (heldId == "pedang" || heldId == "pedangB" || heldId == "pedang_api" ||
+                            heldId == "tombak" || heldId == "tombak_petir" ||
+                            heldId == "kapak" || heldId == "beliung" || heldId == "kapak_perang");
         if (!isMeleeTool && infuseT <= 0.0f) return;
 
         SkillElem el = (infuseT > 0.0f) ? infuseElem : ElemForWeapon(heldId, false);
@@ -284,10 +286,35 @@ public:
 
     void OnNormalEnemyHit(const Vec3& hitPos, const std::string& heldId, bool killed, World& world, RimbaAudio& audio) {
         SkillElem el = (infuseT > 0.0f) ? infuseElem : ElemForWeapon(heldId, false);
-        SpawnOrbs(hitPos, el, killed ? 2 : 1, killed ? 8.0f : 6.0f);
+        bool fastCharge = (heldId == "tombak_petir" || heldId == "pedang_api");
+        SpawnOrbs(hitPos, el, killed ? 2 : 1, (killed ? 8.0f : 6.0f) + (fastCharge ? 3.5f : 0.0f));
         if (infuseT > 0.0f) {
             EmitWorldSparks(world, hitPos + Vec3{0, 0.85f, 0}, el, 8, 4.2f, 0.11f);
             audio.Play("orb_collect", 0.55f);
+        }
+    }
+
+    // Visual impact confirmation ring & sparks for arrow/bolt tracers (bright crimson-gold on hit, cool slate dust on miss)
+    void SpawnArrowImpact(const Vec3& pos, bool hitEnemy, bool isCrossbow, World& world) {
+        if (hitEnemy) {
+            Vec4 col  = isCrossbow ? Vec4{0.32f, 0.92f, 1.00f, 0.98f} : Vec4{1.00f, 0.34f, 0.16f, 0.98f};
+            Vec4 core = isCrossbow ? Vec4{0.92f, 0.98f, 1.00f, 1.00f} : Vec4{1.00f, 0.95f, 0.62f, 1.00f};
+            SpawnOrbVfx(pos, 0.14f, isCrossbow ? 0.72f : 0.56f, 0.24f, col, core);
+            SpawnRing(pos, 0.18f, isCrossbow ? 1.45f : 1.15f, 0.32f, col, core, 260.0f);
+            for (int k = 0; k < (isCrossbow ? 12 : 8) && world.embers.size() < 260; ++k) {
+                float a = rng.Next() * kTau;
+                float sp = 2.4f + rng.Next() * 3.8f;
+                world.embers.push_back({pos, {std::cos(a) * sp, 1.2f + rng.Next() * 2.4f, std::sin(a) * sp},
+                                        0.0f, 0.28f + rng.Next() * 0.18f, 0.085f, col});
+            }
+        } else {
+            Vec4 col{0.78f, 0.84f, 0.92f, 0.55f}, core{0.92f, 0.96f, 1.0f, 0.70f};
+            SpawnRing(pos + Vec3{0, 0.04f, 0}, 0.08f, 0.52f, 0.22f, col, core, 90.0f);
+            for (int k = 0; k < 4 && world.smoke.size() < 48; ++k) {
+                float a = rng.Next() * kTau;
+                world.smoke.push_back({pos + Vec3{0, 0.06f, 0}, {std::cos(a) * 0.9f, 0.8f + rng.Next() * 0.6f, std::sin(a) * 0.9f},
+                                       0.0f, 0.38f, 0.16f, {0.82f, 0.82f, 0.84f, 0.45f}});
+            }
         }
     }
 
@@ -466,7 +493,7 @@ public:
 
         if (el == SkillElem::Pyro) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::PyroE, 0.62f);
-            float baseDmg = (heldId == "pedangB") ? 11.0f : 8.5f;
+            float baseDmg = (heldId == "pedang_api") ? 16.0f : ((heldId == "pedangB") ? 11.0f : 8.5f);
             std::vector<int> sEnt, sMob;
             int hits = 0;
             for (int st = 0; st < 2; ++st) {
@@ -485,13 +512,14 @@ public:
         } else if (el == SkillElem::Electro) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::ElectroE, 0.56f);
             Vec3 p0{ps.x, ps.y + 0.9f, ps.z};
+            float eDmg = (heldId == "tombak_petir") ? 15.0f : 10.5f;
             std::vector<int> sEnt, sMob;
-            int hits = ApplyElementalAoE({ps.x, ps.y, ps.z}, 2.8f, 10.5f, 2.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
+            int hits = ApplyElementalAoE({ps.x, ps.y, ps.z}, 2.8f, eDmg, 2.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
             for (int st = 1; st <= 3; ++st) {
                 DashPlayerSafely(ps, world, fw.x * 1.9f, fw.y * 1.9f);
                 Vec3 curP{ps.x, ps.y + 0.95f, ps.z};
                 SpawnCrescent(curP, yawD, float(st * 18 - 36), 12.0f, 0.75f, 1.35f, 0.30f, gm.col, gm.coreCol);
-                hits += ApplyElementalAoE(curP, 3.0f, 10.5f, 2.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
+                hits += ApplyElementalAoE(curP, 3.0f, eDmg, 2.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
             }
             SpawnLightningBolt({ps.x, ps.y, ps.z}, 7.0f, gm.col, gm.coreCol, 0.34f);
             SpawnRing({ps.x, world.H(ps.x, ps.z) + 0.08f, ps.z}, 0.6f, 3.6f, 0.48f, gm.col, gm.coreCol, 220.0f);
@@ -503,7 +531,9 @@ public:
         } else if (el == SkillElem::Cryo) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::CryoE, 0.58f);
             // Close-range frost sweep + acrobatic vault hop back & fire 5 gleaming Cryo frost arrows!
-            ApplyElementalAoE({ps.x + fw.x * 1.5f, ps.y, ps.z + fw.y * 1.5f}, 3.0f, 5.5f, 2.0f, el, true, -0.35f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
+            float cSweepDmg = (heldId == "crossbow") ? 8.5f : 5.5f;
+            float cArrowDmg = (heldId == "crossbow") ? 7.2f : 4.5f;
+            ApplyElementalAoE({ps.x + fw.x * 1.5f, ps.y, ps.z + fw.y * 1.5f}, 3.0f, cSweepDmg, 2.0f, el, true, -0.35f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
             DashPlayerSafely(ps, world, -fw.x * 2.2f, -fw.y * 2.2f);
             if (!ps.air) { ps.vy = 4.6f; ps.air = true; }
             SpawnRing({ps.x, world.H(ps.x, ps.z) + 0.08f, ps.z}, 0.5f, 2.8f, 0.52f, gm.col, gm.coreCol);
@@ -512,7 +542,7 @@ public:
                 float ang = ps.ry + float(k) * 0.14f;
                 Vec3 dir{std::sin(ang), -0.09f, std::cos(ang)};
                 dir = dir.Normalized();
-                projs.push_back({SkillProj::Kind::CryoArrow, muzzle, dir * 30.0f, 1.6f, 4.5f, 0.0f, 1.35f, 0.0f, ang, false, {}, {}});
+                projs.push_back({SkillProj::Kind::CryoArrow, muzzle, dir * 30.0f, 1.6f, cArrowDmg, 0.0f, 1.35f, 0.0f, ang, false, {}, {}});
             }
             EmitWorldSparks(world, muzzle, el, 18, 5.2f, 0.13f);
             audio.Play("skill_cryo", 0.95f); audio.Play("bow_shoot", 0.85f, 1.15f);
@@ -529,7 +559,7 @@ public:
             shieldT = std::max(shieldT, 9.0f);
             audio.Play("skill_geo", 0.98f); audio.Play("mine", 0.82f, 0.80f);
             camShakeT = 0.28f; camShakeAmp = 0.13f;
-            int hits = ApplyElementalAoE(imp, 5.4f, 10.0f, 4.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
+            int hits = ApplyElementalAoE(imp, 5.4f, (heldId == "kapak_perang" ? 16.0f : 10.0f), 4.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
             CrackGeoResources(imp, 4.2f, 6, world, audio);
             AddEnergy(hits > 0 ? 12.0f : 10.0f, audio);
             outToast = hitFeed.empty() ? "JURUS GEO: Perisai & Hantaman Zamrud!" : hitFeed;
@@ -596,8 +626,9 @@ public:
         if (el == SkillElem::Pyro) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::PyroQ, 1.05f);
             audio.Play("skill_pyro", 0.90f, 0.85f);
+            float pDmg = (heldId == "pedang_api") ? 34.0f : (heldId == "pedangB" ? 24.0f : 20.0f);
             projs.push_back({SkillProj::Kind::DelayedPhoenix, {ps.x, ps.y, ps.z}, {fw.x, 0, fw.y},
-                             6.0f, (heldId == "pedangB" ? 24.0f : 20.0f), 0.0f, 0.44f, 0.0f, ps.ry, false, {}, {}});
+                             6.0f, pDmg, 0.0f, 0.44f, 0.0f, ps.ry, false, {}, {}});
             outToast = "ULTI PYRO: PILAR FAJAR!";
         } else if (el == SkillElem::Electro) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::ElectroQ, 1.15f);
@@ -606,15 +637,16 @@ public:
             if (!ps.sw) { ps.vy = 14.5f; ps.air = true; }
             SpawnPillar({ps.x, ps.y, ps.z}, 0.65f, 0.5f, 1.85f, 4.8f, 0.65f, gm.col, gm.coreCol, 420.0f);
             projs.push_back({SkillProj::Kind::DelayedPlunge, {ps.x, ps.y, ps.z}, {fw.x, 0, fw.y},
-                             7.6f, 28.0f, 0.0f, 1.25f, 0.0f, ps.ry, false, {}, {}});
+                             7.6f, (heldId == "tombak_petir" ? 38.0f : 28.0f), 0.0f, 1.25f, 0.0f, ps.ry, false, {}, {}});
             outToast = "ULTI ELECTRO: TOMBAK BADAI!";
         } else if (el == SkillElem::Cryo) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::CryoQ, 0.95f);
             audio.Play("skill_cryo", 0.95f, 0.85f);
             float tx = ps.x + fw.x * 6.5f, tz = ps.z + fw.y * 6.5f;
             float ty = world.H(tx, tz) + 0.08f;
-            projs.push_back({SkillProj::Kind::CryoArrow, {ps.x, ps.y + 1.5f, ps.z}, {fw.x * 4.0f, 26.0f, fw.y * 4.0f}, 1.8f, 6.0f, 0.0f, 0.60f, 0.0f, ps.ry, false, {}, {}});
-            projs.push_back({SkillProj::Kind::StarfallDomain, {tx, ty, tz}, {}, 7.8f, 5.0f, 0.25f, 4.10f, 0.28f, ps.ry, false, {}, {}});
+            float crDmg = (heldId == "crossbow") ? 8.5f : 5.0f;
+            projs.push_back({SkillProj::Kind::CryoArrow, {ps.x, ps.y + 1.5f, ps.z}, {fw.x * 4.0f, 26.0f, fw.y * 4.0f}, 1.8f, crDmg + 1.5f, 0.0f, 0.60f, 0.0f, ps.ry, false, {}, {}});
+            projs.push_back({SkillProj::Kind::StarfallDomain, {tx, ty, tz}, {}, 7.8f, crDmg, 0.25f, 4.10f, 0.28f, ps.ry, false, {}, {}});
             SpawnRing({tx, ty, tz}, 1.2f, 7.8f, 4.10f, gm.col, gm.coreCol, 75.0f);
             outToast = "ULTI CRYO: HUJAN BINTANG JATUH!";
         } else if (el == SkillElem::Geo) {
@@ -624,7 +656,7 @@ public:
             shieldT = 12.0f;
             float tx = ps.x + fw.x * 6.2f, tz = ps.z + fw.y * 6.2f;
             float ty = std::max(-0.2f, world.H(tx, tz));
-            projs.push_back({SkillProj::Kind::GeoMeteor, {tx, ty + 14.5f, tz}, {0, -22.5f, 0}, 8.5f, 32.0f, 0.0f, 1.40f, 0.0f, ps.ry, false, {}, {}});
+            projs.push_back({SkillProj::Kind::GeoMeteor, {tx, ty + 14.5f, tz}, {0, -22.5f, 0}, 8.5f, (heldId == "kapak_perang" ? 44.0f : 32.0f), 0.0f, 1.40f, 0.0f, ps.ry, false, {}, {}});
             SpawnRing({tx, ty + 0.08f, tz}, 8.5f, 8.2f, 0.72f, gm.col, gm.coreCol, 90.0f);
             outToast = "ULTI GEO: METEOR LANGIT!";
         } else {

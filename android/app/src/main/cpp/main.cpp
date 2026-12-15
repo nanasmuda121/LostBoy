@@ -1394,17 +1394,19 @@ private:
 
     void GiveCreativeStarterGear(bool notifyToast = false) {
         auto addIf = [&](const char* id, int cnt) { if (inv.Count(id) < cnt) inv.Add(id, cnt - inv.Count(id)); };
-        addIf("pedangB", 1); addIf("kapak", 1); addIf("beliung", 1);
+        addIf("pedangB", 1); addIf("pedang_api", 1); addIf("kapak_perang", 1);
+        addIf("tombak_petir", 1); addIf("crossbow", 1);
+        addIf("kapak", 1); addIf("beliung", 1);
         addIf("pancing3", 1); addIf("tenda", 1); addIf("perahu", 1); addIf("kapal_camp", 1);
         addIf("obor", 16); addIf("lentera", 4); addIf("peta", 1); addIf("teropong", 1);
-        addIf("busur", 1); addIf("anak_panah", 48); addIf("kompas", 1); addIf("tombak", 1);
+        addIf("busur", 1); addIf("kompas", 1); addIf("tombak", 1);
         addIf("tali", 4); addIf("kargo_kapal", 1);
-        addIf("dagingMatang", 8); addIf("gelasA", 2);
-        if (inv.armor[0].empty()) inv.armor[0] = {"helmB", 1};
-        if (inv.armor[1].empty()) inv.armor[1] = {"bajuB", 1};
-        if (inv.armor[2].empty()) inv.armor[2] = {"celanaB", 1};
-        if (inv.armor[3].empty()) inv.armor[3] = {"sepatuB", 1};
-        if (notifyToast) ui.ShowFeed("Perlengkapan tempur & bertahan hidup ditambahkan!");
+        addIf("daging", 8); addIf("gelasA", 2);
+        if (inv.armor[0].empty()) inv.armor[0] = {"helm_besi", 1};
+        if (inv.armor[1].empty()) inv.armor[1] = {"baju_besi", 1};
+        if (inv.armor[2].empty()) inv.armor[2] = {"celana_besi", 1};
+        if (inv.armor[3].empty()) inv.armor[3] = {"sepatu_besi", 1};
+        if (notifyToast) ui.ShowFeed("Perlengkapan tempur & senjata Ratu ditambahkan!");
     }
 
     void TesterJumpDay(int targetDay, int timePreset) {
@@ -2348,13 +2350,9 @@ private:
         }
         if (it && it->tool == "bow") {
             if (first) {
-                if (!ps.creative && inv.Count("anak_panah") < 1) {
-                    ui.ShowFeed("Butuh Anak Panah untuk menembak!");
-                    return;
-                }
                 audio.Play("bow_draw");
                 bowDrawing = true;
-                bowCharge = 0.08f;
+                bowCharge = (id == "crossbow") ? 0.25f : 0.08f;
             }
             return;
         }
@@ -2479,16 +2477,82 @@ private:
 
         // Strict attack/swing cooldown so punches cannot be spammed
         if (actionCd > 0.0f) return;
-        actionCd = (it && it->kind == ItemKind::Tool) ? 0.46f : 0.52f;
+        actionCd = (id == "tombak_petir") ? 0.38f
+                 : (id == "kapak_perang") ? 0.58f
+                 : (it && it->kind == ItemKind::Tool) ? 0.46f : 0.52f;
         ps.at = 0.44f;
         ps.pn++;
         boy.TriggerAction(it && it->kind == ItemKind::Tool, false);
         skills.OnNormalSwing(ps, id, ps.pn);
 
+        auto applyWeaponSpecial = [&](const Vec3& hitPos, float baseDmg, int hitEntId, int hitMobId) {
+            if (id == "kapak_perang") {
+                float cleaveD = baseDmg * 0.55f;
+                for (auto& oe : entities.list) {
+                    if (oe.dead || oe.mounted || oe.id == hitEntId) continue;
+                    float dd = std::hypot(oe.x - hitPos.x, oe.z - hitPos.z);
+                    if (dd <= 2.9f) {
+                        std::string dummy;
+                        float invD = 1.0f / std::max(0.1f, dd);
+                        entities.DamageEntity(oe, cleaveD, (oe.x - hitPos.x) * invD, (oe.z - hitPos.z) * invD, world, audio, dummy);
+                        oe.stunT = std::max(oe.stunT, 0.35f);
+                    }
+                }
+                if (StoryModeNow()) {
+                    for (auto& om : story.pool) {
+                        if (!om.active || om.state == MonsterInst::State::Death || om.id == hitMobId) continue;
+                        float dd = std::hypot(om.x - hitPos.x, om.z - hitPos.z);
+                        if (dd <= 3.1f) {
+                            std::string dummy;
+                            float invD = 1.0f / std::max(0.1f, dd);
+                            story.DamageMonster(om, cleaveD, (om.x - hitPos.x) * invD, (om.z - hitPos.z) * invD, ps, world, audio, dummy);
+                            om.stunT = std::max(om.stunT, om.kind == MonsterKind::TheQueen ? 0.22f : 0.45f);
+                        }
+                    }
+                }
+                skills.EmitWorldSparks(world, hitPos + Vec3{0, 0.9f, 0}, SkillElem::Geo, 12, 5.2f, 0.14f);
+            } else if (id == "tombak_petir") {
+                float chainD = baseDmg * 0.65f;
+                int chains = 0;
+                if (StoryModeNow()) {
+                    for (auto& om : story.pool) {
+                        if (chains >= 2) break;
+                        if (!om.active || om.state == MonsterInst::State::Death || om.id == hitMobId) continue;
+                        float dd = std::hypot(om.x - hitPos.x, om.z - hitPos.z);
+                        if (dd <= 5.2f) {
+                            std::string dummy;
+                            story.DamageMonster(om, chainD, 0.0f, 0.0f, ps, world, audio, dummy);
+                            skills.SpawnLightningBolt({om.x, om.y, om.z}, 3.6f, HexColor(0x88e6ff), {1, 1, 1, 1}, 0.22f);
+                            chains++;
+                        }
+                    }
+                }
+                for (auto& oe : entities.list) {
+                    if (chains >= 2) break;
+                    if (oe.dead || oe.mounted || oe.id == hitEntId) continue;
+                    float dd = std::hypot(oe.x - hitPos.x, oe.z - hitPos.z);
+                    if (dd <= 5.0f) {
+                        std::string dummy;
+                        entities.DamageEntity(oe, chainD, 0.0f, 0.0f, world, audio, dummy);
+                        skills.SpawnLightningBolt({oe.x, oe.y, oe.z}, 3.2f, HexColor(0x88e6ff), {1, 1, 1, 1}, 0.22f);
+                        chains++;
+                    }
+                }
+                skills.EmitWorldSparks(world, hitPos + Vec3{0, 1.0f, 0}, SkillElem::Electro, 10, 5.6f, 0.12f);
+            } else if (id == "pedang_api") {
+                skills.EmitWorldSparks(world, hitPos + Vec3{0, 0.95f, 0}, SkillElem::Pyro, 12, 5.4f, 0.13f);
+            }
+        };
+
         // Attack nearby Wildlife / Zombie / Story Monsters
-        float entRange = (id == "tombak" || (it && it->tool == "spear")) ? 4.6f : 3.3f;
+        float entRange = (id == "tombak_petir") ? 5.2f
+                       : (id == "tombak" || (it && it->tool == "spear")) ? 4.6f
+                       : (id == "pedang_api") ? 3.8f
+                       : (id == "kapak_perang") ? 3.7f : 3.3f;
         if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
             float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
+            if (id == "pedang_api") { ent->burnT = std::max(ent->burnT, 3.0f); ent->burning = true; }
+            if (id == "kapak_perang") ent->stunT = std::max(ent->stunT, 0.45f);
             if (skills.infuseT > 0.0f) {
                 dmg += std::max(1.5f, dmg * 0.25f);
                 if (skills.infuseElem == SkillElem::Pyro) { ent->burnT = std::max(ent->burnT, 2.0f); ent->burning = true; }
@@ -2497,14 +2561,24 @@ private:
             float dx = ent->x - ps.x, dz = ent->z - ps.z;
             float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
             std::string etoast;
+            int hitId = ent->id;
+            Vec3 hitP{ent->x, ent->y, ent->z};
             bool killed = entities.DamageEntity(*ent, dmg, dx * invL, dz * invL, world, audio, etoast);
-            skills.OnNormalEnemyHit({ent->x, ent->y, ent->z}, id, killed, world, audio);
+            applyWeaponSpecial(hitP, dmg, hitId, -1);
+            ui.TriggerHitMarker(id == "pedang_api" || id == "kapak_perang" || id == "tombak_petir");
+            skills.OnNormalEnemyHit(hitP, id, killed, world, audio);
             if (!etoast.empty()) ui.ShowFeed(etoast);
             return;
         }
         if (StoryModeNow()) {
             if (MonsterInst* mob = story.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
                 float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
+                if (id == "pedang_api") {
+                    mob->burnT = std::max(mob->burnT, 3.2f);
+                    if (mob->kind == MonsterKind::TheQueen || mob->kind == MonsterKind::EliteGuardian) dmg *= 1.25f;
+                } else if (id == "kapak_perang") {
+                    mob->stunT = std::max(mob->stunT, mob->kind == MonsterKind::TheQueen ? 0.22f : 0.45f);
+                }
                 if (skills.infuseT > 0.0f) {
                     dmg += std::max(1.5f, dmg * 0.25f);
                     if (skills.infuseElem == SkillElem::Pyro) mob->burnT = std::max(mob->burnT, 2.0f);
@@ -2513,8 +2587,12 @@ private:
                 float dx = mob->x - ps.x, dz = mob->z - ps.z;
                 float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
                 std::string mtoast;
+                int hitMob = mob->id;
+                Vec3 hitP{mob->x, mob->y, mob->z};
                 bool killed = story.DamageMonster(*mob, dmg, dx * invL, dz * invL, ps, world, audio, mtoast);
-                skills.OnNormalEnemyHit({mob->x, mob->y, mob->z}, id, killed, world, audio);
+                applyWeaponSpecial(hitP, dmg, -1, hitMob);
+                ui.TriggerHitMarker(id == "pedang_api" || id == "kapak_perang" || id == "tombak_petir");
+                skills.OnNormalEnemyHit(hitP, id, killed, world, audio);
                 if (!mtoast.empty()) ui.ShowFeed(mtoast);
                 return;
             }
@@ -2595,9 +2673,10 @@ private:
     void ReleaseHeldToolAction() {
         spyglassActive = false;
         if (bowDrawing) {
+            std::string curH = inv.HeldId();
+            bool isCb = (curH == "crossbow");
             bool validShot = !ui.IsBusy() && !sleeping && ps.hp > 0 && ps.boatIdx < 0 &&
-                             inv.HeldId() == "busur" && bowCharge >= 0.14f &&
-                             (ps.creative || inv.Count("anak_panah") > 0);
+                             (curH == "busur" || isCb) && bowCharge >= (isCb ? 0.08f : 0.14f);
             float charge = bowCharge;
             bowDrawing = false;
             bowCharge = 0.0f;
@@ -2608,7 +2687,7 @@ private:
                     camFwd = {std::sin(yaw) * cp0, -std::sin(pitch), std::cos(yaw) * cp0};
                 }
                 Vec3 focalPt = camPos + camFwd * 36.0f;
-                for (float d = 3.0f; d <= 52.0f; d += 0.65f) {
+                for (float d = 3.0f; d <= 54.0f; d += 0.65f) {
                     Vec3 rayP = camPos + camFwd * d;
                     bool hitAny = false;
                     for (const auto& e : entities.list) {
@@ -2636,15 +2715,17 @@ private:
 
                 Vec3 bowGrip = FirstPersonNow()
                     ? (Vec3{ps.x, ps.y + 1.50f, ps.z} + camFwd * 0.45f)
-                    : boy.handLWorld.TransformPoint({0, -0.02f, 0.02f});
+                    : (isCb ? boy.handRWorld.TransformPoint({0, 0.03f, 0.30f})
+                            : boy.handLWorld.TransformPoint({0, -0.02f, 0.02f}));
                 Vec3 aimDir = (focalPt - bowGrip).Normalized();
                 Vec3 start = bowGrip + aimDir * 0.28f;
-                float spd = Lerp(17.5f, 38.0f, charge);
-                int dmg = int(std::round(Lerp(5.0f, 15.0f, charge)));
-                world.arrows.push_back({start, aimDir * spd, aimDir, 0.0f, false, dmg, -1, {}, 0.0f, 0.0f, ""});
-                if (!ps.creative) inv.Remove("anak_panah", 1);
+                // Unlimited arrows for busur (small rapid damage); faster Cryo bolts for crossbow!
+                float spd = isCb ? Lerp(36.0f, 54.0f, charge) : Lerp(20.0f, 40.0f, charge);
+                int dmg = isCb ? int(std::round(Lerp(9.0f, 16.0f, charge)))
+                               : int(std::round(Lerp(3.0f, 7.0f, charge)));
+                world.arrows.push_back({start, aimDir * spd, aimDir, 0.0f, false, dmg, -1, {}, 0.0f, 0.0f, "", isCb, {bowGrip, start}});
                 ps.ry = yaw;
-                audio.Play("bow_shoot");
+                audio.Play("bow_shoot", isCb ? 0.95f : 0.85f, isCb ? 1.18f : 1.0f);
                 boy.TriggerBowRelease();
             }
         }
@@ -3085,9 +3166,9 @@ private:
         {
             std::string curHeld = (ps.boatIdx >= 0) ? "" : inv.HeldId();
             if (busy || ps.hp <= 0.0f || curHeld != "teropong" || !ui.actHeld) spyglassActive = false;
-            if (busy || ps.hp <= 0.0f || curHeld != "busur" || !ui.actHeld) { bowDrawing = false; bowCharge = 0.0f; }
+            if (busy || ps.hp <= 0.0f || (curHeld != "busur" && curHeld != "crossbow") || !ui.actHeld) { bowDrawing = false; bowCharge = 0.0f; }
             if (bowDrawing) {
-                bowCharge = std::min(1.0f, bowCharge + sdt * 1.15f);
+                bowCharge = std::min(1.0f, bowCharge + sdt * (curHeld == "crossbow" ? 1.85f : 1.15f));
                 ps.ry = yaw;
             }
             bowCamBlend += ((bowDrawing ? 1.0f : 0.0f) - bowCamBlend) * std::min(1.0f, sdt * 8.5f);
@@ -3150,11 +3231,24 @@ private:
                         continue;
                     }
 
+                    auto emitTraceFx = [&](const ArrowProj& ar, const Vec3& endPos, bool hitEnemy) {
+                        std::vector<Vec3> pts = ar.trail;
+                        if (pts.empty() || (pts.back() - endPos).LenSq() > 0.01f) pts.push_back(endPos);
+                        if (pts.size() >= 2 && world.arrowTraces.size() < 48) {
+                            Vec4 c = hitEnemy
+                                ? (ar.isCrossbow ? Vec4{0.34f, 0.94f, 1.0f, 1.0f} : Vec4{1.0f, 0.36f, 0.14f, 1.0f})
+                                : Vec4{0.82f, 0.88f, 0.95f, 0.52f};
+                            world.arrowTraces.push_back({std::move(pts), 0.0f, hitEnemy ? 0.55f : 0.32f, hitEnemy, hitEnemy ? 0.085f : 0.045f, c});
+                        }
+                        skills.SpawnArrowImpact(endPos, hitEnemy, ar.isCrossbow, world);
+                        if (hitEnemy) ui.TriggerHitMarker(ar.isCrossbow);
+                    };
+
                     const int sub = 3;
                     float hdt = sdt / float(sub);
                     bool ended = false;
                     for (int s = 0; s < sub && !ended; ++s) {
-                        a.vel.y -= 13.5f * hdt;
+                        a.vel.y -= (a.isCrossbow ? 6.8f : 13.5f) * hdt;
                         Vec3 next = a.pos + a.vel * hdt;
                         Vec3 curDir = (a.vel.LenSq() > 0.001f) ? a.vel.Normalized() : a.dir;
                         a.dir = curDir;
@@ -3168,10 +3262,12 @@ private:
                                 next.y >= e.y - 0.10f && next.y <= e.y + topH) {
                                 float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
                                 std::string etoast;
+                                if (a.isCrossbow) e.chillT = std::max(e.chillT, 3.0f);
                                 bool killed = entities.DamageEntity(e, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, world, audio, etoast);
-                                skills.OnNormalEnemyHit({e.x, e.y, e.z}, "busur", killed, world, audio);
+                                skills.OnNormalEnemyHit({e.x, e.y, e.z}, a.isCrossbow ? "crossbow" : "busur", killed, world, audio);
                                 audio.Play("arrow_mob");
                                 if (!etoast.empty()) ui.ShowFeed(etoast);
+                                emitTraceFx(a, next, true);
                                 if (e.hp > 0.0f) {
                                     float distXZ = std::max(0.01f, std::hypot(dx, dz));
                                     float stickR = std::min(distXZ, e.radius * 0.62f);
@@ -3204,10 +3300,12 @@ private:
                                     next.y >= m.y - 0.15f && next.y <= m.y + m.height + 0.30f) {
                                     float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
                                     std::string mtoast;
+                                    if (a.isCrossbow) m.chillT = std::max(m.chillT, 3.2f);
                                     bool killed = story.DamageMonster(m, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, ps, world, audio, mtoast);
-                                    skills.OnNormalEnemyHit({m.x, m.y, m.z}, "busur", killed, world, audio);
+                                    skills.OnNormalEnemyHit({m.x, m.y, m.z}, a.isCrossbow ? "crossbow" : "busur", killed, world, audio);
                                     audio.Play("arrow_mob");
                                     if (!mtoast.empty()) ui.ShowFeed(mtoast);
+                                    emitTraceFx(a, next, true);
                                     world.arrows.erase(world.arrows.begin() + i);
                                     ended = true;
                                     break;
@@ -3232,6 +3330,7 @@ private:
                                             if ((next - c).LenSq() <= rad * rad) {
                                                 a.pos = next - curDir * 0.16f;
                                                 a.stuck = true; a.stuckEntId = -1; a.stuckObjKey = o.key; a.age = 0.0f;
+                                                emitTraceFx(a, a.pos, false);
                                                 audio.Play("arrow_wood");
                                                 ended = true; break;
                                             }
@@ -3243,6 +3342,7 @@ private:
                                                 next.y >= o.y - 0.1f && next.y <= o.y + trunkH * 0.85f) {
                                                 a.pos = next - curDir * 0.16f;
                                                 a.stuck = true; a.stuckEntId = -1; a.stuckObjKey = o.key; a.age = 0.0f;
+                                                emitTraceFx(a, a.pos, false);
                                                 audio.Play("arrow_wood");
                                                 ended = true; break;
                                             }
@@ -3260,6 +3360,7 @@ private:
                                     if (dx * dx + dz * dz <= 1.35f * 1.35f && next.y >= p.y && next.y <= p.y + 1.85f) {
                                         a.pos = next - curDir * 0.14f;
                                         a.stuck = true; a.stuckEntId = -1; a.age = 0.0f;
+                                        emitTraceFx(a, a.pos, false);
                                         audio.Play("arrow_wood"); ended = true; break;
                                     }
                                 } else if (p.id == "meja_kerja") {
@@ -3267,6 +3368,7 @@ private:
                                         next.y >= p.y && next.y <= p.y + 1.02f) {
                                         a.pos = next - curDir * 0.14f;
                                         a.stuck = true; a.stuckEntId = -1; a.age = 0.0f;
+                                        emitTraceFx(a, a.pos, false);
                                         audio.Play("arrow_wood"); ended = true; break;
                                     }
                                 }
@@ -3279,11 +3381,19 @@ private:
                             if (next.y <= gh + 0.04f) {
                                 a.pos = Vec3{next.x, gh + 0.04f, next.z} - curDir * 0.12f;
                                 a.stuck = true; a.stuckEntId = -1; a.age = 0.0f;
+                                emitTraceFx(a, a.pos, false);
                                 audio.Play("arrow_ground");
                                 ended = true;
                             } else {
                                 a.pos = next;
                             }
+                        }
+                    }
+                    if (!ended && i < world.arrows.size()) {
+                        ArrowProj& curA = world.arrows[i];
+                        if (curA.trail.empty() || (curA.pos - curA.trail.back()).LenSq() >= 0.08f) {
+                            curA.trail.push_back(curA.pos);
+                            if (curA.trail.size() > 14) curA.trail.erase(curA.trail.begin());
                         }
                     }
                     ++i;
@@ -3297,20 +3407,29 @@ private:
                             fishing.poseSpine, fishing.poseArmR, fishing.poseForeR, fishing.poseArmL, fishing.poseForeL,
                             fishing.poseKneeDeg, isFpsNow, pitch, spyglassActive, bowDrawing ? bowCharge : 0.0f);
 
-        // Held Weapon Effects Particles: Flaming Sword sparks & High/Ultra Axe emerald blade wisps
+        // Held Weapon Effects Particles: Flaming Sword sparks, Storm Trident arcs & Axe emerald wisps
         if (ps.boatIdx < 0 && !sleeping && world.embers.size() < 240) {
-            if (boy.heldId == "pedang" || boy.heldId == "pedangB") {
-                float rate = (boy.swingT > 0.0f) ? 45.0f : 18.0f;
+            if (boy.heldId == "pedang" || boy.heldId == "pedangB" || boy.heldId == "pedang_api") {
+                float rate = (boy.heldId == "pedang_api" ? 1.5f : 1.0f) * ((boy.swingT > 0.0f) ? 45.0f : 18.0f);
                 if (rng.Next() < sdt * rate) {
-                    float bz = 0.28f + rng.Next() * 0.80f;
+                    float bz = 0.28f + rng.Next() * (boy.heldId == "pedang_api" ? 0.98f : 0.80f);
                     Vec3 bp = boy.handRWorld.TransformPoint({(rng.Next() - 0.5f) * 0.04f, (rng.Next() - 0.5f) * 0.04f, bz});
                     world.embers.push_back({bp, {(rng.Next() - 0.5f) * 0.45f, 0.9f + rng.Next() * 0.9f, (rng.Next() - 0.5f) * 0.45f},
-                                            0, 0.35f + rng.Next() * 0.25f, 0.075f, {1.0f, 0.52f + rng.Next() * 0.3f, 0.12f, 0.96f}});
+                                            0, 0.35f + rng.Next() * 0.25f, boy.heldId == "pedang_api" ? 0.095f : 0.075f,
+                                            {1.0f, (boy.heldId == "pedang_api" ? 0.38f : 0.52f) + rng.Next() * 0.3f, 0.12f, 0.96f}});
                 }
-            } else if (boy.heldId == "kapak" && int(std::round(settings.gfx)) >= 2) {
+            } else if (boy.heldId == "tombak_petir") {
+                float rate = (boy.swingT > 0.0f) ? 38.0f : 15.0f;
+                if (rng.Next() < sdt * rate) {
+                    float bz = 0.96f + rng.Next() * 0.36f;
+                    Vec3 bp = boy.handRWorld.TransformPoint({(rng.Next() - 0.5f) * 0.18f, (rng.Next() - 0.5f) * 0.06f, bz});
+                    world.embers.push_back({bp, {(rng.Next() - 0.5f) * 0.6f, 0.4f + rng.Next() * 0.7f, (rng.Next() - 0.5f) * 0.6f},
+                                            0, 0.26f + rng.Next() * 0.18f, 0.075f, {0.42f, 0.88f, 1.0f, 0.96f}});
+                }
+            } else if ((boy.heldId == "kapak" || boy.heldId == "kapak_perang") && int(std::round(settings.gfx)) >= 2) {
                 float rate = (boy.swingT > 0.0f) ? 28.0f : 11.0f;
                 if (rng.Next() < sdt * rate) {
-                    float bz = 0.48f + rng.Next() * 0.30f;
+                    float bz = 0.48f + rng.Next() * 0.36f;
                     Vec3 bp = boy.handRWorld.TransformPoint({(rng.Next() - 0.5f) * 0.02f, -0.20f + (rng.Next() - 0.5f) * 0.02f, bz});
                     world.embers.push_back({bp, {(rng.Next() - 0.5f) * 0.32f, 0.45f + rng.Next() * 0.55f, (rng.Next() - 0.5f) * 0.32f},
                                             0, 0.32f + rng.Next() * 0.22f, 0.068f, {0.22f, 1.0f, 0.48f, 0.95f}});
@@ -3425,7 +3544,7 @@ private:
                 for (const auto& o : kv.second.objs) {
                     if (o.type == ObjType::Grass || o.type == ObjType::Bush) continue;
                     if (std::abs(o.x - ps.x) > reach || std::abs(o.z - ps.z) > reach) continue;
-                    float rad = 0.48f * o.scale, yTop = o.y + 4.4f * o.scale;
+                    float rad = 0.48f * o.scale, yTop = o.y + 6.5f * o.scale;
                     if (o.type == ObjType::Rock || o.type == ObjType::Ore) { rad = 1.15f * o.scale; yTop = o.y + 1.45f * o.scale; }
                     else if (o.type == ObjType::Cactus) { rad = 0.55f * o.scale; yTop = o.y + 2.4f * o.scale; }
                     camCols.push_back({o.x, o.z, o.y - 0.5f, yTop, rad * rad});
@@ -3621,12 +3740,14 @@ private:
                 if (std::abs(chX - qx) > 30.0f || std::abs(chZ - qz) > 30.0f) continue;
                 for (const auto& o : kv.second.objs) {
                     if (o.type == ObjType::Grass) continue;
-                    if (std::abs(o.x - qx) > 22.0f || std::abs(o.z - qz) > 22.0f) continue;
+                    float sd2 = (o.x - qx) * (o.x - qx) + (o.z - qz) * (o.z - qz);
+                    if (sd2 > 361.0f) continue;
+                    bool castCrown = (sd2 < 256.0f);
                     Mat4 M = Mat4::TRS({o.x, o.y, o.z}, Quat::EulerDeg(0, o.rotY * kRad2Deg, o.shakeRot), {o.scale, o.scale, o.scale});
-                    if (o.type == ObjType::Tree) { shDraw(objMeshes.trunkTree, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownTree, M); glEnable(GL_CULL_FACE); }
-                    else if (o.type == ObjType::Birch) { shDraw(objMeshes.trunkBirch, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownBirch, M); glEnable(GL_CULL_FACE); }
-                    else if (o.type == ObjType::AutumnTree) { shDraw(objMeshes.trunkAutumn, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownAutumn, M); glEnable(GL_CULL_FACE); }
-                    else if (o.type == ObjType::Pine) { shDraw(objMeshes.trunkPine, M); glDisable(GL_CULL_FACE); shDraw(objMeshes.crownPine, M); glEnable(GL_CULL_FACE); }
+                    if (o.type == ObjType::Tree) { shDraw(objMeshes.trunkTree, M); if (castCrown) { glDisable(GL_CULL_FACE); shDraw(objMeshes.crownTree, M); glEnable(GL_CULL_FACE); } }
+                    else if (o.type == ObjType::Birch) { shDraw(objMeshes.trunkBirch, M); if (castCrown) { glDisable(GL_CULL_FACE); shDraw(objMeshes.crownBirch, M); glEnable(GL_CULL_FACE); } }
+                    else if (o.type == ObjType::AutumnTree) { shDraw(objMeshes.trunkAutumn, M); if (castCrown) { glDisable(GL_CULL_FACE); shDraw(objMeshes.crownAutumn, M); glEnable(GL_CULL_FACE); } }
+                    else if (o.type == ObjType::Pine) { shDraw(objMeshes.trunkPine, M); if (castCrown) { glDisable(GL_CULL_FACE); shDraw(objMeshes.crownPine, M); glEnable(GL_CULL_FACE); } }
                     else if (o.type == ObjType::Cactus) { shDraw(objMeshes.cactus[o.variant % 3], M); }
                     else if (o.type == ObjType::Rock) shDraw(objMeshes.rock, M);
                     else if (o.type == ObjType::Ore) shDraw(objMeshes.ore, M);
@@ -3853,13 +3974,13 @@ private:
                 float chZ = kv.second.cz * float(World::ChunkSize) + 8.0f;
                 if (!passFrustum.SphereVisible({chX, 4.0f, chZ}, 24.0f)) continue;
                 for (const auto& o : kv.second.objs) {
-                    if (isRefl && o.type == ObjType::Grass) continue;
+                    if (isRefl && (o.type == ObjType::Grass || o.type == ObjType::Bush)) continue;
                     float d2 = (o.x - ps.x)*(o.x - ps.x) + (o.z - ps.z)*(o.z - ps.z);
-                    if (d2 > fogLim2) continue;
+                    if (d2 > (isRefl ? std::min(fogLim2, 1764.0f) : fogLim2)) continue;
                     if (o.type == ObjType::Grass && d2 > grassLim2) continue;
                     if (o.type == ObjType::Bush && d2 > 1764.0f) continue;
-                    float rVis = (o.type == ObjType::Grass) ? 1.2f : (o.type == ObjType::Bush ? 2.0f : 6.0f);
-                    if (!passFrustum.SphereVisible({o.x, o.y + rVis * 0.45f, o.z}, rVis)) continue;
+                    float rVis = (o.type == ObjType::Grass) ? 1.2f : (o.type == ObjType::Bush ? 2.0f : 7.8f);
+                    if (!passFrustum.SphereVisible({o.x, o.y + rVis * 0.55f, o.z}, rVis)) continue;
                     buckets[int(o.type)].push_back({Mat4::TRS({o.x, o.y, o.z}, Quat::EulerDeg(0, o.rotY * kRad2Deg, o.shakeRot), {o.scale, o.scale, o.scale}), o.variant, d2});
                 }
             }
@@ -4116,6 +4237,10 @@ private:
                 std::string hKey = (boy.heldId == "pedangB") ? "pedang" : boy.heldId;
                 Vec3 hEm{0, 0, 0};
                 if (boy.heldId == "pedang" || boy.heldId == "pedangB") hEm = {0.52f, 0.16f, 0.02f};
+                else if (boy.heldId == "pedang_api") hEm = {0.72f, 0.22f, 0.03f};
+                else if (boy.heldId == "tombak_petir") hEm = {0.16f, 0.52f, 0.72f};
+                else if (boy.heldId == "crossbow") hEm = {0.12f, 0.44f, 0.58f};
+                else if (boy.heldId == "kapak_perang") hEm = {0.06f, 0.38f, 0.16f};
                 else if (boy.heldId == "kapak" && gfx >= 2) hEm = {0.04f, 0.28f, 0.09f};
                 if (const auto* umHeld = userModels.GetStatic(hKey)) {
                     Vec4 hTint = (boy.heldId == "pedang") ? Vec4{0.78f, 0.82f, 0.90f, 1.0f} : Vec4{1, 1, 1, 1};
@@ -4139,7 +4264,7 @@ private:
                     };
                     drawSeg(tipTop, strMid);
                     drawSeg(tipBot, strMid);
-                    if (drawing && (ps.creative || inv.Count("anak_panah") > 0)) {
+                    if (drawing) {
                         Vec3 gripAim = BowM.TransformPoint({0, 0.02f, 0.03f});
                         Vec3 ad = (gripAim - strMid).Normalized();
                         float spdH = std::max(0.01f, std::hypot(ad.x, ad.z));
@@ -4220,14 +4345,14 @@ private:
 
             if (!buckets[int(ObjType::Tree)].empty() || !buckets[int(ObjType::Birch)].empty() || !buckets[int(ObjType::AutumnTree)].empty()) {
                 glBindTexture(GL_TEXTURE_2D, textures.leaf);
-                shaders.foliage.SetF1("u_hasTex", 1.0f); shaders.foliage.SetF1("u_swayHeight", 6.5f);
+                shaders.foliage.SetF1("u_hasTex", 1.0f); shaders.foliage.SetF1("u_swayHeight", 8.8f);
                 for (const auto& it : buckets[int(ObjType::Tree)])       { shaders.foliage.SetM4("u_model", it.M); objMeshes.crownTree.Draw(); }
                 for (const auto& it : buckets[int(ObjType::Birch)])      { shaders.foliage.SetM4("u_model", it.M); objMeshes.crownBirch.Draw(); }
                 for (const auto& it : buckets[int(ObjType::AutumnTree)]) { shaders.foliage.SetM4("u_model", it.M); objMeshes.crownAutumn.Draw(); }
             }
             if (!buckets[int(ObjType::Pine)].empty()) {
                 glBindTexture(GL_TEXTURE_2D, textures.needle);
-                shaders.foliage.SetF1("u_hasTex", 1.0f); shaders.foliage.SetF1("u_swayHeight", 7.0f);
+                shaders.foliage.SetF1("u_hasTex", 1.0f); shaders.foliage.SetF1("u_swayHeight", 9.6f);
                 for (const auto& it : buckets[int(ObjType::Pine)]) { shaders.foliage.SetM4("u_model", it.M); objMeshes.crownPine.Draw(); }
             }
             if (!buckets[int(ObjType::Bush)].empty()) {
@@ -4467,13 +4592,14 @@ private:
             shaders.flame.SetF1("u_seed", 3.1f); shaders.flame.SetF1("u_intensity", 1.1f);
             objMeshes.flameQuad.Draw();
         }
-        // Realistic Fire Plumes along Held Sword Blade
-        if ((boy.heldId == "pedang" || boy.heldId == "pedangB") && ps.boatIdx < 0) {
-            float flare = (boy.swingT > 0.0f) ? 1.32f : 1.0f;
+        // Realistic Fire Plumes along Held Sword / Dragon Greatsword Blade
+        if ((boy.heldId == "pedang" || boy.heldId == "pedangB" || boy.heldId == "pedang_api") && ps.boatIdx < 0) {
+            bool isDragon = (boy.heldId == "pedang_api");
+            float flare = ((boy.swingT > 0.0f) ? 1.32f : 1.0f) * (isDragon ? 1.25f : 1.0f);
             static constexpr float bz[6] = {0.28f, 0.43f, 0.58f, 0.73f, 0.88f, 1.03f};
             for (int k = 0; k < 6; ++k) {
                 float u = k / 5.0f;
-                Vec3 fp = boy.handRWorld.TransformPoint({0, 0, bz[k]});
+                Vec3 fp = boy.handRWorld.TransformPoint({0, 0, bz[k] * (isDragon ? 1.18f : 1.0f)});
                 shaders.flame.SetV3("u_origin", fp - Vec3{0, 0.04f, 0});
                 shaders.flame.SetF1("u_width", Lerp(0.22f, 0.13f, u) * flare);
                 shaders.flame.SetF1("u_height", Lerp(0.36f, 0.22f, u) * flare);
@@ -4482,8 +4608,8 @@ private:
                 objMeshes.flameQuad.Draw();
             }
         }
-        // Emerald Green Blade-Edge Aura on Held Axe (High & Ultra!)
-        if (boy.heldId == "kapak" && gfx >= 2 && ps.boatIdx < 0) {
+        // Emerald Green Blade-Edge Aura on Held Axe / War Battleaxe (High & Ultra!)
+        if ((boy.heldId == "kapak" || boy.heldId == "kapak_perang") && gfx >= 2 && ps.boatIdx < 0) {
             Vec3 edgeDir = (boy.handRWorld.TransformPoint({0, -1, 0}) - boy.handRWorld.TransformPoint({0, 0, 0})).Normalized();
             Vec3 auraUp = (edgeDir * 0.58f + Vec3{0, 0.82f, 0}).Normalized();
             shaders.flame.SetV3("u_up", auraUp);
@@ -4592,6 +4718,40 @@ private:
                 shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS(pr.pos, rainQ, {w, h, 1}));
                 objMeshes.dropQuad.Draw();
             }
+        }
+
+        // Arrow & Crossbow Glowing Bullet Tracers (in-flight streak + fading hit/miss trail)
+        if (!world.arrows.empty() || !world.arrowTraces.empty()) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+            glDepthMask(GL_FALSE);
+            glDisable(GL_CULL_FACE);
+            glUseProgram(shaders.unlit.prog);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, textures.white);
+            shaders.unlit.SetI1("u_tex", 0);
+            shaders.unlit.SetM4("u_mvp", vp);
+            shaders.unlit.SetV4("u_tint", {1, 1, 1, 1});
+            for (const auto& a : world.arrows) {
+                if (a.stuck || a.trail.empty()) continue;
+                std::vector<Vec3> pts = a.trail;
+                if ((pts.back() - a.pos).LenSq() > 0.002f) pts.push_back(a.pos);
+                if (pts.size() >= 2) {
+                    Vec4 headC = a.isCrossbow ? Vec4{0.55f, 0.96f, 1.0f, 0.96f} : Vec4{1.0f, 0.88f, 0.42f, 0.92f};
+                    Vec4 tailC = a.isCrossbow ? Vec4{0.18f, 0.68f, 1.0f, 0.0f}  : Vec4{1.0f, 0.42f, 0.12f, 0.0f};
+                    ObjectMeshBank::BuildArrowTracerRibbon(pts.data(), int(pts.size()), camPos, a.isCrossbow ? 0.075f : 0.058f, headC, tailC, objMeshes.dynTracer);
+                    objMeshes.dynTracer.Draw();
+                }
+            }
+            for (const auto& tr : world.arrowTraces) {
+                if (tr.pts.size() < 2) continue;
+                float u = 1.0f - Clamp01(tr.age / std::max(0.05f, tr.life));
+                Vec4 hc = {tr.col.x, tr.col.y, tr.col.z, tr.col.w * u};
+                Vec4 tc = {tr.col.x, tr.col.y, tr.col.z, 0.0f};
+                ObjectMeshBank::BuildArrowTracerRibbon(tr.pts.data(), int(tr.pts.size()), camPos, tr.halfW * u, hc, tc, objMeshes.dynTracer);
+                objMeshes.dynTracer.Draw();
+            }
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
 
         // Genshin Impact Elemental Skill & Burst 3D VFX + Energy Orbs + Shield Barrier

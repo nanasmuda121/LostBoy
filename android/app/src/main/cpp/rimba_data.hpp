@@ -98,10 +98,10 @@ public:
 
     static float TreeHeight(ObjType t) {
         switch (t) {
-            case ObjType::Tree: return 7.0f;
-            case ObjType::Birch: return 6.5f;
-            case ObjType::AutumnTree: return 7.0f;
-            case ObjType::Pine: return 9.0f;
+            case ObjType::Tree: return 9.2f;
+            case ObjType::Birch: return 9.6f;
+            case ObjType::AutumnTree: return 8.8f;
+            case ObjType::Pine: return 10.6f;
             default: return 6.0f;
         }
     }
@@ -127,7 +127,8 @@ public:
 
     static bool IsHeavy(const std::string& id) {
         return id == "batu" || id == "besi" || id == "kapak" || id == "beliung" ||
-               id == "pedang" || id == "pedangB" || id == "tombak" || id == "lentera" ||
+               id == "pedang" || id == "pedangB" || id == "tombak" || id == "pedang_api" ||
+               id == "kapak_perang" || id == "tombak_petir" || id == "crossbow" || id == "lentera" ||
                id == "tenda" || id == "api" || id == "perahu" || id == "meja_kerja" ||
                id == "helm_besi" || id == "baju_besi" || id == "celana_besi" || id == "sepatu_besi";
     }
@@ -164,7 +165,11 @@ private:
         Add("pedang", "Pedang Batu", ItemKind::Tool, 0, 0, "sword", 6);
         Add("pedangB", "Pedang Besi", ItemKind::Tool, 0, 0, "sword", 10);
         Add("tombak",  "Tombak Besi", ItemKind::Tool, 0, 0, "sword", 8);
-        Add("busur",   "Busur Panah", ItemKind::Tool, 0, 0, "bow", 12);
+        Add("busur",   "Busur Panah", ItemKind::Tool, 0, 0, "bow", 6);
+        Add("pedang_api",   "Pedang Naga Api",      ItemKind::Tool, 0, 0, "sword", 18);
+        Add("kapak_perang", "Kapak Perang Titan",   ItemKind::Tool, 0, 0, "axe",   22);
+        Add("tombak_petir", "Tombak Petir Ratu",    ItemKind::Tool, 0, 0, "spear", 16);
+        Add("crossbow",     "Busur Silang Kristal", ItemKind::Tool, 0, 0, "bow",   15);
         Add("anak_panah", "Anak Panah", ItemKind::Material);
         Add("teropong", "Teropong", ItemKind::Tool, 0, 0, "spyglass", 0);
         Add("peta",    "Peta Pulau", ItemKind::Tool, 0, 0, "map", 0);
@@ -198,6 +203,10 @@ private:
         AddGrid("pedangB",    1, {{"besi"}, {"besi"}, {"kayu"}});
         AddGrid("tombak",     1, {{"besi","",""}, {"","kayu",""}, {"","","kayu"}});
         AddGrid("busur",      1, {{"","kayu","serat"}, {"kayu","","serat"}, {"","kayu","serat"}});
+        AddGrid("pedang_api",   1, {{"","besi",""}, {"obor","pedangB","obor"}, {"","kulit",""}});
+        AddGrid("kapak_perang", 1, {{"besi","kapak","besi"}, {"besi","kayu","besi"}, {"","kayu",""}});
+        AddGrid("tombak_petir", 1, {{"besi","besi","besi"}, {"","tombak",""}, {"","kayu",""}});
+        AddGrid("crossbow",     1, {{"besi","busur","besi"}, {"kayu","besi","kayu"}, {"","tali",""}});
         AddGrid("anak_panah", 6, {{"batu"}, {"kayu"}, {"serat"}});
         AddGrid("teropong",   1, {{"besi",""}, {"besi","kayu"}});
         AddGrid("peta",       1, {{"kayu","serat"}, {"serat","kayu"}});
@@ -224,12 +233,12 @@ private:
         objects[int(ObjType::Bush)] = {ObjType::Bush, 1, "", 0.7f, 1.0f, false, {"beri"}, 2, 4, 1, 0};
         objects[int(ObjType::Grass)] = {ObjType::Grass, 1, "", 0.0f, 99.0f, false, {"serat"}, 1, 2, 3, 0};
 
-        spawnTable[int(Biome::Forest)] = {{ObjType::Tree, 0.34f}, {ObjType::Birch, 0.50f}, {ObjType::Bush, 0.62f}, {ObjType::Rock, 0.70f}, {ObjType::Grass, 0.85f}};
-        spawnTable[int(Biome::Autumn)] = {{ObjType::AutumnTree, 0.35f}, {ObjType::Tree, 0.45f}, {ObjType::Bush, 0.55f}, {ObjType::Rock, 0.65f}, {ObjType::Grass, 0.80f}};
-        spawnTable[int(Biome::Grassland)] = {{ObjType::Tree, 0.06f}, {ObjType::Birch, 0.10f}, {ObjType::Bush, 0.22f}, {ObjType::Rock, 0.27f}, {ObjType::Grass, 0.60f}};
-        spawnTable[int(Biome::Desert)] = {{ObjType::Cactus, 0.20f}, {ObjType::Rock, 0.30f}};
-        spawnTable[int(Biome::Snow)] = {{ObjType::Pine, 0.35f}, {ObjType::Rock, 0.45f}};
-        spawnTable[int(Biome::Mountain)] = {{ObjType::Rock, 0.40f}, {ObjType::Ore, 0.50f}, {ObjType::Pine, 0.55f}};
+        spawnTable[int(Biome::Forest)] = {{ObjType::Tree, 0.24f}, {ObjType::Birch, 0.36f}, {ObjType::Bush, 0.48f}, {ObjType::Rock, 0.58f}, {ObjType::Grass, 0.78f}};
+        spawnTable[int(Biome::Autumn)] = {{ObjType::AutumnTree, 0.24f}, {ObjType::Tree, 0.34f}, {ObjType::Bush, 0.46f}, {ObjType::Rock, 0.58f}, {ObjType::Grass, 0.76f}};
+        spawnTable[int(Biome::Grassland)] = {{ObjType::Tree, 0.05f}, {ObjType::Birch, 0.09f}, {ObjType::Bush, 0.20f}, {ObjType::Rock, 0.26f}, {ObjType::Grass, 0.56f}};
+        spawnTable[int(Biome::Desert)] = {{ObjType::Cactus, 0.18f}, {ObjType::Rock, 0.28f}};
+        spawnTable[int(Biome::Snow)] = {{ObjType::Pine, 0.25f}, {ObjType::Rock, 0.38f}};
+        spawnTable[int(Biome::Mountain)] = {{ObjType::Rock, 0.38f}, {ObjType::Ore, 0.49f}, {ObjType::Pine, 0.54f}};
 
         fish.push_back({"sarden", "Sarden", 0.1f, 0.4f, 30.0f, 0x2b4774, 0x6f88a8, 0xe4e9ef, "spot", 0.0f, 0.33f, 0.22f, 10});
         fish.push_back({"ikanmas", "Ikan Mas", 0.8f, 6.0f, 24.0f, 0x4a3512, 0xb8902e, 0xead79a, "scale", 0.0f, 0.30f, 0.36f, 22});
@@ -260,6 +269,7 @@ private:
         weights["tenda"] = 6.0f; weights["perahu"] = 14.0f; weights["kapal_camp"] = 22.0f; weights["kargo_kapal"] = 10.0f; weights["tali"] = 0.25f; weights["api"] = 3.0f; weights["meja_kerja"] = 3.0f;
         weights["serat"] = 0.2f; weights["beri"] = 0.15f; weights["kaktus"] = 0.4f; weights["obor"] = 0.6f;
         weights["lentera"] = 0.8f; weights["anak_panah"] = 0.08f; weights["peta"] = 0.15f; weights["kompas"] = 0.35f; weights["teropong"] = 0.6f;
+        weights["pedang_api"] = 2.4f; weights["kapak_perang"] = 2.8f; weights["tombak_petir"] = 2.2f; weights["crossbow"] = 2.0f;
     }
 
     void Add(const std::string& id, const std::string& name, ItemKind k, int h = 0, int th = 0, const std::string& t = "", int p = 0) {

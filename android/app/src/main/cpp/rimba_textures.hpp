@@ -1010,6 +1010,30 @@ private:
             r.Line(11, 21, 27, 5, 0xb8d4f2, 2);
             r.Line(12, 20, 27, 5, 0xffffff, 1);
         });
+        // Dragon Fire Boss-Slayer Greatsword
+        MakeIcon("pedang_api", [](PixelCanvas& r) {
+            r.Line(4, 28, 10, 22, 0x3a1410, 3);
+            r.Rect(0xffcc44, 3, 25, 4, 4);
+            r.Line(6, 18, 14, 26, 0xd89624, 3);
+            r.Line(10, 22, 26, 6, 0x7c1c14, 5);
+            r.Line(11, 21, 27, 5, 0xf24a1e, 3);
+            r.Line(12, 20, 28, 4, 0xffe062, 1);
+            r.Disc(22, 8, 2.5f, 2.5f, 0xff9224); r.Disc(16, 14, 2.2f, 2.2f, 0xffaa30);
+        });
+        // Titan Double-Blade Geo Battleaxe
+        MakeIcon("kapak_perang", [](PixelCanvas& r) {
+            r.Line(5, 27, 25, 7, 0x52321e, 3);
+            r.Rect(0xf2c648, 20, 9, 4, 4);
+            for (int y = 4; y <= 14; ++y) {
+                r.Rect(0x6e7888, 16, y, 7, 1);
+                r.Rect(0xd4dce8, 22, y, 2, 1);
+            }
+            for (int y = 9; y <= 19; ++y) {
+                r.Rect(0x5a6270, 9, y, 7, 1);
+                r.Rect(0xc4ccd8, 8, y, 2, 1);
+            }
+            r.Disc(19, 12, 2.4f, 2.4f, 0x48e08a);
+        });
 
         MakeIcon("obor", [](PixelCanvas& r) {
             r.Rect(0x6e4420, 14, 14, 5, 15); r.Rect(0xa06a35, 14, 14, 2, 15);
@@ -1136,6 +1160,22 @@ private:
             r.Line(21, 11, 27, 5, 0xa2aab8, 4);
             r.Rect(0xdce2ec, 25, 4, 3, 3);
             r.Rect(0xd99b38, 19, 11, 3, 3);
+        });
+        MakeIcon("tombak_petir", [](PixelCanvas& r) {
+            r.Line(4, 28, 22, 10, 0x3b2c4e, 2);
+            r.Rect(0xf2c648, 19, 10, 4, 4);
+            r.Line(21, 11, 28, 4, 0x70d8ff, 3);
+            r.Line(18, 9, 25, 4, 0xb0ecff, 2);
+            r.Line(23, 14, 28, 7, 0xb0ecff, 2);
+            r.Rect(0xffffff, 26, 3, 3, 3);
+        });
+        MakeIcon("crossbow", [](PixelCanvas& r) {
+            r.Line(5, 27, 24, 8, 0x5c3a20, 3);
+            r.Line(9, 11, 21, 23, 0x3a6484, 3);
+            r.Line(9, 11, 10, 22, 0xd0efff, 1);
+            r.Line(21, 23, 10, 22, 0xd0efff, 1);
+            r.Rect(0x6be8ff, 19, 9, 5, 5);
+            r.Line(14, 18, 27, 5, 0xa6f4ff, 2);
         });
         MakeIcon("lentera", [](PixelCanvas& r) {
             r.Rect(0x2d2d34, 10, 4, 12, 3);
