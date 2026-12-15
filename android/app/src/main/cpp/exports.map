@@ -1,0 +1,7 @@
+{
+    global:
+        ANativeActivity_onCreate;
+        Java_com_lostboy_nanas_*;
+    local:
+        *;
+};

@@ -31,4 +31,22 @@ target_link_libraries(main PRIVATE
     m
 )
 
-target_link_options(main PRIVATE -u ANativeActivity_onCreate)
+target_compile_options(main PRIVATE
+    -fvisibility=hidden
+    -fvisibility-inlines-hidden
+    -fno-rtti
+    -fno-exceptions
+    -fstack-protector-strong
+    -D_FORTIFY_SOURCE=2
+    -ffunction-sections
+    -fdata-sections
+)
+
+target_link_options(main PRIVATE
+    -u ANativeActivity_onCreate
+    "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map"
+    -Wl,-z,relro,-z,now
+    -Wl,-Bsymbolic
+    -Wl,--gc-sections
+    -Wl,-s
+)

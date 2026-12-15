@@ -66,6 +66,7 @@ public class LostBoyActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        TamperGuard.verify(this);
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 28) {
@@ -96,6 +97,7 @@ public class LostBoyActivity extends NativeActivity {
 
     @Override
     protected void onResume() {
+        TamperGuard.verify(this);
         super.onResume();
         requestMaxRefreshRate();
         synchronized (videoLock) {
