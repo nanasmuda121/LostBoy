@@ -7,6 +7,7 @@
 #include "rimba_audio.hpp"
 #include "rimba_world.hpp"
 #include "rimba_fishing.hpp"
+#include "rimba_skills.hpp"
 #include <GLES3/gl3.h>
 #include <string>
 #include <vector>
@@ -47,6 +48,8 @@ struct UIEvents {
     std::function<void()> onToggleRun;
     std::function<void()> onToggleSit;
     std::function<void()> onToggleSneak;
+    std::function<void()> onSkillE;
+    std::function<void()> onBurstQ;
     std::function<void(const std::string& id)> onEat;
     std::function<void(const std::string& id)> onDropOne;
     std::function<void()> onToggleAnchor;
@@ -122,7 +125,7 @@ struct FontAtlas {
 
 class RimbaUI {
 public:
-    enum HudWidget { HW_JOY = 0, HW_ACT, HW_JMP, HW_RUN, HW_SIT, HW_SNK, HW_HAND, HW_HB, HW_BARS, HW_COUNT };
+    enum HudWidget { HW_JOY = 0, HW_ACT, HW_JMP, HW_RUN, HW_SIT, HW_SNK, HW_HAND, HW_HB, HW_BARS, HW_SKILL, HW_BURST, HW_COUNT };
     enum class Screen { MainMenu, NewWorld, WorldList, Settings, Help, Credits, Playing, Pause, Bag, Death, HudEdit, Map, VictoryEnding, StoryJournal, StoryTester };
     Screen screen = Screen::MainMenu;
     Screen returnFromSub = Screen::MainMenu;
@@ -424,6 +427,7 @@ public:
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(sh.ui.prog);
+        sh.ui.SetF1("u_sweep", 0.0f);
         sh.ui.SetV2("u_screen", virtW, virtH);
         glBindVertexArray(quadVao);
 
@@ -510,11 +514,13 @@ public:
                 float gameT, int day, const std::string& wxWord, bool hasWorldContinue,
                 const std::string& curWorldName, const World& world, const Vec2& bedSpawn, bool hasBed,
                 const std::vector<WeatherSystem::ScreenDrop>* screenDrops = nullptr,
-                const StoryHUDInfo* storyHud = nullptr) {
+                const StoryHUDInfo* storyHud = nullptr,
+                const SkillHUDInfo* skillHud = nullptr) {
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(sh.ui.prog);
+        sh.ui.SetF1("u_sweep", 0.0f);
         sh.ui.SetV2("u_screen", virtW, virtH);
         glBindVertexArray(quadVao);
 
@@ -560,7 +566,7 @@ public:
 
         if (screen == Screen::Playing || screen == Screen::Pause || screen == Screen::Bag || screen == Screen::Death || screen == Screen::HudEdit || screen == Screen::Map) {
             if (!(storyHud && storyHud->cinematicActive && screen == Screen::Playing)) {
-                RenderHUD(sh, tx, ps, S, inv, boats, fishing, gameT, day, wxWord, screen == Screen::HudEdit, storyHud);
+                RenderHUD(sh, tx, ps, S, inv, boats, fishing, gameT, day, wxWord, screen == Screen::HudEdit, storyHud, skillHud);
             } else {
                 RenderStoryOverlay(sh, tx, *storyHud);
             }
@@ -658,6 +664,12 @@ private:
         glBindTexture(GL_TEXTURE_2D, tex);
         sh.ui.SetI1("u_tex", 0);
         glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
+    }
+
+    void DrawRectSweep(const ShaderBank& sh, GLuint tex, float x, float y, float w, float h, const Vec4& col, float sweep) const {
+        sh.ui.SetF1("u_sweep", sweep);
+        DrawRect(sh, tex, x, y, w, h, col);
+        sh.ui.SetF1("u_sweep", 0.0f);
     }
 
     void DrawBox(const ShaderBank& sh, const TextureBank& tx, float x, float y, float w, float h,
@@ -801,6 +813,14 @@ private:
         float x = (S.left ? (safeL + 224.0f) : (virtW - safeR - 224.0f)) + S.hudDx[HW_HAND];
         return {x, virtH - safeB - 186.0f + S.hudDy[HW_HAND]};
     }
+    Vec2 SkillCenter(const SettingsData& S) const {
+        float x = (S.left ? (safeL + 126.0f) : (virtW - safeR - 126.0f)) + S.hudDx[HW_SKILL];
+        return {x, virtH - safeB - 246.0f + S.hudDy[HW_SKILL]};
+    }
+    Vec2 BurstCenter(const SettingsData& S) const {
+        float x = (S.left ? (safeL + 56.0f) : (virtW - safeR - 56.0f)) + S.hudDx[HW_BURST];
+        return {x, virtH - safeB - 230.0f + S.hudDy[HW_BURST]};
+    }
     void HotbarRect(const SettingsData& S, float& hx, float& hy, float& hw, float& hh) const {
         float sc = HudSc(S, HW_HB);
         hw = 414.0f * sc; hh = 50.0f * sc;
@@ -835,6 +855,14 @@ private:
                 Vec2 c = InteractCenter(S); x = c.x - r; y = c.y - r; w = h = r * 2.0f; break;
             }
             case HW_HB: HotbarRect(S, x, y, w, h); break;
+            case HW_SKILL: {
+                float r = 28.0f * HudSc(S, HW_SKILL);
+                Vec2 c = SkillCenter(S); x = c.x - r; y = c.y - r; w = h = r * 2.0f; break;
+            }
+            case HW_BURST: {
+                float r = 32.0f * HudSc(S, HW_BURST);
+                Vec2 c = BurstCenter(S); x = c.x - r; y = c.y - r; w = h = r * 2.0f; break;
+            }
             case HW_BARS: default: BarsRect(S, x, y, w, h); break;
         }
     }
@@ -850,7 +878,8 @@ private:
     void RenderHUD(const ShaderBank& sh, const TextureBank& tx, const PlayerState& ps, const SettingsData& S,
                    const Inventory& inv, const Boats& boats, const FishingSystem& fishing,
                    float gameT, int day, const std::string& wxWord, bool hudPreview = false,
-                   const StoryHUDInfo* storyHud = nullptr) {
+                   const StoryHUDInfo* storyHud = nullptr,
+                   const SkillHUDInfo* skillHud = nullptr) {
         Vec4 glassBg = CGSlate();
         Vec4 goldBd  = CGGold();
 
@@ -883,13 +912,27 @@ private:
 
         float nextSubY = by + bh + 6.0f;
         int armorDef = inv.TotalDefense();
-        if (armorDef > 0 || ps.creative) {
+        bool hasShield = (skillHud && skillHud->shieldHp > 0.0f);
+        bool hasInfuse = (skillHud && skillHud->infuseT > 0.0f);
+        if (armorDef > 0 || ps.creative || hasShield || hasInfuse) {
             float pillX = bx;
             if (armorDef > 0) {
                 DrawRect(sh, tx.genshinPill, pillX, nextSubY, 70.0f, 22.0f, {1,1,1,1});
                 DrawRect(sh, tx.GetUIIcon("shield"), pillX + 6.0f, nextSubY + 3.0f, 16.0f, 16.0f, {1,1,1,1});
                 DrawText(sh, tx, "DEF +" + std::to_string(armorDef), pillX + 25.0f, nextSubY + 5.0f, 10.5f, CCream());
                 pillX += 76.0f;
+            }
+            if (hasShield) {
+                DrawRect(sh, tx.genshinPill, pillX, nextSubY, 96.0f, 22.0f, {1.15f, 1.04f, 0.72f, 1.0f});
+                DrawRect(sh, tx.GetUIIcon("skill_geo"), pillX + 6.0f, nextSubY + 3.0f, 15.0f, 15.0f, CGold());
+                DrawText(sh, tx, "ZIRAH " + std::to_string(int(std::ceil(skillHud->shieldHp))), pillX + 25.0f, nextSubY + 5.0f, 10.0f, CGold());
+                pillX += 102.0f;
+            }
+            if (hasInfuse) {
+                const auto& im = GetSkillMeta(skillHud->infuseElem);
+                DrawRect(sh, tx.genshinPill, pillX, nextSubY, 82.0f, 22.0f, {0.85f + im.col.x*0.35f, 0.85f + im.col.y*0.35f, 0.85f + im.col.z*0.35f, 1.0f});
+                DrawText(sh, tx, std::string(im.elemName) + " " + std::to_string(int(std::ceil(skillHud->infuseT))) + "s", pillX + 41.0f, nextSubY + 5.0f, 9.8f, im.coreCol, 1);
+                pillX += 88.0f;
             }
             if (ps.creative) {
                 DrawRect(sh, tx.genshinPill, pillX, nextSubY, 110.0f, 22.0f, {1.15f,1.02f,0.75f,1});
@@ -1129,6 +1172,71 @@ private:
                 DrawGenshinCircleBtn(sh, tx, ic.x, ic.y, 24.0f * hndSc, tx.GetUIIcon("hand"), hGlow);
                 DrawText(sh, tx, hudPreview ? "AKSI" : interactLabel, ic.x + 26.0f * hndSc, ic.y - 5.5f * hndSc, 10.2f * hndSc,
                          handFlashT > 0.0f ? CGreen() : CGGold());
+            }
+
+            // Genshin Impact Elemental Skill (E) & Elemental Burst (Q) Medallions!
+            if (skillHud || hudPreview) {
+                SkillHUDInfo defSkill;
+                const SkillHUDInfo& sk = skillHud ? *skillHud : defSkill;
+
+                // 1) Elemental Skill (E) Button (#skill)
+                Vec2 ec = SkillCenter(S);
+                float esc = HudSc(S, HW_SKILL);
+                float er = 28.0f * esc;
+                bool eCd = sk.skillCd > 0.02f;
+                Vec4 eCol = sk.accentCol;
+                Vec4 eGlow = (sk.skillFlashT > 0.0f)
+                    ? Vec4{eCol.x, eCol.y, eCol.z, 0.90f * Clamp01(sk.skillFlashT / 0.35f)}
+                    : (eCd ? Vec4{0, 0, 0, 0} : Vec4{eCol.x * 0.65f, eCol.y * 0.65f, eCol.z * 0.65f, 0.34f});
+                Vec4 eIconTint = eCd ? Vec4{0.62f, 0.65f, 0.72f, 0.80f} : Vec4{0.94f + eCol.x*0.06f, 0.94f + eCol.y*0.06f, 0.94f + eCol.z*0.06f, 1.0f};
+                DrawGenshinCircleBtn(sh, tx, ec.x, ec.y, er, tx.GetUIIcon(sk.skillIcon), eGlow, eIconTint);
+                if (eCd) {
+                    float frac = Clamp01(sk.skillCd / std::max(0.5f, sk.skillMaxCd));
+                    DrawRectSweep(sh, tx.circle, ec.x - er * 0.80f, ec.y - er * 0.80f, er * 1.60f, er * 1.60f,
+                                  {0.02f, 0.03f, 0.06f, 0.72f}, frac);
+                    char ebuf[16];
+                    if (sk.skillCd >= 1.5f) std::snprintf(ebuf, sizeof(ebuf), "%d", int(std::ceil(sk.skillCd)));
+                    else std::snprintf(ebuf, sizeof(ebuf), "%.1f", sk.skillCd);
+                    DrawText(sh, tx, ebuf, ec.x, ec.y - 6.5f * esc, 12.0f * esc, CCream(), 1);
+                }
+                DrawBox(sh, tx, ec.x + er * 0.42f, ec.y - er * 1.02f, 15.0f * esc, 14.0f * esc, {0.06f, 0.08f, 0.14f, 0.90f}, eCol);
+                DrawText(sh, tx, "E", ec.x + er * 0.42f + 7.5f * esc, ec.y - er * 1.02f + 1.5f * esc, 9.2f * esc, CGGold(), 1);
+
+                // 2) Elemental Burst (Q / Ulti) Button (#burst)
+                Vec2 qc = BurstCenter(S);
+                float qsc = HudSc(S, HW_BURST);
+                float qr = 32.0f * qsc;
+                bool qCd = sk.burstCd > 0.02f;
+                float enNorm = ps.creative ? 1.0f : Clamp01(sk.energy / 100.0f);
+                bool qReady = !qCd && (enNorm >= 0.995f);
+
+                if (qReady) {
+                    float pulse = 0.78f + 0.22f * std::sin(gameT * 5.2f);
+                    DrawRect(sh, tx.circleSoft, qc.x - qr * 1.38f, qc.y - qr * 1.38f, qr * 2.76f, qr * 2.76f,
+                             {eCol.x, eCol.y, eCol.z, 0.48f * pulse});
+                }
+                Vec4 qGlow = (sk.burstFlashT > 0.0f || sk.burstReadyFlashT > 0.0f)
+                    ? Vec4{1.0f, 0.92f, 0.56f, 0.90f * std::max(Clamp01(sk.burstFlashT / 0.55f), Clamp01(sk.burstReadyFlashT / 0.85f))}
+                    : (qReady ? Vec4{eCol.x, eCol.y, eCol.z, 0.42f} : Vec4{0, 0, 0, 0});
+                Vec4 qIconTint = qReady ? Vec4{1.0f, 1.0f, 0.96f, 1.0f} : Vec4{0.58f, 0.62f, 0.68f, 0.72f};
+                DrawGenshinCircleBtn(sh, tx, qc.x, qc.y, qr, tx.GetUIIcon(sk.burstIcon), qGlow, qIconTint);
+
+                // 360-deg Elemental Energy Progress Ring around rim
+                if (enNorm > 0.01f) {
+                    Vec4 ringCol = qReady ? Vec4{eCol.x * 0.7f + 0.3f, eCol.y * 0.7f + 0.3f, eCol.z * 0.7f + 0.3f, 0.96f}
+                                          : Vec4{eCol.x, eCol.y, eCol.z, 0.78f};
+                    DrawRectSweep(sh, tx.circle, qc.x - qr * 0.96f, qc.y - qr * 0.96f, qr * 1.92f, qr * 1.92f, ringCol, -enNorm);
+                }
+                if (qCd) {
+                    float frac = Clamp01(sk.burstCd / std::max(1.0f, sk.burstMaxCd));
+                    DrawRectSweep(sh, tx.circle, qc.x - qr * 0.80f, qc.y - qr * 0.80f, qr * 1.60f, qr * 1.60f,
+                                  {0.02f, 0.03f, 0.06f, 0.74f}, frac);
+                    DrawText(sh, tx, std::to_string(int(std::ceil(sk.burstCd))), qc.x, qc.y - 7.5f * qsc, 13.0f * qsc, CCream(), 1);
+                } else if (!qReady && !hudPreview) {
+                    DrawText(sh, tx, std::to_string(int(std::floor(sk.energy))) + "%", qc.x, qc.y + qr * 0.36f, 8.6f * qsc, CCream(), 1);
+                }
+                DrawBox(sh, tx, qc.x + qr * 0.44f, qc.y - qr * 1.02f, 16.0f * qsc, 14.0f * qsc, {0.06f, 0.08f, 0.14f, 0.90f}, qReady ? CGold() : eCol);
+                DrawText(sh, tx, "Q", qc.x + qr * 0.44f + 8.0f * qsc, qc.y - qr * 1.02f + 1.5f * qsc, 9.2f * qsc, qReady ? CGold() : CGGold(), 1);
             }
         }
 
@@ -1507,6 +1615,15 @@ private:
             "· Ketuk tombol Mata di kanan atas untuk mode 1P (Orang Pertama).",
             "· Pegang ikan dekat api unggun untuk memanggang.",
             "· Letakkan Kapal Cruiser di laut lalu naiki; geser GAS & geser kemudi kiri/kanan.",
+            "",
+            "— JURUS & ULTI (GENSHIN STYLE) —",
+            "· Tombol [E] (Jurus Unsur) & [Q] (Ulti) di kanan layar otomatis menyesuaikan senjata yang dipegang!",
+            "· Pedang/Obor (PYRO): [E] Tebasan Api · [Q] Gelombang Phoenix Fajar + Infusi Api.",
+            "· Tombak Besi (ELECTRO): [E] Terjang Halilintar · [Q] Lompat Plunge Tombak Badai + Petir.",
+            "· Busur Panah (CRYO): [E] 5 Panah Es Kipas · [Q] Badai Bintang Jatuh Cryo dari langit.",
+            "· Kapak/Beliung (GEO): [E] Banteng & Perisai Zamrud · [Q] Meteor Langit + Stun area!",
+            "· Tangan Kosong (ANEMO): [E] Tinju Topan · [Q] Tornado Angin Puyuh (di laut: Hydro Dash).",
+            "· Serang musuh & kumpulkan bola energi bercahaya untuk mengisi Ulti Q hingga 100%!",
             "",
             "— PETA, TEROPONG & ITEM BARU —",
             "· Buat Peta Dunia untuk memunculkan tombol Peta di kanan atas.",
@@ -2482,7 +2599,7 @@ private:
 
     void RenderHudEditor(const ShaderBank& sh, const TextureBank& tx, const SettingsData& S) {
         static const char* kNames[HW_COUNT] = {
-            "Joystick", "Tombol Pukul", "Lompat", "Lari", "Duduk", "Endap/Selam", "Tangan/Aksi", "Hotbar", "Status HP"
+            "Joystick", "Tombol Pukul", "Lompat", "Lari", "Duduk", "Endap/Selam", "Tangan/Aksi", "Hotbar", "Status HP", "Jurus E", "Ulti Q"
         };
         DrawRect(sh, tx.white, 0, 0, virtW, virtH, {0.06f, 0.03f, 0.01f, 0.42f});
         int cur = Clamp(float(selHudIdx), 0, HW_COUNT - 1) > 0.5f ? std::min(HW_COUNT - 1, std::max(0, selHudIdx)) : 0;
@@ -2878,6 +2995,20 @@ private:
                 if (audioPtr) audioPtr->Play("ui");
                 handFlashT = 0.24f;
                 if (ev.onInteract) ev.onInteract();
+                return true;
+            }
+        }
+        {
+            Vec2 ec = SkillCenter(S);
+            if (std::hypot(x - ec.x, y - ec.y) < 31.0f * HudSc(S, HW_SKILL)) {
+                if (audioPtr) audioPtr->Play("ui");
+                if (ev.onSkillE) ev.onSkillE();
+                return true;
+            }
+            Vec2 qc = BurstCenter(S);
+            if (std::hypot(x - qc.x, y - qc.y) < 35.0f * HudSc(S, HW_BURST)) {
+                if (audioPtr) audioPtr->Play("ui");
+                if (ev.onBurstQ) ev.onBurstQ();
                 return true;
             }
         }

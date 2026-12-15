@@ -1039,12 +1039,16 @@ public:
         stepP(smoke);
     }
 
-    void FillPointLights(const Vec3& refPos, Vec4 outPts[12], Vec3 outCols[12], const Vec3* heldLightPos = nullptr, float heldLightPower = 0.0f) const {
+    void FillPointLights(const Vec3& refPos, Vec4 outPts[12], Vec3 outCols[12], const Vec3* heldLightPos = nullptr, float heldLightPower = 0.0f,
+                         const Vec3* fxLightPos = nullptr, const Vec3* fxLightCol = nullptr, float fxLightPower = 0.0f) const {
         for (int i = 0; i < 12; ++i) { outPts[i] = {0,0,0,0}; outCols[i] = {0,0,0}; }
         struct Cand { float d2; Vec4 pt; Vec3 col; };
         std::vector<Cand> cands;
         if (heldLightPos && heldLightPower > 0.05f) {
             cands.push_back({0.0f, {heldLightPos->x, heldLightPos->y, heldLightPos->z, heldLightPower}, {1.0f, 0.78f, 0.36f}});
+        }
+        if (fxLightPos && fxLightCol && fxLightPower > 0.05f) {
+            cands.push_back({0.0f, {fxLightPos->x, fxLightPos->y, fxLightPos->z, fxLightPower}, *fxLightCol});
         }
         for (const auto& p : placed) {
             bool isLantern = (p.id == "lentera");

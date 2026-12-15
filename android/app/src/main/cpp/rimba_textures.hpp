@@ -76,6 +76,7 @@ public:
         craftTableTop = BakeCraftTableTop();
 
         BuildIcons();
+        BuildGenshinSkillIcons();
         ready = true;
     }
 
@@ -1250,6 +1251,154 @@ private:
             mkFish("b_" + f.id, 0x5a3014, 0xa0602a, 0xd8a060, sh, true, false);
         }
         mkFish("gosong", 0x140c08, 0x2a1a10, 0x3a2a1e, false, true, false);
+    }
+
+    // Crisp anti-aliased 96x96 Genshin Impact Elemental Skill (E) & Burst (Q) Emblem Icons
+    void BuildGenshinSkillIcons() {
+        constexpr int S = 96;
+        auto segDist = [](float px, float py, float ax, float ay, float bx, float by) {
+            float vx = bx - ax, vy = by - ay;
+            float d2 = vx * vx + vy * vy;
+            float t = d2 > 1e-6f ? Clamp01(((px - ax) * vx + (py - ay) * vy) / d2) : 0.0f;
+            float dx = px - (ax + vx * t), dy = py - (ay + vy * t);
+            return std::sqrt(dx * dx + dy * dy);
+        };
+        auto bake = [&](const std::string& key, auto sdfAlphaFn) {
+            std::vector<uint32_t> px(S * S, 0);
+            for (int y = 0; y < S; ++y) {
+                for (int x = 0; x < S; ++x) {
+                    float u = (float(x) + 0.5f) / float(S) * 2.0f - 1.0f;
+                    float v = (float(y) + 0.5f) / float(S) * 2.0f - 1.0f;
+                    float a = 0.0f, cr = 255.0f, cg = 255.0f, cb = 255.0f;
+                    sdfAlphaFn(u, v, a, cr, cg, cb);
+                    a = Clamp01(a);
+                    if (a > 0.004f) {
+                        px[y * S + x] = RGBA(uint8_t(Clamp(cr, 0, 255)), uint8_t(Clamp(cg, 0, 255)), uint8_t(Clamp(cb, 0, 255)), uint8_t(a * 255.0f));
+                    }
+                }
+            }
+            auto itOld = uiIcons.find(key);
+            if (itOld != uiIcons.end() && itOld->second) glDeleteTextures(1, &itOld->second);
+            uiIcons[key] = UploadRGBA(px.data(), S, S, false, false, false);
+        };
+        auto aa = [](float d, float w) { return Clamp01((w - d) * 32.0f); };
+
+        // Pyro Skill E: Rising Flame Crest + Diagonal Cross Blade
+        bake("skill_pyro", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float dBlade = segDist(u, v, -0.52f, 0.48f, 0.50f, -0.52f);
+            float dArc = std::abs(std::hypot(u - 0.05f, v + 0.05f) - 0.52f);
+            float arcMask = (u + v < 0.35f) ? 1.0f : 0.0f;
+            float dDrop = std::hypot(u * 1.15f, v - 0.08f) - 0.28f;
+            if (v < 0.05f) dDrop = std::max(dDrop, std::abs(u) - (0.32f + v * 0.52f));
+            a = std::max({aa(dBlade, 0.065f), aa(dArc, 0.05f) * arcMask, aa(dDrop, 0.06f)});
+            r = 255; g = 210; b = 150;
+            if (aa(dBlade, 0.035f) > 0.4f) { g = 248; b = 225; }
+        });
+        // Pyro Burst Q: Soaring Dawn Phoenix Wings + Sun Core
+        bake("burst_pyro", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float sun = std::hypot(u, v + 0.05f);
+            float rays = std::max(std::abs(u) + std::abs(v + 0.05f) * 0.45f, 0.0f);
+            float wL = segDist(u, v, -0.08f, 0.08f, -0.72f, -0.42f);
+            float wL2 = segDist(u, v, -0.10f, 0.24f, -0.62f, -0.08f);
+            float wR = segDist(u, v,  0.08f, 0.08f,  0.72f, -0.42f);
+            float wR2 = segDist(u, v,  0.10f, 0.24f,  0.62f, -0.08f);
+            float tail = segDist(u, v, 0.0f, 0.14f, 0.0f, 0.68f);
+            a = std::max({aa(sun, 0.24f), aa(rays, 0.34f) * Clamp01(0.65f - std::abs(u)),
+                          aa(wL, 0.075f), aa(wL2, 0.06f), aa(wR, 0.075f), aa(wR2, 0.06f), aa(tail, 0.065f)});
+            r = 255; g = 225; b = 165;
+            if (sun < 0.16f) { g = 252; b = 235; }
+        });
+        // Electro Skill E: Piercing Spear + Zigzag Lightning
+        bake("skill_electro", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float sp = segDist(u, v, -0.58f, 0.56f, 0.58f, -0.56f);
+            float tip1 = segDist(u, v, 0.58f, -0.56f, 0.34f, -0.52f);
+            float tip2 = segDist(u, v, 0.58f, -0.56f, 0.54f, -0.32f);
+            float z1 = segDist(u, v, -0.42f, -0.42f, -0.06f, -0.08f);
+            float z2 = segDist(u, v, -0.06f, -0.08f, -0.22f, 0.16f);
+            float z3 = segDist(u, v, -0.22f, 0.16f, 0.24f, 0.52f);
+            a = std::max({aa(sp, 0.055f), aa(tip1, 0.055f), aa(tip2, 0.055f), aa(z1, 0.045f), aa(z2, 0.045f), aa(z3, 0.045f)});
+            r = 225; g = 185; b = 255;
+            if (aa(sp, 0.03f) > 0.4f) { r = 246; g = 236; b = 255; }
+        });
+        // Electro Burst Q: Triple Forked Thunderbolt + Magatama Ring
+        bake("burst_electro", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float ring = std::abs(std::hypot(u, v) - 0.62f);
+            float b1 = segDist(u, v, 0.16f, -0.58f, -0.14f, -0.02f);
+            float b2 = segDist(u, v, -0.14f, -0.02f, 0.14f, -0.02f);
+            float b3 = segDist(u, v, 0.14f, -0.02f, -0.18f, 0.58f);
+            float f1 = segDist(u, v, -0.44f, -0.32f, -0.32f, 0.24f);
+            float f2 = segDist(u, v, 0.44f, -0.28f, 0.34f, 0.28f);
+            a = std::max({aa(ring, 0.048f), aa(b1, 0.075f), aa(b2, 0.07f), aa(b3, 0.075f), aa(f1, 0.045f), aa(f2, 0.045f)});
+            r = 228; g = 192; b = 255;
+        });
+        // Cryo Skill E: 3-Arrow Frost Spread Fan
+        bake("skill_cryo", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float c0 = segDist(u, v, 0.0f, 0.56f, 0.0f, -0.58f);
+            float cL = segDist(u, v, 0.0f, 0.52f, -0.52f, -0.36f);
+            float cR = segDist(u, v, 0.0f, 0.52f,  0.52f, -0.36f);
+            float hdL = segDist(u, v, 0.0f, -0.58f, -0.16f, -0.38f);
+            float hdR = segDist(u, v, 0.0f, -0.58f,  0.16f, -0.38f);
+            float bow = std::abs(std::hypot(u, v - 0.46f) - 0.62f);
+            a = std::max({aa(c0, 0.052f), aa(cL, 0.050f), aa(cR, 0.050f), aa(hdL, 0.05f), aa(hdR, 0.05f), aa(bow, 0.045f) * (v < 0.58f ? 1.0f : 0.0f)});
+            r = 188; g = 244; b = 255;
+        });
+        // Cryo Burst Q: 6-Arm Crystalline Snowflake + Core Diamond
+        bake("burst_cryo", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float best = 9.0f;
+            for (int k = 0; k < 3; ++k) {
+                float th = float(k) * kPi / 3.0f;
+                float cx = std::cos(th), sy = std::sin(th);
+                best = std::min(best, segDist(u, v, -cx * 0.68f, -sy * 0.68f, cx * 0.68f, sy * 0.68f));
+            }
+            float hex = std::max(std::abs(u) * 0.866f + std::abs(v) * 0.5f, std::abs(v));
+            float hRing = std::abs(hex - 0.34f);
+            a = std::max({aa(best, 0.055f), aa(hRing, 0.048f), aa(std::hypot(u, v), 0.14f)});
+            r = 196; g = 248; b = 255;
+        });
+        // Geo Skill E: Jade Shield Crest + Hammer Impact
+        bake("skill_geo", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float sh = std::max(std::abs(u) * 1.05f, std::abs(v + 0.06f) * 0.82f + (v > 0.0f ? std::abs(u) * 0.42f : 0.0f));
+            float rim = std::abs(sh - 0.56f);
+            float crk = segDist(u, v, -0.34f, -0.38f, 0.34f, 0.28f);
+            float core = std::abs(u) + std::abs(v);
+            a = std::max({aa(rim, 0.065f), aa(crk, 0.052f), aa(core, 0.24f)});
+            r = 255; g = 222; b = 128;
+        });
+        // Geo Burst Q: Planet Befall Faceted Meteor + Shockwave
+        bake("burst_geo", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float dia = std::abs(u) * 1.1f + std::abs(v + 0.12f) * 0.95f;
+            float ring = std::abs(std::hypot(u * 0.85f, (v - 0.40f) * 2.1f) - 0.56f);
+            float trail1 = segDist(u, v, -0.35f, -0.68f, -0.15f, -0.25f);
+            float trail2 = segDist(u, v,  0.35f, -0.68f,  0.15f, -0.25f);
+            a = std::max({aa(dia, 0.42f), aa(ring, 0.065f), aa(trail1, 0.045f), aa(trail2, 0.045f)});
+            r = 255; g = 224; b = 132;
+        });
+        // Anemo Skill E: 3-Swirl Gale Vortex Core
+        bake("skill_anemo", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float r0 = std::hypot(u, v);
+            float ang = std::atan2(v, u);
+            float sw = std::abs(r0 - (0.34f + 0.16f * std::sin(ang * 3.0f - r0 * 4.5f)));
+            a = std::max(aa(r0, 0.17f), aa(sw, 0.06f) * Clamp01(0.75f - r0));
+            r = 166; g = 255; b = 226;
+        });
+        // Anemo Burst Q: Ascending Tempest Cyclone + Breeze Diamonds
+        bake("burst_anemo", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float w1 = segDist(u, v, -0.58f, -0.38f, 0.58f, -0.38f);
+            float w2 = segDist(u, v, -0.44f, -0.02f, 0.44f, -0.02f);
+            float w3 = segDist(u, v, -0.28f,  0.34f, 0.28f,  0.34f);
+            float tail = segDist(u, v, 0.0f, 0.62f, 0.16f, -0.58f);
+            a = std::max({aa(w1, 0.06f), aa(w2, 0.06f), aa(w3, 0.06f), aa(tail, 0.048f)});
+            r = 172; g = 255; b = 230;
+        });
+        // Hydro Skill E (Water Dash): Tidal Wave Crest
+        bake("skill_hydro", [&](float u, float v, float& a, float& r, float& g, float& b) {
+            float ring = std::abs(std::hypot(u - 0.08f, v - 0.06f) - 0.46f);
+            float curl = ring * ((u < 0.35f && v > -0.48f) ? 1.0f : 3.0f);
+            float crest = segDist(u, v, -0.56f, 0.44f, 0.52f, 0.38f);
+            float drop = std::hypot(u + 0.35f, v + 0.35f);
+            a = std::max({aa(curl, 0.065f), aa(crest, 0.062f), aa(drop, 0.14f)});
+            r = 166; g = 232; b = 255;
+        });
     }
 };
 

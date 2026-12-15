@@ -360,6 +360,7 @@ struct ObjectMeshBank {
     GPUMesh cactus[3], rock, ore, bushWood, bushLeaves, bushBerries, grassMesh;
     GPUMesh boatHull, boatGlass, boatWheel, boatCargo, boatCampHull, boatCampGlass, boatCampBench, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, dynRope, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
+    GPUMesh vfxDisc, vfxCrescent, vfxPillar, vfxOrb;
 
     // Build seamless continuous 3D tubular rope mesh using parallel-transport cross-section rings
     static void BuildContinuousRope(const Vec3* pts, int nPts, float rad, GPUMesh& dst) {
@@ -1264,6 +1265,64 @@ struct ObjectMeshBank {
             mb.Upload(starPoints);
 
             mb.Clear(); mb.AddBox(Mat4::Identity(), {1, 1, 1, 1}); mb.Upload(unitCube);
+
+            // Genshin Elemental Skill 3D VFX Meshes (Disc / Magic Circle, Crescent Slash Wave, Cyclone Pillar, Meteor Orb)
+            mb.Clear();
+            mb.AddQuad({-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}, {0, 1, 0}, {1, 1, 1, 1}, {0, 0}, {1, 0}, {1, 1}, {0, 1});
+            mb.Upload(vfxDisc);
+
+            mb.Clear();
+            {
+                const int seg = 24;
+                std::vector<Vertex> cv;
+                std::vector<uint32_t> ci;
+                for (int i = 0; i <= seg; ++i) {
+                    float u = float(i) / float(seg);
+                    float ang = Lerp(-76.0f, 76.0f, u) * kDeg2Rad;
+                    float arc = std::sin(u * kPi);
+                    float rIn = Lerp(1.42f, 0.84f, arc);
+                    float rOut = Lerp(1.52f, 2.15f, arc);
+                    float sx = std::sin(ang), cz = std::cos(ang);
+                    cv.push_back({{sx * rIn,  0.03f, cz * rIn},  {0, 1, 0}, {u, 0.0f}, {1, 1, 1, 1}});
+                    cv.push_back({{sx * rOut, 0.00f, cz * rOut}, {0, 1, 0}, {u, 1.0f}, {1, 1, 1, 1}});
+                }
+                for (int i = 0; i < seg; ++i) {
+                    uint32_t b = uint32_t(i * 2);
+                    ci.push_back(b); ci.push_back(b + 2); ci.push_back(b + 3);
+                    ci.push_back(b); ci.push_back(b + 3); ci.push_back(b + 1);
+                }
+                vfxCrescent.Upload(cv, ci, false);
+            }
+
+            {
+                const int seg = 24, stacks = 4;
+                std::vector<Vertex> pv;
+                std::vector<uint32_t> pi;
+                for (int j = 0; j <= stacks; ++j) {
+                    float v = float(j) / float(stacks);
+                    float rad = Lerp(0.56f, 1.15f, v);
+                    for (int i = 0; i <= seg; ++i) {
+                        float u = float(i) / float(seg);
+                        float ang = u * kTau;
+                        float cx = std::cos(ang), sz = std::sin(ang);
+                        pv.push_back({{cx * rad, v, sz * rad}, {cx, 0.25f, sz}, {u, v}, {1, 1, 1, 1}});
+                    }
+                }
+                int stride = seg + 1;
+                for (int j = 0; j < stacks; ++j) {
+                    for (int i = 0; i < seg; ++i) {
+                        uint32_t a = uint32_t(j * stride + i);
+                        uint32_t b = uint32_t((j + 1) * stride + i);
+                        pi.push_back(a); pi.push_back(b); pi.push_back(b + 1);
+                        pi.push_back(a); pi.push_back(b + 1); pi.push_back(a + 1);
+                    }
+                }
+                vfxPillar.Upload(pv, pi, false);
+            }
+
+            mb.Clear();
+            mb.AddBlob({0, 0, 0}, {1, 1, 1}, 0.0f, 777, {1, 1, 1, 1}, 8, 14);
+            mb.Upload(vfxOrb);
         }
     }
 
@@ -1277,6 +1336,7 @@ struct ObjectMeshBank {
         torchBody.Destroy(); lanternMesh.Destroy(); arrowMesh.Destroy(); bowStringSeg.Destroy(); ropeSeg.Destroy(); dynRope.Destroy(); fireLogs.Destroy(); fireGlowDisc.Destroy(); tentMesh.Destroy(); craftTable.Destroy();
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();
+        vfxDisc.Destroy(); vfxCrescent.Destroy(); vfxPillar.Destroy(); vfxOrb.Destroy();
     }
 };
 

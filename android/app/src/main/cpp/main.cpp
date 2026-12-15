@@ -25,6 +25,7 @@
 #include "rimba_fishing.hpp"
 #include "rimba_entities.hpp"
 #include "rimba_monsters.hpp"
+#include "rimba_skills.hpp"
 #include "rimba_ui.hpp"
 
 #include <chrono>
@@ -113,6 +114,7 @@ public:
     EntityManager entities;
     MonsterAssetBank monsterBank;
     StorySystem story;
+    SkillSystem skills;
     RimbaUI ui;
 
     SettingsData settings;
@@ -329,6 +331,10 @@ public:
                 else if (ui.screen == RimbaUI::Screen::NewWorld || ui.screen == RimbaUI::Screen::WorldList) { ui.screen = RimbaUI::Screen::MainMenu; }
                 return 1;
             }
+            if (act == AKEY_EVENT_ACTION_DOWN && ui.screen == RimbaUI::Screen::Playing && !ui.IsBusy() && !sleeping && !story.IsBlockingControls()) {
+                if (key == 33 && ui.ev.onSkillE) { ui.ev.onSkillE(); return 1; } // 'E'
+                if (key == 45 && ui.ev.onBurstQ) { ui.ev.onBurstQ(); return 1; } // 'Q'
+            }
             return 0;
         }
         if (type != AINPUT_EVENT_TYPE_MOTION) return 0;
@@ -475,7 +481,8 @@ public:
 
         RenderScene(dt);
         RimbaUI::StoryHUDInfo sHud = BuildStoryHUDInfo();
-        ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, world, bedSpawn, hasBedSpawn, &weather.screenDrops, &sHud);
+        SkillHUDInfo skHud = skills.BuildHUDInfo(inv.HeldId(), ps.sw);
+        ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, world, bedSpawn, hasBedSpawn, &weather.screenDrops, &sHud, &skHud);
         eglSwapBuffers(display, surface);
     }
 
@@ -1146,6 +1153,22 @@ private:
         ui.ev.onActionUp = [&]() { ReleaseHeldToolAction(); };
         ui.ev.onJump = [&]() { Jump(); };
         ui.ev.onInteract = [&]() { DoInteract(); };
+        ui.ev.onSkillE = [&]() {
+            if (ui.IsBusy() || sleeping || fishing.Busy() || story.IsBlockingControls()) return;
+            std::string skMsg;
+            if (skills.TriggerSkillE(ps, inv.HeldId(), boy, world, entities, story, audio, StoryModeNow(), yaw, skMsg)) {
+                Vibrate(35);
+            }
+            if (!skMsg.empty()) ui.ShowFeed(skMsg);
+        };
+        ui.ev.onBurstQ = [&]() {
+            if (ui.IsBusy() || sleeping || fishing.Busy() || story.IsBlockingControls()) return;
+            std::string skMsg;
+            if (skills.TriggerBurstQ(ps, inv.HeldId(), boy, world, entities, story, audio, StoryModeNow(), yaw, skMsg)) {
+                Vibrate(55);
+            }
+            if (!skMsg.empty()) ui.ShowFeed(skMsg);
+        };
         ui.ev.onToggleRun = [&]() {
             if (ui.IsBusy() || ps.boatIdx >= 0 || sleeping) return;
             if (ps.exh) { ui.ShowFeed("Masih kehabisan napas"); return; }
@@ -1246,7 +1269,7 @@ private:
         gameMode = std::max(0, std::min(3, mode));
         worldId = "w" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
 
-        world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset(); story.Reset();
+        world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset(); story.Reset(); skills.ResetForWorld();
         ps = PlayerState{}; ps.gender = 0; ps.creative = (gameMode == 1); world.seed = seed;
         ui.storyTesterMode = TesterModeNow();
         ui.storyGuideOpen = false;
@@ -1284,6 +1307,7 @@ private:
         world.Clear(); water.Reset(); inv.Clear(); boats.Reset(); fishing.Reset(""); entities.Reset();
         uint32_t oldFlags = story.storyFlags;
         story.Reset();
+        skills.ResetForWorld();
         if (preserveFlags) story.storyFlags = oldFlags | d.storyFlags;
         else story.storyFlags = d.storyFlags;
 
@@ -2255,7 +2279,9 @@ private:
     }
 
     void Hurt(int d) {
-        if (ps.creative) return;
+        if (ps.creative || skills.burstIFrameT > 0.0f) return;
+        d = skills.AbsorbShieldDamage(d, ps, audio);
+        if (d <= 0) { ui.ShowFeed("Serangan ditahan Perisai Geo!"); return; }
         int def = inv.TotalDefense();
         int dmg = d;
         if (def > 0 && d > 0) {
@@ -2444,25 +2470,38 @@ private:
         ps.at = 0.44f;
         ps.pn++;
         boy.TriggerAction(it && it->kind == ItemKind::Tool, false);
+        skills.OnNormalSwing(ps, id, ps.pn);
 
         // Attack nearby Wildlife / Zombie / Story Monsters
-        float entRange = (it && it->tool == "spear") ? 4.6f : 3.3f;
+        float entRange = (id == "tombak" || (it && it->tool == "spear")) ? 4.6f : 3.3f;
         if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
             float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
+            if (skills.infuseT > 0.0f) {
+                dmg += std::max(3.0f, dmg * 0.42f);
+                if (skills.infuseElem == SkillElem::Pyro) { ent->burnT = std::max(ent->burnT, 3.0f); ent->burning = true; }
+                else if (skills.infuseElem == SkillElem::Cryo) ent->chillT = std::max(ent->chillT, 3.0f);
+            }
             float dx = ent->x - ps.x, dz = ent->z - ps.z;
             float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
             std::string etoast;
-            entities.DamageEntity(*ent, dmg, dx * invL, dz * invL, world, audio, etoast);
+            bool killed = entities.DamageEntity(*ent, dmg, dx * invL, dz * invL, world, audio, etoast);
+            skills.OnNormalEnemyHit({ent->x, ent->y, ent->z}, id, killed, world, audio);
             if (!etoast.empty()) ui.ShowFeed(etoast);
             return;
         }
         if (StoryModeNow()) {
             if (MonsterInst* mob = story.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
                 float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
+                if (skills.infuseT > 0.0f) {
+                    dmg += std::max(3.0f, dmg * 0.42f);
+                    if (skills.infuseElem == SkillElem::Pyro) mob->burnT = std::max(mob->burnT, 3.0f);
+                    else if (skills.infuseElem == SkillElem::Cryo) mob->chillT = std::max(mob->chillT, 3.0f);
+                }
                 float dx = mob->x - ps.x, dz = mob->z - ps.z;
                 float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
                 std::string mtoast;
-                story.DamageMonster(*mob, dmg, dx * invL, dz * invL, ps, world, audio, mtoast);
+                bool killed = story.DamageMonster(*mob, dmg, dx * invL, dz * invL, ps, world, audio, mtoast);
+                skills.OnNormalEnemyHit({mob->x, mob->y, mob->z}, id, killed, world, audio);
                 if (!mtoast.empty()) ui.ShowFeed(mtoast);
                 return;
             }
@@ -2600,6 +2639,8 @@ private:
             ps.mountIdx = -1;
         }
         ps.sit = false; ps.sitA = 0; ps.sneak = false; ps.sneakA = 0; ps.boatIdx = -1; boats.Reset();
+        skills.shieldHp = 0; skills.shieldT = 0; skills.infuseT = 0; skills.vfx.clear(); skills.projs.clear(); skills.orbs.clear();
+        skills.energy = std::max(skills.energy, 60.0f);
         ps.hp = 100; ps.hu = 80; ps.th = 80; ps.st = 100; ps.tp = 36.6f; ps.wet = 0;
         ps.vx = ps.vz = 0; ps.run = false; ps.exh = false; sleeping = false; spyglassActive = false; bowDrawing = false; bowCharge = 0.0f; bowCamBlend = 0.0f; ps.sl = 0; ui.sleepFade = 0;
         boy.ResetAnim();
@@ -2865,7 +2906,7 @@ private:
                         ps.vy -= 22.0f * sdt; ps.y += ps.vy * sdt;
                         if (ps.y <= gy && ps.vy <= 0) {
                             float v = -ps.vy;
-                            if (v > 14.0f) { int dm = int((v - 14.0f) * 3.4f); Hurt(dm); ui.ShowFeed("Jatuh! -" + std::to_string(dm) + " HP"); }
+                            if (v > 14.0f && skills.plungeImmuneT <= 0.0f) { int dm = int((v - 14.0f) * 3.4f); Hurt(dm); ui.ShowFeed("Jatuh! -" + std::to_string(dm) + " HP"); }
                             else if (v > 3.6f) { audio.StepSound(ti.biome, false, false, weather.wg > 0.5f, world.BoatDeck(ps.x, ps.z) > -1e8f); }
                             ps.y = gy; ps.vy = 0; ps.air = false;
                         }
@@ -3095,7 +3136,8 @@ private:
                                 next.y >= e.y - 0.10f && next.y <= e.y + topH) {
                                 float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
                                 std::string etoast;
-                                entities.DamageEntity(e, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, world, audio, etoast);
+                                bool killed = entities.DamageEntity(e, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, world, audio, etoast);
+                                skills.OnNormalEnemyHit({e.x, e.y, e.z}, "busur", killed, world, audio);
                                 audio.Play("arrow_mob");
                                 if (!etoast.empty()) ui.ShowFeed(etoast);
                                 if (e.hp > 0.0f) {
@@ -3130,7 +3172,8 @@ private:
                                     next.y >= m.y - 0.15f && next.y <= m.y + m.height + 0.30f) {
                                     float kbL = std::max(0.1f, std::hypot(a.vel.x, a.vel.z));
                                     std::string mtoast;
-                                    story.DamageMonster(m, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, ps, world, audio, mtoast);
+                                    bool killed = story.DamageMonster(m, float(a.damage), a.vel.x / kbL, a.vel.z / kbL, ps, world, audio, mtoast);
+                                    skills.OnNormalEnemyHit({m.x, m.y, m.z}, "busur", killed, world, audio);
                                     audio.Play("arrow_mob");
                                     if (!mtoast.empty()) ui.ShowFeed(mtoast);
                                     world.arrows.erase(world.arrows.begin() + i);
@@ -3252,6 +3295,9 @@ private:
         std::string storyToast;
         int storyMobDmg = story.Step(sdt, ps, world, inv, weather.dayLight, day, difficulty, StoryModeNow(), audio, storyToast, &monsterBank);
         if (!storyToast.empty()) ui.ShowFeed(storyToast);
+        std::string skillStepToast;
+        skills.Step(sdt, ps, ps.boatIdx >= 0 ? "" : inv.HeldId(), boy, world, entities, story, audio, StoryModeNow(), simNow, skillStepToast);
+        if (!skillStepToast.empty()) ui.ShowFeed(skillStepToast);
         for (auto& e : entities.list) {
             if (e.dead || (!e.leashed && !e.hitched)) continue;
             Vec3 aPos = e.leashed
@@ -3327,7 +3373,8 @@ private:
             camArmDist = 0.5f;
         } else {
             float drawZoom = bowCamBlend * Lerp(0.35f, 1.0f, Smooth(bowCharge));
-            float dDesired = Clamp(Lerp(d0, 2.45f, drawZoom), 1.2f, 24.0f);
+            float burstZoom = Smooth(skills.camZoomPunch);
+            float dDesired = Clamp(Lerp(d0, 2.45f, drawZoom) * (1.0f - 0.28f * burstZoom), 1.2f, 24.0f);
             float cp = std::cos(pitch), sp = std::sin(pitch);
             Vec3 armDir{-std::sin(yaw) * cp, sp, -std::cos(yaw) * cp};
             Vec3 camRightFlat{std::cos(yaw), 0.0f, -std::sin(yaw)};
@@ -3407,6 +3454,15 @@ private:
             float gAtCam = world.H(camPos.x, camPos.z) + 0.38f;
             if (!ps.diving && ps.y >= -0.35f) gAtCam = std::max(gAtCam, -0.22f);
             if (camPos.y < gAtCam) camPos.y = gAtCam;
+        }
+        if (skills.camShakeT > 0.0f && skills.camShakeAmp > 0.001f && !ui.IsBusy()) {
+            float shAmt = skills.camShakeAmp * Clamp01(skills.camShakeT / 0.25f);
+            Vec3 shOff{std::sin(simNow * 68.0f) * shAmt, std::cos(simNow * 84.0f) * shAmt * 0.75f, std::sin(simNow * 57.0f + 1.2f) * shAmt};
+            camPos += shOff;
+            camTarget += shOff * 0.5f;
+        }
+        if (skills.camZoomPunch > 0.005f && !spyglassActive && !ui.IsBusy()) {
+            fovDeg = Clamp(fovDeg + (FirstPersonNow() ? 6.0f : -7.5f) * Smooth(skills.camZoomPunch), 16.0f, 92.0f);
         }
         fishing.UpdateLineAndCamera(boy.handRWorld.TransformPoint({0,0.2f,2.0f}), camPos, camTarget, ps, world, sdt);
 
@@ -3659,7 +3715,8 @@ private:
         float heldLightPow = (ps.boatIdx < 0 && !ps.diving && curH == "lentera") ? 2.95f
                            : (ps.boatIdx < 0 && !ps.diving && curH == "obor") ? torchFlick : 0.0f;
         Vec3 lightRef = Lerp({ps.x, ps.y, ps.z}, camTarget, 0.28f);
-        world.FillPointLights(lightRef, ptLights, ptCols, &heldLightPos, heldLightPow);
+        world.FillPointLights(lightRef, ptLights, ptCols, &heldLightPos, heldLightPow,
+                              &skills.fxLightPos, &skills.fxLightCol, skills.fxLightPower);
         float fogF = camUnderwater ? std::min(GetFogFar(), 26.0f) : GetFogFar();
         float fogN = camUnderwater ? 2.5f : fogF * 0.25f;
         Vec3 fogCol = camUnderwater ? uwCol : weather.horCol;
@@ -4489,8 +4546,13 @@ private:
             }
         }
 
+        // Genshin Impact Elemental Skill & Burst 3D VFX + Energy Orbs + Shield Barrier
+        skills.Render(shaders, objMeshes, textures, vp, ps, frustum, simNow);
+
         // Fishing Line
         if (fishing.lineVisible && fishing.lineMesh.indexCount > 0) {
+            glUseProgram(shaders.unlit.prog);
+            glEnable(GL_BLEND);
             shaders.unlit.SetM4("u_mvp", vp); shaders.unlit.SetV4("u_tint", {1,1,1,1});
             glBindTexture(GL_TEXTURE_2D, textures.white);
             fishing.lineMesh.Draw(GL_LINES);

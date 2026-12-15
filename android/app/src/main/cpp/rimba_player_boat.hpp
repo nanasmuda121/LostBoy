@@ -69,6 +69,10 @@ public:
     float bowAimBlend = 0.0f, bowPullSmooth = 0.0f, bowReleaseT = 0.0f;
     bool actionSwing = false, actionPickup = false, restartClip = false, wasAir = false;
 
+    enum class SkillAnim : uint8_t { None = 0, PyroE, PyroQ, ElectroE, ElectroQ, CryoE, CryoQ, GeoE, GeoQ, AnemoE, AnemoQ, HydroE };
+    SkillAnim skillAnim = SkillAnim::None;
+    float skillAnimT = 0.0f, skillAnimDur = 0.6f;
+
     void BuildMeshes() {
         Vec4 skin = HexColor(0xcf9d80), shirt = HexColor(0x3a3d33), vest = HexColor(0x272923);
         Vec4 collar = HexColor(0x4a392a), pants = HexColor(0x3a362b), pack = HexColor(0x54442f);
@@ -328,7 +332,8 @@ public:
     void TriggerJump() { jumpT = 0.32f; restartClip = true; }
     void TriggerSit(bool sitting) { if (sitting) { sitEnterT = 0.45f; sitExitT = 0; } else { sitExitT = 0.38f; sitEnterT = 0; } restartClip = true; }
     void TriggerBowRelease() { bowReleaseT = 0.30f; }
-    void ResetAnim() { swingT = hitT = jumpT = sitEnterT = sitExitT = ld = bowAimBlend = bowPullSmooth = bowReleaseT = 0; wasAir = false; anim.Reset(); }
+    void TriggerSkillAnim(SkillAnim sa, float dur) { skillAnim = sa; skillAnimT = 0.0f; skillAnimDur = std::max(0.15f, dur); restartClip = true; }
+    void ResetAnim() { swingT = hitT = jumpT = sitEnterT = sitExitT = ld = bowAimBlend = bowPullSmooth = bowReleaseT = skillAnimT = 0; skillAnim = SkillAnim::None; wasAir = false; anim.Reset(); }
 
     void UpdateAnimation(PlayerState& s, const World& world, float dt, float now, bool busy,
                          float boatWheelAngle, bool rodOverride, bool rodTwoHand, bool rodLegs, bool rodSpinePose,
@@ -342,6 +347,10 @@ public:
         if (sitEnterT > 0) sitEnterT = std::max(0.0f, sitEnterT - dt);
         if (sitExitT > 0) sitExitT = std::max(0.0f, sitExitT - dt);
         if (bowReleaseT > 0) bowReleaseT = std::max(0.0f, bowReleaseT - dt);
+        if (skillAnim != SkillAnim::None) {
+            skillAnimT += dt;
+            if (skillAnimT >= skillAnimDur) { skillAnim = SkillAnim::None; skillAnimT = 0.0f; }
+        }
 
         if (!s.sw && s.boatIdx < 0 && s.mountIdx < 0) {
             if (wasAir && !s.air) ld = 0.24f;
@@ -364,6 +373,32 @@ public:
             target = (s.mv > 0.15f || s.diving) ? "Swim_Fwd_Loop" : "Swim_Idle_Loop";
             speed = (s.mv > 0.15f || s.diving) ? Clamp(0.85f + s.mv * 0.65f, 0.85f, 1.55f) : 1.0f;
             fade = 0.16f;
+        }
+        else if (skillAnim != SkillAnim::None) {
+            float su = Clamp01(skillAnimT / std::max(0.05f, skillAnimDur));
+            if (skillAnim == SkillAnim::HydroE) { target = "Swim_Fwd_Loop"; speed = 2.4f; fade = 0.08f; }
+            else if (skillAnim == SkillAnim::ElectroQ) {
+                target = (su < 0.72f) ? "Jump_Loop" : "Jump_Land";
+                speed = (su < 0.72f) ? 1.5f : 2.1f;
+                fade = 0.07f;
+            } else if (skillAnim == SkillAnim::PyroQ || skillAnim == SkillAnim::GeoQ) {
+                target = (su < 0.42f) ? "Interact" : "Sword_Regular_C";
+                speed = (su < 0.42f) ? 1.4f : 1.75f;
+                fade = 0.08f;
+            } else if (skillAnim == SkillAnim::CryoE || skillAnim == SkillAnim::CryoQ) {
+                target = (skillAnim == SkillAnim::CryoE && su < 0.45f) ? "Jump_Start" : "Sword_Idle";
+                speed = 1.6f; fade = 0.07f;
+            } else if (skillAnim == SkillAnim::GeoE) {
+                target = "TreeChopping_Loop"; speed = 1.75f; fade = 0.07f;
+            } else if (skillAnim == SkillAnim::AnemoE || skillAnim == SkillAnim::AnemoQ) {
+                target = (su < 0.35f) ? "Punch_Cross" : "Melee_Hook";
+                speed = 1.65f; fade = 0.07f;
+            } else if (skillAnim == SkillAnim::ElectroE) {
+                target = (su < 0.35f) ? "Sprint_Loop" : "Sword_Regular_B";
+                speed = 2.0f; fade = 0.06f;
+            } else {
+                target = "Sword_Attack"; speed = 1.75f; fade = 0.06f;
+            }
         }
         else if (hitT > 0.0f) { target = "Hit_Chest"; speed = 1.15f; fade = 0.06f; }
         else if (swingT > 0.0f || s.at > 0.0f) {
@@ -571,7 +606,7 @@ public:
             if (lookDown > 0.0f) {
                 curPose.rot[B_SPINE] = curPose.rot[B_SPINE] * Quat::EulerDeg(-9.0f * lookDown, 0, 0);
             }
-            if (s.boatIdx < 0 && !s.sw && swingT <= 0.0f && !spyglass && bowAimBlend < 0.05f) {
+            if (s.boatIdx < 0 && !s.sw && swingT <= 0.0f && skillAnim == SkillAnim::None && !spyglass && bowAimBlend < 0.05f) {
                 float bob = std::sin(s.wk) * Clamp01(sp) * 4.2f + std::sin(now * 1.9f) * 1.4f;
                 float armTilt = Clamp(pitchDeg * 0.40f, -22.0f, 20.0f);
                 if (rodOverride) {
@@ -588,6 +623,94 @@ public:
                     curPose.rot[B_ARM_L]  = Quat::EulerDeg(-42.0f - bob + armTilt * 0.40f, -12.0f, 10.0f);
                     curPose.rot[B_FORE_L] = Quat::EulerDeg(-44.0f - bob * 0.3f, -6.0f, 0);
                 }
+            }
+        }
+
+        // Genshin Elemental Skill & Burst Heroic Poses (clean in both 3P and 1P!)
+        if (skillAnim != SkillAnim::None && s.sl <= 0.0f && s.hp > 0.0f && s.boatIdx < 0) {
+            float u = Clamp01(skillAnimT / std::max(0.05f, skillAnimDur));
+            float env = Clamp01(std::min(u * 10.0f, (1.0f - u) * 7.5f));
+            if (skillAnim == SkillAnim::PyroE) {
+                float swU = Smooth(Clamp01((u - 0.16f) / 0.56f));
+                float yawS = Lerp(-48.0f, 56.0f, swU);
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(18.0f, yawS * 0.65f, 0), env);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-82.0f, yawS, Lerp(-28.0f, 34.0f, swU)), env);
+                curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-14.0f, 0, 0), env);
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-38.0f, -24.0f, -26.0f), env * 0.8f);
+            } else if (skillAnim == SkillAnim::PyroQ) {
+                float raise = Clamp01(u / 0.38f), slam = Clamp01((u - 0.38f) / 0.34f);
+                float pitchS = Lerp(-18.0f, 40.0f, Smooth(slam));
+                float armX = Lerp(-168.0f, -22.0f, Smooth(slam));
+                curPose.hipsPos.y += (0.14f * std::sin(raise * kPi) - 0.12f * std::sin(slam * kPi)) * env;
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(pitchS, 0, 0), env);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(armX, 12.0f, 16.0f), env);
+                curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-10.0f, 0, 0), env);
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(Lerp(-90.0f, 28.0f, Smooth(slam)), -24.0f, 18.0f), env * 0.85f);
+            } else if (skillAnim == SkillAnim::ElectroE) {
+                float thrust = std::sin(Clamp01(u / 0.85f) * kPi);
+                curPose.hipsPos.y -= 0.14f * thrust * env;
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(28.0f * thrust, 18.0f * thrust, 0), env);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-88.0f, 6.0f, -6.0f), env);
+                curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-8.0f, 0, 0), env);
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(34.0f * thrust, -14.0f, -24.0f), env);
+            } else if (skillAnim == SkillAnim::ElectroQ) {
+                if (u < 0.44f) {
+                    float sp = Smooth(u / 0.44f);
+                    curPose.rot[B_HIPS]  = curPose.rot[B_HIPS] * Quat::EulerDeg(0, 360.0f * sp, 0);
+                    curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-155.0f, 8.0f, -14.0f), env);
+                    curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-12.0f, 0, 0), env);
+                } else {
+                    float land = Clamp01((u - 0.78f) / 0.22f);
+                    curPose.hipsPos.y -= 0.22f * std::sin(land * kPi);
+                    curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(26.0f, 0, 0), env);
+                    curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-12.0f, 18.0f, 10.0f), env);
+                    curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-16.0f, -18.0f, -10.0f), env);
+                    curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-10.0f, 0, 0), env);
+                    curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-10.0f, 0, 0), env);
+                }
+            } else if (skillAnim == SkillAnim::CryoE || skillAnim == SkillAnim::CryoQ) {
+                float skyT = (skillAnim == SkillAnim::CryoQ) ? Smooth(Clamp01(u / 0.55f)) : 0.0f;
+                float armTilt = Lerp(-90.0f, -142.0f, skyT);
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(Lerp(4.0f, -18.0f, skyT), -30.0f, 0), env);
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(armTilt, 52.0f, 6.0f), env);
+                curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-6.0f, 0, 0), env);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(armTilt, 95.0f, 8.0f), env);
+                curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(Lerp(-122.0f, -35.0f, Smooth(Clamp01((u - 0.35f) / 0.4f))), -12.0f, 0), env);
+            } else if (skillAnim == SkillAnim::GeoE) {
+                float slam = Smooth(Clamp01((u - 0.25f) / 0.45f));
+                curPose.hipsPos.y -= 0.16f * std::sin(slam * kPi) * env;
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(Lerp(-22.0f, 38.0f, slam), 0, 0), env);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(Lerp(-165.0f, -18.0f, slam), 8.0f, -8.0f), env);
+                curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-15.0f, 0, 0), env);
+            } else if (skillAnim == SkillAnim::GeoQ) {
+                float fold = Smooth(Clamp01(u / 0.44f));
+                float drop = Smooth(Clamp01((u - 0.46f) / 0.32f));
+                curPose.hipsPos.y += 0.16f * std::sin(Clamp01(u / 0.85f) * kPi);
+                if (drop < 0.05f) {
+                    curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(-8.0f, 0, 0), env * fold);
+                    curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-58.0f, 44.0f, 16.0f), env * fold);
+                    curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-58.0f, -44.0f, -16.0f), env * fold);
+                    curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-86.0f, 0, 0), env * fold);
+                    curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-86.0f, 0, 0), env * fold);
+                } else {
+                    curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(20.0f, 0, 0), env * drop);
+                    curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-18.0f, -18.0f, -32.0f), env * drop);
+                    curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-18.0f, 18.0f, 32.0f), env * drop);
+                    curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(-12.0f, 0, 0), env * drop);
+                    curPose.rot[B_FORE_L]= Quat::Slerp(curPose.rot[B_FORE_L],Quat::EulerDeg(-12.0f, 0, 0), env * drop);
+                }
+            } else if (skillAnim == SkillAnim::AnemoE) {
+                float thrust = Smooth(Clamp01((u - 0.25f) / 0.38f));
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(12.0f * thrust, Lerp(22.0f, -34.0f, thrust), 0), env);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(Lerp(16.0f, -92.0f, thrust), Lerp(-22.0f, -6.0f, thrust), 0), env);
+                curPose.rot[B_FORE_R]= Quat::Slerp(curPose.rot[B_FORE_R],Quat::EulerDeg(Lerp(-88.0f, -4.0f, thrust), 0, 0), env);
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-64.0f, 22.0f, 8.0f), env);
+            } else if (skillAnim == SkillAnim::AnemoQ) {
+                float spin = Smooth(Clamp01(u / 0.52f));
+                curPose.rot[B_HIPS]  = curPose.rot[B_HIPS] * Quat::EulerDeg(0, 360.0f * spin, 0);
+                curPose.rot[B_SPINE] = Quat::Slerp(curPose.rot[B_SPINE], Quat::EulerDeg(14.0f, 0, 0), env);
+                curPose.rot[B_ARM_R] = Quat::Slerp(curPose.rot[B_ARM_R], Quat::EulerDeg(-74.0f, -42.0f, -24.0f), env);
+                curPose.rot[B_ARM_L] = Quat::Slerp(curPose.rot[B_ARM_L], Quat::EulerDeg(-74.0f, 42.0f, 24.0f), env);
             }
         }
 

@@ -109,6 +109,7 @@ public:
         loopHeli = std::move(newHeli);
         idxHi = idxLo = idxWd = idxOc = idxBw = idxMus = idxNt = idxHe = 0;
         fIdxBt = 0.0f;
+        BuildSkillSfx();
         packLoaded = true;
         return true;
     }
@@ -234,6 +235,73 @@ private:
     bool sfxOn = true, musicOn = true;
     float masterVol = 0.7f;
     Mulberry rng{1337u};
+
+    void BuildSkillSfx() {
+        auto addIfMissing = [&](const std::string& key, std::vector<float>&& pcm) {
+            if (clips.find(key) == clips.end() && !pcm.empty()) clips[key] = std::move(pcm);
+        };
+        auto mkSfx = [](float durSec, auto genFn) {
+            int n = std::max(64, int(durSec * float(kRate)));
+            std::vector<float> buf(n);
+            for (int i = 0; i < n; ++i) {
+                float t = float(i) / float(kRate);
+                float u = float(i) / float(n);
+                buf[i] = Clamp(genFn(t, u), -0.90f, 0.90f);
+            }
+            return buf;
+        };
+        Mulberry lrng(778899u);
+        auto wnoise = [&]() { return lrng.Next() * 2.0f - 1.0f; };
+
+        addIfMissing("orb_collect", mkSfx(0.24f, [](float t, float u) {
+            float env = std::min(1.0f, t / 0.008f) * std::exp(-u * 6.5f);
+            return (std::sin(kTau * 987.77f * t) * 0.45f + std::sin(kTau * 1479.98f * t) * 0.35f) * env * 0.42f;
+        }));
+        addIfMissing("burst_ready", mkSfx(0.52f, [](float t, float u) {
+            float env1 = std::min(1.0f, t / 0.01f) * std::exp(-u * 4.2f);
+            float t2 = std::max(0.0f, t - 0.10f);
+            float env2 = (t > 0.10f) ? (std::min(1.0f, t2 / 0.01f) * std::exp(-(t2 / 0.42f) * 4.0f)) : 0.0f;
+            float a = (std::sin(kTau * 659.25f * t) + 0.5f * std::sin(kTau * 1318.5f * t)) * env1;
+            float b = (std::sin(kTau * 987.77f * t2) + 0.45f * std::sin(kTau * 1975.5f * t2)) * env2;
+            return (a * 0.45f + b * 0.55f) * 0.42f;
+        }));
+        addIfMissing("skill_pyro", mkSfx(0.55f, [&](float t, float u) {
+            float env = std::min(1.0f, t / 0.015f) * std::exp(-u * 4.8f);
+            float sweep = Lerp(220.0f, 75.0f, u);
+            float core = std::sin(kTau * sweep * t) * 0.42f + std::sin(kTau * 540.0f * (1.0f - u * 0.4f) * t) * 0.22f;
+            return (core + wnoise() * 0.48f * std::exp(-u * 2.5f)) * env * 0.72f;
+        }));
+        addIfMissing("skill_electro", mkSfx(0.46f, [&](float t, float u) {
+            float env = std::min(1.0f, t / 0.005f) * std::exp(-u * 5.8f);
+            float snap = std::sin(kTau * (1100.0f - 780.0f * u) * t) * 0.35f + std::sin(kTau * 2240.0f * t) * std::exp(-u * 9.0f) * 0.25f;
+            float sub = std::sin(kTau * 125.0f * (1.0f - 0.5f * u) * t) * 0.45f;
+            return (snap + sub + wnoise() * 0.38f * std::exp(-u * 4.0f)) * env * 0.72f;
+        }));
+        addIfMissing("skill_cryo", mkSfx(0.52f, [&](float t, float u) {
+            float env = std::min(1.0f, t / 0.01f) * std::exp(-u * 4.4f);
+            float chime = std::sin(kTau * 1396.9f * t) * 0.36f + std::sin(kTau * 2093.0f * t) * 0.28f + std::sin(kTau * 2793.8f * t) * 0.20f;
+            return (chime + wnoise() * 0.24f * std::exp(-u * 5.0f)) * env * 0.56f;
+        }));
+        addIfMissing("skill_geo", mkSfx(0.62f, [&](float t, float u) {
+            float env = std::min(1.0f, t / 0.012f) * std::exp(-u * 3.6f);
+            float rumble = std::sin(kTau * Lerp(115.0f, 44.0f, u) * t) * 0.75f + std::sin(kTau * 523.25f * t) * std::exp(-u * 6.0f) * 0.28f;
+            return (rumble + wnoise() * 0.32f * std::exp(-u * 4.5f)) * env * 0.78f;
+        }));
+        addIfMissing("skill_anemo", mkSfx(0.50f, [&](float t, float u) {
+            float env = std::min(1.0f, t / 0.025f) * std::exp(-u * 3.9f);
+            float flute = std::sin(kTau * Lerp(420.0f, 840.0f, u) * t) * 0.30f + std::sin(kTau * 660.0f * t) * 0.22f;
+            return (flute + wnoise() * 0.45f * std::sin(u * kPi)) * env * 0.62f;
+        }));
+        addIfMissing("burst_unleash", mkSfx(0.78f, [&](float t, float u) {
+            float chimeEnv = std::min(1.0f, t / 0.01f) * std::exp(-u * 3.8f);
+            float boomT = std::max(0.0f, t - 0.16f);
+            float boomU = Clamp01(boomT / 0.62f);
+            float boomEnv = (t > 0.16f) ? (std::min(1.0f, boomT / 0.012f) * std::exp(-boomU * 3.6f)) : 0.0f;
+            float chime = (std::sin(kTau * 880.0f * t) * 0.35f + std::sin(kTau * 1318.5f * t) * 0.32f + std::sin(kTau * 1760.0f * t) * 0.25f) * chimeEnv;
+            float boom = (std::sin(kTau * Lerp(140.0f, 42.0f, boomU) * boomT) * 0.78f + wnoise() * 0.42f * std::exp(-boomU * 3.5f)) * boomEnv;
+            return (chime * 0.55f + boom * 0.85f) * 0.78f;
+        }));
+    }
 
     void PushVoice(const std::vector<float>* clip, float pitch, float gain) {
         std::lock_guard<std::mutex> lk(mtx);

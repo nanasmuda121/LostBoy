@@ -244,6 +244,7 @@ struct MonsterInst {
 
     float atkCd = 0.0f, hitCd = 0.0f, spCd = 0.0f, sndCd = 2.0f;
     float hitFlash = 0.0f;
+    float chillT = 0.0f, stunT = 0.0f, burnT = 0.0f;
     float deathTimer = 0.0f;
     float dayBurnTimer = 0.0f;
     bool burningOut = false;
@@ -769,7 +770,7 @@ struct StorySystem {
     }
 
     // Main simulation step: returns player hurt damage this frame + optional HUD toast
-    int Step(float dt, PlayerState& ps, const World& world, const Inventory& inv, float dayLight, int day, int diff,
+    int Step(float dt, PlayerState& ps, World& world, const Inventory& inv, float dayLight, int day, int diff,
              bool storyEnabled, RimbaAudio& audio, std::string& outToast, const MonsterAssetBank* assetBank = nullptr) {
         if (waveBannerT > 0.0f) waveBannerT = std::max(0.0f, waveBannerT - dt);
         if (torchToastCd > 0.0f) torchToastCd = std::max(0.0f, torchToastCd - dt);
@@ -923,6 +924,23 @@ struct StorySystem {
             if (m.spCd > 0) m.spCd = std::max(0.0f, m.spCd - dt);
             if (m.fearT > 0) m.fearT = std::max(0.0f, m.fearT - dt);
             if (m.hitFlash > 0) m.hitFlash = std::max(0.0f, m.hitFlash - dt);
+            if (m.chillT > 0) m.chillT = std::max(0.0f, m.chillT - dt);
+            if (m.stunT > 0) m.stunT = std::max(0.0f, m.stunT - dt);
+            if (m.burnT > 0) {
+                m.burnT = std::max(0.0f, m.burnT - dt);
+                m.hp -= 4.5f * dt;
+                if (world.embers.size() < 240 && rng.Next() < dt * 14.0f) {
+                    world.embers.push_back({{m.x + (rng.Next()-0.5f)*0.5f, m.y + 0.5f + rng.Next()*m.height*0.65f, m.z + (rng.Next()-0.5f)*0.5f},
+                                            {(rng.Next()-0.5f)*0.5f, 1.0f + rng.Next()*0.9f, (rng.Next()-0.5f)*0.5f},
+                                            0, 0.42f, 0.11f, {1.0f, 0.48f, 0.12f, 0.95f}});
+                }
+                if (m.hp <= 0.0f) {
+                    std::string burnDummy;
+                    m.burnT = 0.0f;
+                    DamageMonster(m, 1.0f, 0.0f, 0.0f, ps, world, audio, burnDummy);
+                    continue;
+                }
+            }
             if (m.screamRingT > 0) m.screamRingT = std::max(0.0f, m.screamRingT - dt * 1.4f);
             m.sndCd -= dt;
             if (m.blendW < 1.0f) m.blendW = std::min(1.0f, m.blendW + dt * 6.5f);
@@ -1038,7 +1056,12 @@ struct StorySystem {
                 }
             }
 
-            if (m.fearT > 0.0f && !m.burningOut) {
+            if (m.stunT > 0.0f && !m.burningOut) {
+                frameSpd = 0.0f;
+                if (m.state == MonsterInst::State::Run || m.state == MonsterInst::State::Walk || m.state == MonsterInst::State::Attack) {
+                    setState(MonsterInst::State::Idle);
+                }
+            } else if (m.fearT > 0.0f && !m.burningOut) {
                 float escSp = m.moveSpeed * 1.15f;
                 m.ry += WrapAngle(m.awayYaw - m.ry) * std::min(1.0f, dt * 9.5f);
                 m.x += std::sin(m.awayYaw) * escSp * dt;
@@ -1088,7 +1111,8 @@ struct StorySystem {
                         setState(MonsterInst::State::Attack);
                         audio.Play3D("zombie_attack", pd, 26.0f, 0.85f);
                     } else if (pd > m.atkRange * 0.92f) {
-                        float sp = m.moveSpeed * (m.kind == MonsterKind::TheQueen && m.bossPhase >= 2 ? 1.18f : 1.0f);
+                        float chillMul = (m.chillT > 0.0f) ? 0.52f : 1.0f;
+                        float sp = m.moveSpeed * chillMul * (m.kind == MonsterKind::TheQueen && m.bossPhase >= 2 ? 1.18f : 1.0f);
                         if (m.kind == MonsterKind::FlyingHorror) {
                             float targetH = (pd < 5.2f) ? 1.15f : 3.0f;
                             m.hoverY += (targetH - m.hoverY) * std::min(1.0f, dt * 3.5f);
@@ -1299,6 +1323,9 @@ struct StorySystem {
                 tint = {1.0f, m.bossPhase == 3 ? 0.72f : 0.88f, 0.88f, 1.0f};
                 em = {p, p * 0.08f, p * 0.12f};
             }
+            if (m.chillT > 0.0f) { tint = {0.68f, 0.92f, 1.38f, 1.0f}; em += Vec3{0.06f, 0.24f, 0.42f}; }
+            if (m.stunT > 0.0f)  { tint = {1.35f, 1.12f, 0.58f, 1.0f}; em += Vec3{0.34f, 0.22f, 0.04f}; }
+            if (m.burnT > 0.0f)  { em += Vec3{0.48f, 0.18f, 0.04f}; }
             if (m.hitFlash > 0.0f) { em += Vec3{0.65f, 0.25f, 0.20f}; }
             if (m.burningOut) { tint = {1.0f, 0.55f, 0.20f, 1.0f}; em += Vec3{0.8f, 0.4f, 0.1f}; }
 

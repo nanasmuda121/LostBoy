@@ -94,7 +94,7 @@ private:
 
 class ShaderBank {
 public:
-    GLShader terrain, object, skinnedObj, foliage, water, sky, overcast, flame, wake, splashDrop, unlit, shadow, skinnedShadow, ui, videoOES;
+    GLShader terrain, object, skinnedObj, foliage, water, sky, overcast, flame, wake, splashDrop, skillVfx, unlit, shadow, skinnedShadow, ui, videoOES;
 
     bool CompileCoreShaders() {
         bool ok = ui.Compile(kUIVS, kUIFS, "UI");
@@ -118,6 +118,7 @@ public:
         ok &= flame.Compile(kFlameVS, kFlameFS, "Flame");
         ok &= wake.Compile(kWakeVS, kWakeFS, "Wake");
         ok &= splashDrop.Compile(kSplashDropVS, kSplashDropFS, "SplashDrop");
+        ok &= skillVfx.Compile(kSkillVfxVS, kSkillVfxFS, "SkillVfx");
         ok &= unlit.Compile(kUnlitVS, kUnlitFS, "Unlit");
         return ok;
     }
@@ -129,7 +130,7 @@ public:
     void DestroyAll() {
         shadow.Destroy(); skinnedShadow.Destroy(); terrain.Destroy(); object.Destroy(); skinnedObj.Destroy(); foliage.Destroy();
         water.Destroy(); sky.Destroy(); overcast.Destroy(); flame.Destroy();
-        wake.Destroy(); splashDrop.Destroy(); unlit.Destroy(); ui.Destroy(); videoOES.Destroy();
+        wake.Destroy(); splashDrop.Destroy(); skillVfx.Destroy(); unlit.Destroy(); ui.Destroy(); videoOES.Destroy();
     }
 
 private:
@@ -1127,6 +1128,86 @@ void main() {
 }
 )";
 
+    static constexpr const char* kSkillVfxVS = R"(#version 300 es
+precision highp float;
+layout(location=0) in vec3 a_pos;
+layout(location=2) in vec2 a_uv;
+layout(location=3) in vec4 a_col;
+uniform mat4 u_mvp;
+out vec2 v_uv;
+out vec3 v_lp;
+out vec4 v_col;
+void main() {
+    v_uv = a_uv;
+    v_lp = a_pos;
+    v_col = a_col;
+    gl_Position = u_mvp * vec4(a_pos, 1.0);
+}
+)";
+
+    // Genshin-style additive Elemental VFX shader (0=ring/magic circle, 1=crescent slash arc, 2=vortex cyclone, 3=orb/meteor, 4=pillar/shard glow)
+    static constexpr const char* kSkillVfxFS = R"(#version 300 es
+precision highp float;
+in vec2 v_uv;
+in vec3 v_lp;
+in vec4 v_col;
+uniform vec4 u_color;
+uniform vec4 u_coreCol;
+uniform float u_time;
+uniform float u_progress;
+uniform float u_mode;
+out vec4 fragColor;
+void main() {
+    float I = 0.0;
+    float coreMix = 0.0;
+    if (u_mode < 0.5) {
+        vec2 p = v_uv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 0.995) discard;
+        float ang = atan(p.y, p.x);
+        float dr1 = (r - 0.86) * 14.0;
+        float dr2 = (r - 0.58) * 18.0;
+        float ring = exp(-(dr1 * dr1)) * 1.15;
+        float inRing = exp(-(dr2 * dr2)) * 0.55;
+        float runes = (0.55 + 0.45 * cos(ang * 8.0 + u_time * 3.8)) * smoothstep(0.45, 0.72, r) * (1.0 - smoothstep(0.76, 0.94, r)) * 0.42;
+        float sr = max(0.0, cos(ang * 4.0 - u_time * 2.4));
+        float starRays = (sr * sr * sr * sr * sr * sr) * smoothstep(0.15, 0.85, r) * (1.0 - smoothstep(0.84, 0.98, r)) * 0.48;
+        I = ring + inRing + runes + starRays;
+        coreMix = smoothstep(0.65, 1.25, ring);
+    } else if (u_mode < 1.5) {
+        float arcEnv = sin(clamp(v_uv.x, 0.0, 1.0) * 3.14159265);
+        float blade = smoothstep(0.04, 0.78, v_uv.y) * smoothstep(1.0, 0.90, v_uv.y);
+        float rzD = (v_uv.y - 0.84) * 11.0;
+        float razor = exp(-(rzD * rzD));
+        float streak = 0.72 + 0.28 * sin(v_uv.x * 22.0 - u_time * 16.0 + v_uv.y * 8.0);
+        I = (blade * 0.82 + razor * 1.25) * arcEnv * streak;
+        coreMix = smoothstep(0.45, 1.25, razor * arcEnv);
+    } else if (u_mode < 2.5) {
+        float hFade = smoothstep(0.0, 0.14, v_uv.y) * (1.0 - smoothstep(0.68, 1.0, v_uv.y));
+        float ribbonA = pow(max(0.001, sin((v_uv.x * 3.0 + v_uv.y * 2.4 - u_time * 3.2) * 6.2831853) * 0.5 + 0.5), 2.2);
+        float rb = max(0.0, sin((v_uv.x * 5.0 - v_uv.y * 3.6 - u_time * 4.8) * 6.2831853) * 0.5 + 0.5);
+        float ribbonB = rb * rb * rb;
+        float body = 0.24 + 0.76 * ribbonA + 0.55 * ribbonB;
+        I = body * hFade;
+        coreMix = smoothstep(0.85, 1.55, (ribbonA + ribbonB * 0.8) * hFade);
+    } else if (u_mode < 3.5) {
+        float vein = max(0.001, abs(sin(v_lp.x * 8.5 + sin(v_lp.y * 7.0 + u_time * 4.0) * 1.4 + v_lp.z * 8.5)));
+        float pulse = 0.72 + 0.28 * sin(u_time * 12.0 + v_lp.y * 6.0);
+        I = (0.58 + 0.65 * pow(vein, 2.5)) * pulse;
+        coreMix = clamp((vein * vein * vein) * 0.85, 0.0, 1.0);
+    } else {
+        float hFade = smoothstep(0.0, 0.10, (v_lp.y + 0.5)) * (1.0 - smoothstep(0.35, 1.0, (v_lp.y + 0.5)));
+        float vein = 0.55 + 0.45 * abs(sin(v_lp.y * 12.0 - u_time * 8.0 + v_lp.x * 6.0));
+        I = vein * (0.45 + 0.55 * hFade);
+        coreMix = clamp(vein * 0.72, 0.0, 1.0);
+    }
+    I *= (1.0 - smoothstep(0.68, 1.0, u_progress) * 0.65) * u_color.a;
+    if (I < 0.015) discard;
+    vec3 col = mix(u_color.rgb, u_coreCol.rgb, clamp(coreMix, 0.0, 1.0)) * v_col.rgb;
+    fragColor = vec4(col * (0.95 + coreMix * 0.65), clamp(I, 0.0, 1.0));
+}
+)";
+
     static constexpr const char* kUnlitVS = R"(#version 300 es
 precision highp float;
 layout(location=0) in vec3 a_pos;
@@ -1176,8 +1257,20 @@ precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform vec4 u_color;
+uniform float u_sweep;
 out vec4 fragColor;
 void main() {
+    if (u_sweep > 0.001) {
+        vec2 p = v_uv - 0.5;
+        float r = length(p);
+        float a = fract(atan(p.x, -p.y) / 6.2831853);
+        if (r > 0.495 || a > u_sweep) discard;
+    } else if (u_sweep < -0.001) {
+        vec2 p = v_uv - 0.5;
+        float r = length(p);
+        float a = fract(atan(p.x, -p.y) / 6.2831853);
+        if (r < 0.35 || r > 0.495 || a > -u_sweep) discard;
+    }
     vec4 c = texture(u_tex, v_uv) * u_color;
     if (c.a < 0.005) discard;
     fragColor = c;

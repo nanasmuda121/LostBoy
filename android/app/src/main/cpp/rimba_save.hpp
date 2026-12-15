@@ -11,13 +11,13 @@
 namespace rimba {
 
 struct SettingsData {
-    static constexpr int kHudCount = 9; // 0:Joy 1:Act 2:Jmp 3:Run 4:Sit 5:Snk 6:Hand 7:Hotbar 8:Bars
+    static constexpr int kHudCount = 11; // 0:Joy 1:Act 2:Jmp 3:Run 4:Sit 5:Snk 6:Hand 7:Hotbar 8:Bars 9:SkillE 10:BurstQ
     bool music = true, sfx = true, vib = true, cloud = true, fps = false, left = false, autoSave = true, clk = true, dc = true, wc = true;
     int gender = 0; // 0 = Boy, 1 = Girl
     float vol = 0.7f, gfx = 2.0f, res = 1.0f, sens = 1.0f, joy = 1.0f, zoom = 1.0f, dark = 0.85f, view = 1.0f;
     float hudDx[kHudCount]{};
     float hudDy[kHudCount]{};
-    float hudSc[kHudCount]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    float hudSc[kHudCount]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 };
 
 struct WorldEntry {
@@ -151,13 +151,16 @@ inline SettingsData LoadSettings() {
         else if (k == "dark") s.dark = fv;
         else if (k == "view") s.view = fv;
         else if (k == "gender") s.gender = 0;
-        else if (k.rfind("hud", 0) == 0 && k.size() == 4 && k[3] >= '0' && k[3] <= '8') {
-            int idx = k[3] - '0';
-            float dx = 0.0f, dy = 0.0f, sc = 1.0f;
-            if (std::sscanf(v.c_str(), "%f,%f,%f", &dx, &dy, &sc) >= 2) {
-                s.hudDx[idx] = std::max(-700.0f, std::min(700.0f, dx));
-                s.hudDy[idx] = std::max(-450.0f, std::min(450.0f, dy));
-                s.hudSc[idx] = std::max(0.65f, std::min(1.55f, sc));
+        else if (k.rfind("hud", 0) == 0 && k.size() >= 4) {
+            char* endp = nullptr;
+            long idx = std::strtol(k.c_str() + 3, &endp, 10);
+            if (endp && *endp == '\0' && idx >= 0 && idx < SettingsData::kHudCount) {
+                float dx = 0.0f, dy = 0.0f, sc = 1.0f;
+                if (std::sscanf(v.c_str(), "%f,%f,%f", &dx, &dy, &sc) >= 2) {
+                    s.hudDx[idx] = std::max(-700.0f, std::min(700.0f, dx));
+                    s.hudDy[idx] = std::max(-450.0f, std::min(450.0f, dy));
+                    s.hudSc[idx] = std::max(0.65f, std::min(1.55f, sc));
+                }
             }
         }
     }

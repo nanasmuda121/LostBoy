@@ -50,6 +50,7 @@ struct WorldEntity {
     float attackCd = 0;
     float attackAnimT = 0;
     float hitFlash = 0;
+    float chillT = 0.0f, stunT = 0.0f, burnT = 0.0f;
     float grazeAmt = 0;
     float wanderYaw = 0;
     bool moving = false;
@@ -884,6 +885,9 @@ public:
             }
 
             if (e.hitFlash > 0) e.hitFlash = std::max(0.0f, e.hitFlash - dt);
+            if (e.chillT > 0) e.chillT = std::max(0.0f, e.chillT - dt);
+            if (e.stunT > 0) e.stunT = std::max(0.0f, e.stunT - dt);
+            if (e.burnT > 0) e.burnT = std::max(0.0f, e.burnT - dt);
             if (e.attackCd > 0) e.attackCd = std::max(0.0f, e.attackCd - dt);
             if (e.attackAnimT > 0) e.attackAnimT = std::max(0.0f, e.attackAnimT - dt);
 
@@ -958,9 +962,9 @@ public:
                         continue;
                     }
                 } else {
-                    e.burning = brightSun && !world.IsInSunlightShade(e.x, e.z);
+                    e.burning = (brightSun && !world.IsInSunlightShade(e.x, e.z)) || (e.burnT > 0.0f);
                     if (e.burning) {
-                        e.hp -= 5.8f * dt;
+                        e.hp -= (e.burnT > 0.0f ? 6.5f : 5.8f) * dt;
                         if (e.hp <= 0.0f) {
                             std::string dummy;
                             audio.Play3D("zombie_die", pd, 30.0f, 0.88f);
@@ -973,13 +977,16 @@ public:
                 if (e.angry) aggroR = 22.0f;
                 bool playerTarget = (pd < aggroR && ps.hp > 0 && !ps.sl && !ps.creative);
                 float shX = 0.0f, shZ = 0.0f;
-                bool seekShade = !storySafeDay && e.burning && !(playerTarget && pd < 5.5f) && world.FindNearestShade(e.x, e.z, 26.0f, shX, shZ);
+                bool seekShade = !storySafeDay && e.burning && e.burnT <= 0.0f && !(playerTarget && pd < 5.5f) && world.FindNearestShade(e.x, e.z, 26.0f, shX, shZ);
                 bool hasHeldLight = (ps.boatIdx < 0 && !ps.diving && (heldId == "obor" || heldId == "lentera"));
                 float heldBaseR = (heldId == "lentera") ? 8.8f : 7.5f;
                 Vec3 zLight{}; float zLightR = 0.0f; bool zLightHeld = false;
                 bool fearLight = FindBrightLightSource(world, e.x, e.z, {ps.x, ps.y, ps.z}, hasHeldLight, heldBaseR,
                                                        0.0f, 1.0f, zLight, zLightR, zLightHeld);
-                if (seekShade) {
+                if (e.stunT > 0.0f) {
+                    wantMove = false;
+                    targetSpd = 0.0f;
+                } else if (seekShade) {
                     e.angry = false;
                     e.wanderYaw = std::atan2(shX - e.x, shZ - e.z);
                     wantMove = true;
@@ -1021,6 +1028,7 @@ public:
                     }
                 }
                 e.grazeAmt = 0.0f;
+                if (e.chillT > 0.0f) targetSpd *= 0.50f;
 
                 if (animBankPtr) {
                     std::string zClip = "Zombie_Idle_Loop";
@@ -1049,6 +1057,7 @@ public:
                     targetSpd = 0.0f;
                 }
                 e.grazeAmt = 0.0f;
+                if (e.chillT > 0.0f) targetSpd *= 0.50f;
             } else {
                 if (e.fleeing) {
                     e.stateTimer -= dt;
@@ -1301,6 +1310,8 @@ private:
                 tint.w = Clamp01(1.0f - (e.deadTimer - 3.1f) / 1.1f);
             }
             if (e.hitFlash > 0.01f) tint = {1.45f, 0.55f, 0.55f, tint.w};
+            else if (e.stunT > 0.01f) tint = {1.40f, 1.18f, 0.52f, tint.w};
+            else if (e.chillT > 0.01f) tint = {0.62f, 0.92f, 1.45f, tint.w};
             else if (e.burning) {
                 float pulse = 0.85f + 0.25f * std::sin(now * 16.0f + e.x);
                 tint = {1.85f * pulse, 0.62f * pulse, 0.22f, tint.w};
