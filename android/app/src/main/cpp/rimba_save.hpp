@@ -14,7 +14,7 @@ struct SettingsData {
     static constexpr int kHudCount = 11; // 0:Joy 1:Act 2:Jmp 3:Run 4:Sit 5:Snk 6:Hand 7:Hotbar 8:Bars 9:SkillE 10:BurstQ
     bool music = true, sfx = true, vib = true, cloud = true, fps = false, left = false, autoSave = true, clk = true, dc = true, wc = true;
     int gender = 0; // 0 = Boy, 1 = Girl
-    float vol = 0.7f, gfx = 2.0f, res = 1.0f, sens = 1.0f, joy = 1.0f, zoom = 1.0f, dark = 0.85f, view = 1.0f;
+    float vol = 0.7f, gfx = 2.0f, res = 1.0f, sens = 1.0f, joy = 1.0f, zoom = 1.0f, bright = 1.0f, view = 1.0f;
     float hudDx[kHudCount]{};
     float hudDy[kHudCount]{};
     float hudSc[kHudCount]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
@@ -106,8 +106,8 @@ inline void SaveSettings(const SettingsData& s) {
     out += "wc=" + std::string(s.wc ? "1" : "0") + "\n";
     out += "gender=" + std::to_string(s.gender) + "\n";
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "vol=%.3f\ngfx=%.2f\nres=%.2f\nsens=%.2f\njoy=%.2f\nzoom=%.2f\ndark=%.2f\nview=%.2f\n",
-        s.vol, s.gfx, s.res, s.sens, s.joy, s.zoom, s.dark, s.view);
+    std::snprintf(buf, sizeof(buf), "vol=%.3f\ngfx=%.2f\nres=%.2f\nsens=%.2f\njoy=%.2f\nzoom=%.2f\nbright=%.2f\nview=%.2f\n",
+        s.vol, s.gfx, s.res, s.sens, s.joy, s.zoom, s.bright, s.view);
     out += buf;
     for (int i = 0; i < SettingsData::kHudCount; ++i) {
         char hbuf[64];
@@ -148,7 +148,7 @@ inline SettingsData LoadSettings() {
         else if (k == "sens") s.sens = fv;
         else if (k == "joy") s.joy = fv;
         else if (k == "zoom") s.zoom = fv;
-        else if (k == "dark") s.dark = fv;
+        else if (k == "bright") s.bright = std::max(0.40f, std::min(1.60f, fv));
         else if (k == "view") s.view = fv;
         else if (k == "gender") s.gender = 0;
         else if (k.rfind("hud", 0) == 0 && k.size() >= 4) {

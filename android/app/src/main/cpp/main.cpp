@@ -1429,7 +1429,7 @@ private:
         for (auto& b : story.bolts) b.active = false;
         float fDayDummy = 0.0f;
         TerrainInfo ti = WorldGen::Info(ps.x, ps.z, seed);
-        weather.Step(0.01f, gameT, day, fDayDummy, audio, water, {ps.x, ps.y, ps.z}, ti.biome, false, false, 0.0f, settings.dark, Clamp(int(std::round(settings.gfx)), 0, 3), seed);
+        weather.Step(0.01f, gameT, day, fDayDummy, audio, water, {ps.x, ps.y, ps.z}, ti.biome, false, false, 0.0f, settings.bright, Clamp(int(std::round(settings.gfx)), 0, 3), seed);
         SaveCurrentWorld();
         ui.ShowFeed("Tester: Lompat ke Hari " + std::to_string(day) + " / 77");
     }
@@ -2835,7 +2835,7 @@ private:
         bool shel = world.TentCover(ps.x, ps.z);
         int gfx = Clamp(int(std::round(settings.gfx)), 0, 3);
         float fDayMsg = 0;
-        weather.Step(sdt, gameT, day, fDayMsg, audio, water, {ps.x, ps.y, ps.z}, ti.biome, snowB, shel, shel ? 1.0f : 0.0f, settings.dark, gfx, seed);
+        weather.Step(sdt, gameT, day, fDayMsg, audio, water, {ps.x, ps.y, ps.z}, ti.biome, snowB, shel, shel ? 1.0f : 0.0f, settings.bright, gfx, seed);
         if (fDayMsg > 0.5f) {
             ui.ShowFeed("Hari ke-" + std::to_string(day));
             if (StoryModeNow() && snapshotSavedDay != day) SaveCurrentWorld();

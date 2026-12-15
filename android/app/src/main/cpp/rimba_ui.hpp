@@ -1644,7 +1644,7 @@ private:
         const char* views[3] = {"Dekat", "Normal", "Jauh"};
         chc("Jarak Pandang", views[int(Clamp(std::round(S.view), 0, 2))], [&, pS]() { pS->view = float((int(std::round(pS->view)) + 1) % 3); ev.onSaveSettings(); });
         tog("Awan", S.cloud, [&, pS]() { pS->cloud = !pS->cloud; ev.onSaveSettings(); });
-        sld(2, "Kegelapan Malam", S.dark, 0.4f, 1.0f);
+        sld(2, "Brightness", S.bright, 0.40f, 1.60f);
         tog("Tampilkan FPS", S.fps, [&, pS]() { pS->fps = !pS->fps; ev.onSaveSettings(); });
 
         sec("— KONTROL —");
@@ -3141,7 +3141,7 @@ private:
             float val = Lerp(s.minV, s.maxV, u);
             if (sid == 0) S.vol = val;
             else if (sid == 1) S.res = val;
-            else if (sid == 2) S.dark = val;
+            else if (sid == 2) S.bright = val;
             else if (sid == 3) S.joy = val;
             else if (sid == 4) S.sens = val;
             if (ev.onSaveSettings) ev.onSaveSettings();

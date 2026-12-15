@@ -526,7 +526,7 @@ public:
     }
 
     void Step(float dt, float& gameT, int& day, float& feedDayMsg, RimbaAudio& audio, WaterSystem& water,
-              const Vec3& playerPos, Biome bm, bool snowBiome, bool playerSheltered, float shelterK, float darkSetting,
+              const Vec3& playerPos, Biome bm, bool snowBiome, bool playerSheltered, float shelterK, float brightSetting,
               int gfx, uint32_t seed) {
         shel = shelterK;
         dry = (bm == Biome::Desert);
@@ -622,24 +622,37 @@ public:
             wxTint(horCol); wxTint(midCol); wxTint(zenCol);
         }
 
+        float br = Clamp(brightSetting, 0.40f, 1.60f);
+        float nightCurve = br * br * 0.55f + br * 0.45f;
+        float skyBr = Lerp(1.0f, br, 0.45f);
+        auto clampCol = [](Vec3 c) -> Vec3 {
+            return {Clamp(c.x, 0.0f, 1.0f), Clamp(c.y, 0.0f, 1.0f), Clamp(c.z, 0.0f, 1.0f)};
+        };
+        horCol = clampCol(horCol * skyBr);
+        midCol = clampCol(midCol * skyBr);
+        zenCol = clampCol(zenCol * skyBr);
+
         float ovs = Smooth(Clamp01(cl));
         float sunI = (e >= 0.0f ? 0.92f * Clamp01(e * 3.0f) : 0.28f * Clamp01(-e * 3.0f)) *
-                     (gfx >= 3 ? 1.45f : 1.0f) * std::max(0.04f, 1.0f - 0.9f * ovs - 0.06f * Clamp01(K));
+                     (gfx >= 3 ? 1.45f : 1.0f) * std::max(0.04f, 1.0f - 0.9f * ovs - 0.06f * Clamp01(K)) * br;
         Vec3 sunBase = (e >= 0.0f) ? Vec3{1.0f, Lerp(0.93f, 0.50f, sunsetF), Lerp(0.82f, 0.28f, sunsetF)}
                                    : Vec3{0.62f, 0.70f, 1.0f};
         sunCol = sunBase * sunI + Vec3{0.8f, 0.87f, 1.0f} * flash * 1.3f;
 
         float l = dayLight;
-        float ambBase = Lerp(0.50f - 0.30f * darkSetting, 0.65f, l) + ovs * l * 0.28f + flash * 1.1f;
+        float nightAmb = std::max(0.09f, 0.245f * nightCurve);
+        float dayAmb = 0.65f * br;
+        float ambBase = Lerp(nightAmb, dayAmb, l) + ovs * l * 0.28f * br + flash * 1.1f;
         ambCol = Vec3{Lerp(1.0f, 0.82f, sunsetF), Lerp(1.0f, 0.64f, sunsetF), Lerp(1.0f, 0.92f, sunsetF)} * ambBase;
 
-        float hemiI = (gfx >= 3 ? (0.14f + 0.36f * l + ovs * l * 0.34f) : (0.06f + 0.14f * l)) + flash * 0.6f;
+        float hemiBr = Lerp(nightCurve, br, l);
+        float hemiI = (gfx >= 3 ? (0.14f + 0.36f * l + ovs * l * 0.34f) : (0.06f + 0.14f * l)) * hemiBr + flash * 0.6f;
         hemiSky = Vec3{0.75f, 0.87f, 1.0f} * hemiI;
         hemiGnd = Vec3{0.42f, 0.35f, 0.22f} * hemiI;
 
-        cloudCol = Vec3{Lerp(0.22f + 0.78f * l, 1.0f, sunsetF * 0.8f),
-                        Lerp(0.26f + 0.74f * l, 0.58f, sunsetF * 0.8f),
-                        Lerp(0.40f + 0.60f * l, 0.66f, sunsetF * 0.8f)} * (1.0f - 0.55f * cl);
+        cloudCol = clampCol(Vec3{Lerp(0.22f + 0.78f * l, 1.0f, sunsetF * 0.8f),
+                                 Lerp(0.26f + 0.74f * l, 0.58f, sunsetF * 0.8f),
+                                 Lerp(0.40f + 0.60f * l, 0.66f, sunsetF * 0.8f)} * (1.0f - 0.55f * cl) * skyBr);
 
         // Clouds drift around player
         for (auto& c : clouds) {
