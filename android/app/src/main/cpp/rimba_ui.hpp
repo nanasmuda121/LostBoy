@@ -1351,12 +1351,18 @@ private:
     }
 
     void RenderMainMenu(const ShaderBank& sh, const TextureBank& tx, bool hasCont, const SettingsData& /*S*/) {
-        // Cardless Left-Aligned Yellow-Bluish Menu over the Looping Main Menu Background Video!
-        // Note: the LostBoy winged-sword logo is already baked cleanly in the upper-left video area.
+        // Cardless Left-Aligned Yellow-Bluish Menu over Live 3D Snowy Campsite Scene!
+        float logoW = 216.0f, logoH = 98.0f;
+        float logoX = safeL + 22.0f, logoY = safeT + 10.0f;
+        if (tx.circleSoft) {
+            DrawRect(sh, tx.circleSoft, logoX - 24.0f, logoY - 12.0f, logoW + 48.0f, logoH + 24.0f, {0.20f, 0.52f, 0.88f, 0.22f});
+        }
+        DrawRect(sh, tx.GetUIIcon("logo"), logoX, logoY, logoW, logoH, {1.0f, 1.0f, 1.0f, 1.0f});
+
         float btnX = safeL + 24.0f, btnW = 216.0f;
-        float topY = std::max(safeT + 114.0f, virtH * 0.305f);
+        float topY = std::max(safeT + 116.0f, virtH * 0.295f);
         float availH = (virtH - safeB - 14.0f) - topY;
-        float stepY = std::min(39.5f, availH / 7.0f);
+        float stepY = std::min(39.0f, availH / 7.0f);
         float bh = std::max(30.0f, stepY - 6.0f);
 
         DrawBtn(sh, tx, btnX, topY + stepY * 0, btnW, bh, "Lanjutkan Terakhir", hasCont ? CGreen() : CSlot(), CCream(), 13.5f, [&]() {

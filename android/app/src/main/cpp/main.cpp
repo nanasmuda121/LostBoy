@@ -78,8 +78,6 @@ public:
     bool pressNextPreloaded = false, pressInputLocked = false, pressExiting = false;
     float pressExitT = 0.0f;
     bool portalClearedPrev = false;
-    bool mainMenuBgPreloaded = false;
-    float lastMenuVidVol = -1.0f;
 
     jfloatArray jVidSt0 = nullptr, jVidSt1 = nullptr;
     jintArray jVidInfo = nullptr;
@@ -251,8 +249,8 @@ public:
         ui.Resize(winW, winH, insets[0], insets[1], insets[2], insets[3]);
 
         if (introState == IntroState::DONE) {
+            if (videoEngineReady) ReleaseVideoEngine();
             EnsureWorldAssetsLoaded();
-            if (!started) InitMainMenuVideoBg();
         } else {
             InitVideoEngineForIntroState();
         }
@@ -416,7 +414,13 @@ public:
                 }
             }
         }
-        audio.TickMusic(dt, started, weather.dayLight < 0.44f, weather.K, weather.wind, int(std::round(settings.gfx)), weather.isSnow,
+        bool menuActive = (!started && introState == IntroState::DONE);
+        audio.TickMusic(dt, started || menuActive,
+                        started ? (weather.dayLight < 0.44f) : false,
+                        started ? weather.K : 0.0f,
+                        started ? weather.wind : 0.25f,
+                        int(std::round(settings.gfx)),
+                        started ? weather.isSnow : true,
                         oceanProx, boatEngineAmt, boatSpdNorm,
                         (started && StoryModeNow()) ? weather.nightF : 0.0f,
                         started ? story.heliAudioAmt : 0.0f);
@@ -424,26 +428,7 @@ public:
         if (!started) {
             ui.interactLabel.clear();
             simNow += dt;
-            PollVideoFrames();
-            if (videoEngineReady) {
-                float mv = MainMenuVideoVol();
-                if (std::abs(mv - lastMenuVidVol) > 0.01f) {
-                    SetVideoVol(0, mv);
-                    lastMenuVidVol = mv;
-                }
-            }
-
-            glViewport(0, 0, winW, winH);
-            glClearColor(0.03f, 0.06f, 0.11f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            glDisable(GL_DEPTH_TEST);
-            glDisable(GL_CULL_FACE);
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            DrawVideoSlotQuad(0, 1.0f);
-            glEnable(GL_CULL_FACE);
-            glEnable(GL_DEPTH_TEST);
-
+            RenderMainMenuScene(dt);
             ui.Render(shaders, textures, ps, settings, inv, boats, fishing, gameT, day, weather.WeatherWord(), cachedHasWorlds, worldName, world, bedSpawn, hasBedSpawn, &weather.screenDrops);
             eglSwapBuffers(display, surface);
             return;
@@ -528,10 +513,6 @@ private:
         return settings.vol > 0.01f ? Clamp01(settings.vol) : 1.0f;
     }
 
-    float MainMenuVideoVol() const {
-        return (settings.music || settings.sfx) ? Clamp01(settings.vol) : 0.0f;
-    }
-
     void EnsureVideoSlotsAllocated() {
         if (!env || !midVidInit) return;
         if (!oesTex[0] && !oesTex[1]) {
@@ -547,15 +528,6 @@ private:
         }
         env->CallVoidMethod(app->activity->clazz, midVidInit, jint(oesTex[0]), jint(oesTex[1]));
         videoEngineReady = true;
-    }
-
-    void InitMainMenuVideoBg() {
-        if (!env || !midVidInit || introState != IntroState::DONE || started) return;
-        EnsureVideoSlotsAllocated();
-        StopVideo(1);
-        lastMenuVidVol = -1.0f;
-        PrepareVideo(0, "main_menu_bg.mp4", true);
-        StartVideo(0, MainMenuVideoVol());
     }
 
     void PrepareVideo(int slot, const char* assetName, bool loop) {
@@ -635,10 +607,8 @@ private:
             introStateTime = 0.0f;
             activeVidSlot = 1;
             portalClearedPrev = true;
-            mainMenuBgPreloaded = true;
             PrepareVideo(1, "intro_portal.mp4", false);
             StartVideo(1, VidBaseVolume());
-            PrepareVideo(0, "main_menu_bg.mp4", true);
         }
     }
 
@@ -727,18 +697,16 @@ private:
 
     void FinishIntroToMainMenu() {
         introState = IntroState::DONE;
+        StopVideo(0);
         StopVideo(1);
+        ReleaseVideoEngine();
         EnsureWorldAssetsLoaded();
+        boy.ResetAnim();
+        boy.RebuildHeld("");
         cachedHasWorlds = !SaveSys::LoadIndex().empty();
         ui.screen = RimbaUI::Screen::MainMenu;
         ui.introCurtainRgb = {0.992f, 0.984f, 0.933f};
         ui.introCurtainAlpha = 1.0f;
-        lastMenuVidVol = -1.0f;
-        if (videoEngineReady && mainMenuBgPreloaded) {
-            StartVideo(0, MainMenuVideoVol());
-        } else {
-            InitMainMenuVideoBg();
-        }
     }
 
     void DrawVideoSlotQuad(int slot, float alpha) {
@@ -776,10 +744,6 @@ private:
                 else if (introState == IntroState::ENTER_MAIN_MENU) {
                     StopVideo(0);
                     portalClearedPrev = true;
-                    if (!mainMenuBgPreloaded) {
-                        PrepareVideo(0, "main_menu_bg.mp4", true);
-                        mainMenuBgPreloaded = true;
-                    }
                 }
                 prevVidSlot = -1;
             }
@@ -847,7 +811,6 @@ private:
                     activeVidSlot = 1;
                     crossfadeDur = 0.14f; crossfadeRem = 0.14f;
                     portalClearedPrev = false;
-                    mainMenuBgPreloaded = false;
                     StartVideo(1, VidBaseVolume());
                 }
             } else {
@@ -859,10 +822,6 @@ private:
             if (!portalClearedPrev && crossfadeRem <= 0.0f) {
                 StopVideo(0);
                 portalClearedPrev = true;
-            }
-            if (!mainMenuBgPreloaded && crossfadeRem <= 0.0f) {
-                PrepareVideo(0, "main_menu_bg.mp4", true);
-                mainMenuBgPreloaded = true;
             }
             simNow += dt * 0.5f;
             cachedHasWorlds = !SaveSys::LoadIndex().empty();
@@ -1098,7 +1057,7 @@ private:
             cachedHasWorlds = false;
             ui.worldListDirty = true;
             ui.screen = RimbaUI::Screen::MainMenu;
-            InitMainMenuVideoBg();
+            boy.ResetAnim(); boy.RebuildHeld("");
         };
         ui.ev.onBackToMenu = [&]() {
             started = false;
@@ -1106,7 +1065,7 @@ private:
             story.cine = CinematicKind::None;
             filmMode = 0; ui.filmActive = false; ui.storyGuideOpen = false; ui.storyTesterMode = false;
             ui.introCurtainAlpha = 0.0f;
-            InitMainMenuVideoBg();
+            boy.ResetAnim(); boy.RebuildHeld("");
         };
         ui.ev.onSave = [&]() { SaveCurrentWorld(); };
         ui.ev.onSaveSettings = [&]() {
@@ -1651,6 +1610,337 @@ private:
             boy.UpdateAnimation(filmPs, world, dt, simNow, true, 0.0f, false, false, false, false,
                                 Quat::Identity(), Quat::Identity(), Quat::Identity(), Quat::Identity(), Quat::Identity(), 0.0f);
         }
+    }
+
+    void RenderMainMenuScene(float dt) {
+        EnsureWorldAssetsLoaded();
+        if (!boy.heldId.empty()) boy.RebuildHeld("");
+
+        static PlayerState menuPs{};
+        static bool menuPsInit = false;
+        const float manX = 1.42f, manZ = 0.08f;
+        const float manG = ObjectMeshBank::MenuSnowH(manX, manZ);
+        const float manRy = -2.36f; // Seated 3/4 facing campfire & camera
+        if (!menuPsInit) {
+            menuPs = PlayerState{};
+            menuPs.hp = 100.0f;
+            menuPs.boatIdx = -1;
+            menuPs.mountIdx = -1;
+            menuPs.sit = true;
+            menuPsInit = true;
+        }
+        menuPs.x = manX; menuPs.y = manG; menuPs.z = manZ; menuPs.ry = manRy;
+        menuPs.sit = true; menuPs.sl = 0.0f; menuPs.air = false; menuPs.sw = false; menuPs.sneakA = 0.0f;
+        boy.sitEnterT = 0.0f; boy.sitExitT = 0.0f;
+
+        float animDt = Clamp(dt, 0.001f, 0.05f);
+        float br = std::sin(simNow * 1.85f);
+        Quat olSpine = Quat::EulerDeg(5.0f + br * 1.3f, -6.0f, 0.0f);
+        Quat olArmR  = Quat::EulerDeg(-24.0f + br * 0.8f, 4.0f, 8.0f);
+        Quat olForeR = Quat::EulerDeg(-58.0f, -10.0f, 0.0f);
+        Quat olArmL  = Quat::EulerDeg(-44.0f + br * 0.7f, -4.0f, -10.0f);
+        Quat olForeL = Quat::EulerDeg(-56.0f, 6.0f, 0.0f);
+        boy.UpdateAnimation(menuPs, world, animDt, simNow, true, 0.0f, true, true, false, true,
+                            olSpine, olArmR, olForeR, olArmL, olForeL, 86.0f);
+
+        float asp = float(winW) / float(std::max(1, winH));
+        Vec3 camPos{-0.95f + std::sin(simNow * 0.28f) * 0.045f, 1.98f + std::cos(simNow * 0.34f) * 0.020f, -5.85f};
+        Vec3 camTarget{-0.55f, 1.02f, 0.35f};
+        Mat4 view = Mat4::LookAtLH(camPos, camTarget, {0, 1, 0});
+        Mat4 proj = Mat4::PerspectiveLH(52.0f, asp, 0.1f, 260.0f);
+        Mat4 vp = proj * view;
+        Vec3 camFwd = (camTarget - camPos).Normalized();
+        Vec3 camRight = Cross({0, 1, 0}, camFwd).Normalized();
+        Vec3 camUp = Cross(camFwd, camRight).Normalized();
+
+        glViewport(0, 0, winW, winH);
+        glClearColor(0.025f, 0.045f, 0.095f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_DEPTH_TEST);
+        glCullFace(GL_BACK);
+        glFrontFace(GL_CCW);
+
+        // 1. Starry Alpine Twilight SkyDome + Slowly Drifting Twinkle Stars
+        const Vec3 horCol{0.055f, 0.095f, 0.195f};
+        const Vec3 midCol{0.028f, 0.052f, 0.120f};
+        const Vec3 zenCol{0.010f, 0.020f, 0.055f};
+        const Vec3 moonDir = Vec3{-0.52f, 0.64f, 0.56f}.Normalized();
+
+        glDisable(GL_CULL_FACE);
+        glDepthMask(GL_FALSE);
+        glUseProgram(shaders.sky.prog);
+        shaders.sky.SetM4("u_mvp", vp * Mat4::TRS(camPos, Quat::Identity(), {210, 210, 210}));
+        shaders.sky.SetV3("u_hor", horCol);
+        shaders.sky.SetV3("u_mid", midCol);
+        shaders.sky.SetV3("u_zen", zenCol);
+        shaders.sky.SetV3("u_sunDir", -moonDir);
+        shaders.sky.SetV3("u_moonDir", moonDir);
+        shaders.sky.SetF1("u_sunset", 0.0f);
+        shaders.sky.SetF1("u_night", 0.96f);
+        shaders.sky.SetF1("u_glowK", 0.32f);
+        shaders.sky.SetF1("u_cloudCov", 0.0f);
+        shaders.sky.SetF1("u_aces", 1.0f);
+        objMeshes.skyDome.Draw();
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(shaders.unlit.prog);
+        shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS(camPos, Quat::EulerDeg(0, simNow * 0.42f, 0), {205, 205, 205}));
+        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.white); shaders.unlit.SetI1("u_tex", 0);
+        shaders.unlit.SetV4("u_tint", {0.92f, 0.96f, 1.0f, 0.94f});
+        objMeshes.starPoints.Draw();
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_CULL_FACE);
+
+        // 2. Snowy Night Lighting + Warm Flickering Campfire Point Light + Soft Tent Glow
+        const Vec3 firePos{0.18f, ObjectMeshBank::MenuSnowH(0.18f, -0.35f), -0.35f};
+        const float tentX = 3.12f, tentZ = 1.48f;
+        const float tentG = ObjectMeshBank::MenuSnowH(tentX, tentZ);
+        float flick = 1.0f + 0.11f * std::sin(simNow * 9.3f) + 0.07f * std::cos(simNow * 17.1f);
+        Vec4 pts[12]{}; Vec3 pCols[12]{};
+        pts[0] = {firePos.x, firePos.y + 0.65f, firePos.z, 3.85f * flick}; pCols[0] = {1.0f, 0.54f, 0.16f};
+        pts[1] = {tentX - 0.35f, tentG + 0.55f, tentZ - 0.35f, 0.72f};      pCols[1] = {1.0f, 0.66f, 0.26f};
+
+        static const char* kPtsNames[12] = {"u_pts[0]","u_pts[1]","u_pts[2]","u_pts[3]","u_pts[4]","u_pts[5]","u_pts[6]","u_pts[7]","u_pts[8]","u_pts[9]","u_pts[10]","u_pts[11]"};
+        static const char* kPtColNames[12] = {"u_ptCols[0]","u_ptCols[1]","u_ptCols[2]","u_ptCols[3]","u_ptCols[4]","u_ptCols[5]","u_ptCols[6]","u_ptCols[7]","u_ptCols[8]","u_ptCols[9]","u_ptCols[10]","u_ptCols[11]"};
+        auto setupLitProg = [&](const GLShader& sh) {
+            glUseProgram(sh.prog);
+            sh.SetM4("u_vp", vp);
+            sh.SetM4("u_lightVP", Mat4::Identity());
+            sh.SetV3("u_camPos", camPos);
+            sh.SetF1("u_useShadow", 0.0f);
+            sh.SetF1("u_shSize", 512.0f);
+            sh.SetF1("u_aces", 1.0f);
+            sh.SetF1("u_reflClip", 0.0f);
+            sh.SetV3("u_sunDir", moonDir);
+            sh.SetV3("u_sunCol", {0.34f, 0.45f, 0.72f});
+            sh.SetV3("u_ambCol", {0.11f, 0.16f, 0.29f});
+            sh.SetV3("u_hemiSky", {0.16f, 0.24f, 0.42f});
+            sh.SetV3("u_hemiGnd", {0.06f, 0.08f, 0.14f});
+            sh.SetV3("u_fogCol", {0.042f, 0.072f, 0.145f});
+            sh.SetF1("u_fogNear", 26.0f);
+            sh.SetF1("u_fogFar", 92.0f);
+            for (int i = 0; i < 12; ++i) { sh.SetV4(kPtsNames[i], pts[i]); sh.SetV3(kPtColNames[i], pCols[i]); }
+            glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, textures.white); sh.SetI1("u_shadowMap", 1);
+            sh.SetI1("u_tex", 0);
+        };
+
+        setupLitProg(shaders.object);
+        auto drawObjMesh = [&](const GPUMesh& m, const Mat4& M, GLuint tex = 0, Vec4 tint = {1,1,1,1}, Vec3 em = {0,0,0}) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, tex ? tex : textures.white);
+            shaders.object.SetF1("u_hasTex", tex ? 1.0f : 0.0f);
+            shaders.object.SetV4("u_tint", tint);
+            shaders.object.SetV3("u_emissive", em);
+            shaders.object.SetM4("u_model", M);
+            m.Draw();
+        };
+
+        // Snow Ground
+        drawObjMesh(objMeshes.menuSnowGround, Mat4::Identity(), textures.snow, {0.92f, 0.95f, 1.0f, 1.0f});
+
+        // Distant Alpine Snow-Capped Mountains Silhouette
+        struct MtnDef { float x, z, rx, h, rz, yaw; };
+        static const MtnDef kMtns[] = {
+            {-44.0f, 48.0f, 16.0f, 14.5f, 14.0f,  12.0f},
+            {-28.0f, 44.0f, 15.0f, 13.0f, 13.0f, -24.0f},
+            {-12.0f, 46.0f, 18.0f, 16.5f, 15.0f,  35.0f},
+            {  5.0f, 43.0f, 15.0f, 12.5f, 13.0f, -15.0f},
+            { 20.0f, 47.0f, 17.0f, 15.5f, 14.0f,  22.0f},
+            { 36.0f, 45.0f, 16.0f, 14.0f, 14.0f, -38.0f},
+            { 50.0f, 49.0f, 16.0f, 13.5f, 13.0f,  14.0f},
+        };
+        for (const auto& mt : kMtns) {
+            drawObjMesh(objMeshes.menuSnowMtn,
+                        Mat4::TRS({mt.x, 2.2f, mt.z}, Quat::EulerDeg(0, mt.yaw, 0), {mt.rx, mt.h, mt.rz}),
+                        0, {0.82f, 0.88f, 1.0f, 1.0f});
+        }
+
+        // Snowy Pine Forest Ring (framing left buttons & background vista without blocking center clearing)
+        struct PineDef { float x, z, sc, yaw; };
+        static const PineDef kPines[] = {
+            {-8.6f,  2.2f, 1.35f,  18.0f}, {-6.8f,  6.4f, 1.48f, 102.0f}, {-9.8f,  9.8f, 1.62f, 210.0f},
+            {-4.6f,  8.8f, 1.32f,  64.0f}, {-2.6f, 11.4f, 1.55f, 148.0f}, { 0.4f, 12.6f, 1.45f, 280.0f},
+            { 3.8f, 11.8f, 1.50f,  38.0f}, { 6.6f,  9.2f, 1.42f, 172.0f}, { 8.4f,  4.8f, 1.38f, 245.0f},
+            { 6.2f,  2.6f, 1.18f,  88.0f}, { 9.8f, 12.2f, 1.68f, 315.0f}, {-11.8f, 5.2f, 1.58f,  52.0f},
+            {-7.5f, 15.5f, 1.75f, 194.0f}, {-1.5f, 16.8f, 1.72f, 112.0f}, { 4.8f, 16.2f, 1.66f,  15.0f},
+            {11.6f, 16.5f, 1.80f, 232.0f}, {-14.2f,12.5f, 1.85f,  82.0f}, { 7.6f, -1.8f, 1.24f, 155.0f},
+            {-6.4f, -1.4f, 1.15f, 265.0f}, {-10.6f,-0.6f, 1.44f,  42.0f},
+        };
+        for (const auto& pn : kPines) {
+            float py = ObjectMeshBank::MenuSnowH(pn.x, pn.z);
+            drawObjMesh(objMeshes.menuSnowPine,
+                        Mat4::TRS({pn.x, py, pn.z}, Quat::EulerDeg(0, pn.yaw, 0), {pn.sc, pn.sc, pn.sc}),
+                        0, {0.88f, 0.92f, 0.98f, 1.0f});
+        }
+
+        // Boulders beside Campfire & Chopped Campfire Seat Log
+        float r1Y = ObjectMeshBank::MenuSnowH(-1.38f, 1.25f);
+        drawObjMesh(objMeshes.rock, Mat4::TRS({-1.38f, r1Y - 0.12f, 1.25f}, Quat::EulerDeg(4, 38, -3), {1.32f, 1.18f, 1.28f}),
+                    textures.rock, {0.80f, 0.84f, 0.92f, 1.0f});
+        float r2Y = ObjectMeshBank::MenuSnowH(-2.12f, 0.35f);
+        drawObjMesh(objMeshes.rock, Mat4::TRS({-2.12f, r2Y - 0.08f, 0.35f}, Quat::EulerDeg(-6, 124, 5), {0.62f, 0.54f, 0.58f}),
+                    textures.rock, {0.78f, 0.82f, 0.90f, 1.0f});
+        float logY = ObjectMeshBank::MenuSnowH(-0.56f, -0.58f);
+        drawObjMesh(objMeshes.unitCube, Mat4::TRS({-0.56f, logY + 0.12f, -0.58f}, Quat::EulerDeg(0, 26.0f, 0), {0.82f, 0.24f, 0.26f}),
+                    textures.barkPine, {0.68f, 0.50f, 0.36f, 1.0f});
+
+        // Stone-ring Campfire Logs & Emissive Ember Core
+        drawObjMesh(objMeshes.fireLogs, Mat4::TRS(firePos, Quat::EulerDeg(0, 22.0f, 0), {1.12f, 1.12f, 1.12f}),
+                    textures.barkTree, {1, 1, 1, 1}, {0.35f * flick, 0.10f * flick, 0.02f});
+
+        // Olive / Beige A-Frame Tent
+        glDisable(GL_CULL_FACE);
+        drawObjMesh(objMeshes.tentMesh,
+                    Mat4::TRS({tentX, tentG - 0.02f, tentZ}, Quat::EulerDeg(0, -118.0f, 0), {1.08f, 1.08f, 1.08f}),
+                    0, {0.76f, 0.74f, 0.64f, 1.0f});
+        glEnable(GL_CULL_FACE);
+
+        // Rustic Wooden Chair Calibrated Under Seated Man's Hips
+        {
+            float seatY = boy.boneWorld[B_HIPS].m[13] - 0.075f;
+            float legH = Clamp(seatY - manG, 0.26f, 0.62f);
+            float seatW = 0.56f, seatD = 0.52f;
+            Quat mq = Quat::EulerDeg(0, manRy * kRad2Deg, 0);
+            Vec3 baseP{manX, manG, manZ};
+            Vec4 woodCol{0.64f, 0.44f, 0.28f, 1.0f};
+            auto drawChairPart = [&](const Vec3& loc, const Vec3& scl) {
+                drawObjMesh(objMeshes.unitCube, Mat4::TRS(baseP + mq.Rotate(loc), mq, scl), textures.plank, woodCol);
+            };
+            drawChairPart({0.0f, legH, -0.02f}, {seatW, 0.055f, seatD});
+            float lx = seatW * 0.41f, lzf = seatD * 0.40f - 0.02f, lzb = -seatD * 0.40f - 0.02f;
+            drawChairPart({-lx, legH * 0.5f, lzf}, {0.065f, legH, 0.065f});
+            drawChairPart({ lx, legH * 0.5f, lzf}, {0.065f, legH, 0.065f});
+            drawChairPart({-lx, (legH + 0.54f) * 0.5f, lzb}, {0.065f, legH + 0.54f, 0.065f});
+            drawChairPart({ lx, (legH + 0.54f) * 0.5f, lzb}, {0.065f, legH + 0.54f, 0.065f});
+            drawChairPart({0.0f, legH + 0.28f, lzb}, {seatW - 0.04f, 0.09f, 0.05f});
+            drawChairPart({0.0f, legH + 0.46f, lzb}, {seatW - 0.02f, 0.11f, 0.05f});
+        }
+
+        // Upright Camp Spear Gripped Beside Man's Left Side
+        {
+            Vec3 handLPos{boy.handLWorld.m[12], boy.handLWorld.m[13], boy.handLWorld.m[14]};
+            float sx = boy.playerModels[0].valid ? handLPos.x : (manX + 0.34f);
+            float sz = boy.playerModels[0].valid ? handLPos.z : (manZ - 0.22f);
+            float sg = ObjectMeshBank::MenuSnowH(sx, sz);
+            drawObjMesh(objMeshes.menuSpear,
+                        Mat4::TRS({sx, sg + 0.84f, sz}, Quat::EulerDeg(2.5f, 0.0f, -4.5f), {1.0f, 1.0f, 1.0f}),
+                        0, {0.96f, 0.96f, 1.0f, 1.0f});
+        }
+
+        // Seated Explorer Man (default Man model without helmet/armor clutter)
+        setupLitProg(shaders.skinnedObj);
+        const auto& pm = boy.playerModels[0];
+        if (pm.valid && pm.mesh.vao) {
+            if (pm.doubleSided) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, pm.tex ? pm.tex : textures.white);
+            shaders.skinnedObj.SetF1("u_hasTex", pm.tex ? 1.0f : 0.0f);
+            shaders.skinnedObj.SetF1("u_alphaCut", pm.alphaCut ? 0.45f : 0.0f);
+            shaders.skinnedObj.SetV4("u_tint", {1, 1, 1, 1});
+            shaders.skinnedObj.SetV3("u_emissive", {0, 0, 0});
+            shaders.skinnedObj.SetM4("u_model", boy.rootWorld);
+            shaders.skinnedObj.SetM4Array("u_bones[0]", boy.skinMats, 16);
+            pm.mesh.Draw();
+            if (pm.doubleSided) glEnable(GL_CULL_FACE);
+        }
+
+        // Soft Contact Shadows Under Hero Props + Warm Campfire Snow Glow + Billowing Flame + Rising Embers + Snowflakes
+        glEnable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(shaders.unlit.prog);
+        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, textures.circleSoft); shaders.unlit.SetI1("u_tex", 0);
+        auto drawGroundShadow = [&](float sx, float sz, float rx, float rz, float alpha) {
+            float sy = ObjectMeshBank::MenuSnowH(sx, sz) + 0.03f;
+            shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS({sx, sy, sz}, Quat::EulerDeg(-90.0f, 0, 0), {rx, rz, 1.0f}));
+            shaders.unlit.SetV4("u_tint", {0.03f, 0.05f, 0.11f, alpha});
+            objMeshes.dropQuad.Draw();
+        };
+        drawGroundShadow(-1.38f, 1.25f, 2.35f, 2.15f, 0.56f);
+        drawGroundShadow(manX, manZ, 1.45f, 1.45f, 0.54f);
+        drawGroundShadow(tentX, tentZ, 3.15f, 2.85f, 0.58f);
+
+        // Additive Firelight Pool on Snow
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        glBindTexture(GL_TEXTURE_2D, textures.fireGlow);
+        shaders.unlit.SetM4("u_mvp", vp * Mat4::TRS({firePos.x, firePos.y + 0.04f, firePos.z}, Quat::Identity(), {1.35f * flick, 1.0f, 1.35f * flick}));
+        shaders.unlit.SetV4("u_tint", {1.0f, 0.62f, 0.24f, 0.85f});
+        objMeshes.fireGlowDisc.Draw();
+
+        // Multi-Layer Flickering Campfire Flames
+        glUseProgram(shaders.flame.prog);
+        shaders.flame.SetM4("u_vp", vp);
+        shaders.flame.SetV3("u_camRight", camRight);
+        shaders.flame.SetV3("u_up", {0, 1, 0});
+        shaders.flame.SetF1("u_style", 0.0f);
+        shaders.flame.SetF1("u_time", simNow);
+        float layers[4][4] = {{0,0,1.02f,1.56f}, {0.13f,0.10f,0.64f,1.08f}, {-0.12f,-0.13f,0.56f,0.96f}, {0,0,0.40f,0.78f}};
+        float seeds[4] = {1.3f, 4.7f, 8.1f, 11.9f};
+        float flScale = 0.92f + 0.14f * std::sin(simNow * 13.0f);
+        for (int l = 0; l < 4; ++l) {
+            shaders.flame.SetV3("u_origin", {firePos.x + layers[l][0], firePos.y + 0.14f, firePos.z + layers[l][1]});
+            shaders.flame.SetF1("u_width", layers[l][2] * flScale);
+            shaders.flame.SetF1("u_height", layers[l][3] * flScale);
+            shaders.flame.SetF1("u_seed", seeds[l]);
+            shaders.flame.SetF1("u_intensity", 1.1f);
+            objMeshes.flameQuad.Draw();
+        }
+
+        // Animated Rising Fire Embers & Gently Drifting Snowflakes
+        Mat4 camBillRot = Mat4::Identity();
+        camBillRot.m[0] = camRight.x; camBillRot.m[1] = camRight.y; camBillRot.m[2] = camRight.z;
+        camBillRot.m[4] = camUp.x;    camBillRot.m[5] = camUp.y;    camBillRot.m[6] = camUp.z;
+        camBillRot.m[8] = camFwd.x;   camBillRot.m[9] = camFwd.y;   camBillRot.m[10] = camFwd.z;
+
+        glUseProgram(shaders.unlit.prog);
+        glBindTexture(GL_TEXTURE_2D, textures.circleSoft);
+        for (int i = 0; i < 28; ++i) {
+            float period = 2.4f + float(i % 5) * 0.42f;
+            float phase = std::fmod(simNow + float(i) * 0.37f, period) / period;
+            float ang = float(i) * 2.39996f + phase * 3.8f + simNow * 0.6f;
+            float rad = 0.08f + phase * 0.56f + 0.10f * std::sin(phase * 6.28f + float(i));
+            Vec3 ep{
+                firePos.x + std::cos(ang) * rad,
+                firePos.y + 0.25f + phase * 3.35f,
+                firePos.z + std::sin(ang) * rad
+            };
+            float sz = (0.045f + 0.025f * float(i % 3)) * (1.0f - phase * 0.55f);
+            float al = std::sin(phase * kPi) * 0.88f;
+            Mat4 EM = Mat4::Translate(ep) * camBillRot * Mat4::Scale({sz, sz, 1.0f});
+            shaders.unlit.SetM4("u_mvp", vp * EM);
+            shaders.unlit.SetV4("u_tint", {1.0f, Lerp(0.76f, 0.32f, phase), 0.14f, al});
+            objMeshes.dropQuad.Draw();
+        }
+
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBindTexture(GL_TEXTURE_2D, textures.snowTex);
+        for (int i = 0; i < 72; ++i) {
+            float cycle = 6.5f + float(i % 7) * 0.75f;
+            float tNorm = std::fmod(simNow * (0.85f + 0.06f * float(i % 4)) + float(i) * 0.61f, cycle) / cycle;
+            uint32_t h1 = uint32_t(i) * 747796405u + 2891336453u;
+            uint32_t h2 = h1 * 277803737u + 1234567u;
+            float fx = -6.2f + float(h1 & 1023u) / 1023.0f * 13.0f + std::sin(simNow * 0.9f + float(i)) * 0.35f;
+            float fz = -4.2f + float((h1 >> 10) & 1023u) / 1023.0f * 12.8f + std::cos(simNow * 0.7f + float(i)) * 0.25f;
+            float fy = Lerp(5.8f, -0.2f, tNorm);
+            float sz = 0.038f + float(h2 & 7u) * 0.008f;
+            float al = Clamp01(std::min(tNorm * 6.0f, (1.0f - tNorm) * 4.5f)) * 0.72f;
+            float dFire = std::hypot(fx - firePos.x, fz - firePos.z);
+            float warm = Clamp01(1.0f - dFire / 4.2f) * Clamp01(1.0f - fy / 3.5f);
+            Vec4 sc = LerpColor({0.84f, 0.91f, 1.0f, al}, {1.0f, 0.78f, 0.50f, al}, warm * 0.65f);
+            Mat4 SM = Mat4::Translate({fx, fy, fz}) * camBillRot * Mat4::Scale({sz, sz, 1.0f});
+            shaders.unlit.SetM4("u_mvp", vp * SM);
+            shaders.unlit.SetV4("u_tint", sc);
+            objMeshes.dropQuad.Draw();
+        }
+
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        glEnable(GL_CULL_FACE);
+        glEnable(GL_DEPTH_TEST);
     }
 
     void RenderStoryFilmScene(float /*dt*/) {

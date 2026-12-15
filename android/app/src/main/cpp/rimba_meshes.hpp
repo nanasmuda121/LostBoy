@@ -361,6 +361,17 @@ struct ObjectMeshBank {
     GPUMesh boatHull, boatGlass, boatWheel, boatCargo, boatCampHull, boatCampGlass, boatCampBench, torchBody, lanternMesh, arrowMesh, bowStringSeg, ropeSeg, dynRope, fireLogs, fireGlowDisc, tentMesh, craftTable;
     GPUMesh dropQuad, flameQuad, skyDome, overcastDome, starPoints, cloudCluster, unitCube;
     GPUMesh vfxDisc, vfxCrescent, vfxPillar, vfxOrb;
+    GPUMesh menuSnowGround, menuSnowPine, menuSpear, menuSnowMtn;
+
+    static float MenuSnowH(float x, float z) {
+        float r = std::hypot(x - 0.5f, z - 0.6f);
+        float clearW = SmoothStep(4.5f, 11.5f, r);
+        float slopeBack = SmoothStep(3.5f, 22.0f, z) * 3.1f;
+        float sideRise = SmoothStep(6.0f, 24.0f, std::abs(x)) * 1.65f;
+        float undul = std::sin(x * 0.22f + 0.4f) * std::cos(z * 0.19f - 0.3f) * 0.72f
+                    + std::sin(x * 0.52f - z * 0.41f) * 0.22f;
+        return clearW * (slopeBack + sideRise + undul);
+    }
 
     // Build seamless continuous 3D tubular rope mesh using parallel-transport cross-section rings
     static void BuildContinuousRope(const Vec3* pts, int nPts, float rad, GPUMesh& dst) {
@@ -1323,6 +1334,73 @@ struct ObjectMeshBank {
             mb.Clear();
             mb.AddBlob({0, 0, 0}, {1, 1, 1}, 0.0f, 777, {1, 1, 1, 1}, 8, 14);
             mb.Upload(vfxOrb);
+
+            // Real-time Main Menu 3D Snow Campsite Meshes (ground drifts, snowy tiered pine, camp spear, snow-capped peaks)
+            {
+                const int N = 36;
+                const float span = 62.0f;
+                std::vector<Vertex> gv;
+                std::vector<uint32_t> gi;
+                gv.reserve((N + 1) * (N + 1));
+                auto hAt = [](float px, float pz) { return MenuSnowH(px, pz); };
+                for (int j = 0; j <= N; ++j) {
+                    float v = float(j) / float(N);
+                    float pz = Lerp(-18.0f, 44.0f, v);
+                    for (int i = 0; i <= N; ++i) {
+                        float u = float(i) / float(N);
+                        float px = (u - 0.5f) * span;
+                        float py = hAt(px, pz);
+                        float hx = hAt(px + 0.45f, pz) - hAt(px - 0.45f, pz);
+                        float hz = hAt(px, pz + 0.45f) - hAt(px, pz - 0.45f);
+                        Vec3 nrm = Vec3{-hx, 0.90f, -hz}.Normalized();
+                        Vec4 vc = LerpColor(HexColor(0xe6efff), HexColor(0xf8fbff), Clamp01(py * 0.25f + 0.35f));
+                        gv.push_back({{px, py, pz}, nrm, {u * 14.0f, v * 14.0f}, vc});
+                    }
+                }
+                int row = N + 1;
+                for (int j = 0; j < N; ++j) {
+                    for (int i = 0; i < N; ++i) {
+                        uint32_t a = uint32_t(j * row + i);
+                        uint32_t b = uint32_t((j + 1) * row + i);
+                        gi.push_back(a); gi.push_back(a + 1); gi.push_back(b + 1);
+                        gi.push_back(a); gi.push_back(b + 1); gi.push_back(b);
+                    }
+                }
+                menuSnowGround.Upload(gv, gi, false);
+            }
+
+            mb.Clear();
+            {
+                Vec4 bark = HexColor(0x2a1810);
+                Vec4 needle = HexColor(0x102820), needleTop = HexColor(0x16382b), snowCap = HexColor(0xdbe8f8);
+                mb.AddCylinder({0, -0.25f, 0}, {0, 1, 0}, 1.55f, 0.25f, 0.16f, 7, bark);
+                float tiers[3][4] = {{1.05f, 2.55f, 1.55f, 0.24f}, {2.40f, 2.25f, 1.25f, 0.18f}, {3.65f, 1.85f, 0.92f, 0.04f}};
+                for (int t = 0; t < 3; ++t) {
+                    float y0 = tiers[t][0], h = tiers[t][1], rB = tiers[t][2], rT = tiers[t][3];
+                    mb.AddCylinder({0, y0, 0}, {0, 1, 0}, h, rB, rT, 9, t == 2 ? needleTop : needle);
+                    float capY = y0 + h * 0.62f, capH = h * 0.39f + 0.04f;
+                    float capRB = Lerp(rB, rT, 0.56f) * 1.03f;
+                    mb.AddCylinder({0, capY, 0}, {0, 1, 0}, capH, capRB, rT * 0.92f, 9, snowCap);
+                }
+                mb.Upload(menuSnowPine);
+            }
+
+            mb.Clear();
+            {
+                Vec4 wood = HexColor(0x8a582b), iron = HexColor(0x98a4b4), gold = HexColor(0xc89a42);
+                mb.AddCylinder({0, -0.82f, 0}, {0, 1, 0}, 2.24f, 0.028f, 0.026f, 8, wood);
+                mb.AddBox(Mat4::TRS({0, 1.40f, 0}, Quat::Identity(), {0.068f, 0.048f, 0.068f}), gold);
+                mb.AddCylinder({0, 1.42f, 0}, {0, 1, 0}, 0.34f, 0.056f, 0.004f, 4, iron);
+                mb.Upload(menuSpear);
+            }
+
+            mb.Clear();
+            {
+                Vec4 darkMtn = HexColor(0x222c42), snowPk = HexColor(0xd2e0f5);
+                mb.AddCylinder({0, -0.5f, 0}, {0, 1, 0}, 1.05f, 1.0f, 0.24f, 7, darkMtn);
+                mb.AddCylinder({0, 0.50f, 0}, {0, 1, 0}, 0.52f, 0.52f, 0.02f, 7, snowPk);
+                mb.Upload(menuSnowMtn);
+            }
         }
     }
 
@@ -1337,6 +1415,7 @@ struct ObjectMeshBank {
         dropQuad.Destroy(); flameQuad.Destroy(); skyDome.Destroy(); overcastDome.Destroy();
         starPoints.Destroy(); cloudCluster.Destroy(); unitCube.Destroy();
         vfxDisc.Destroy(); vfxCrescent.Destroy(); vfxPillar.Destroy(); vfxOrb.Destroy();
+        menuSnowGround.Destroy(); menuSnowPine.Destroy(); menuSpear.Destroy(); menuSnowMtn.Destroy();
     }
 };
 
