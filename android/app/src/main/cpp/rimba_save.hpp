@@ -22,7 +22,7 @@ struct SettingsData {
 
 struct WorldEntry {
     std::string id, name, playerName = "Boy";
-    int day = 1, diff = 1, gender = 0, mode = 0; // mode: 0 = Story 77H, 1 = Kreatif, 2 = Klasik, 3 = Tester Story
+    int day = 1, diff = 1, gender = 0, mode = 0; // mode: 0 = Story 77H, 1 = Kreatif, 2 = Klasik
     int64_t timestamp = 0;
 };
 
@@ -193,7 +193,10 @@ inline std::vector<WorldEntry> LoadIndex() {
             w.diff = static_cast<int>(std::strtol(parts[4].c_str(), nullptr, 10));
             w.timestamp = std::strtoll(parts[5].c_str(), nullptr, 10);
             if (parts.size() >= 7) w.gender = 0;
-            if (parts.size() >= 8) w.mode = std::max(0, std::min(3, static_cast<int>(std::strtol(parts[7].c_str(), nullptr, 10))));
+            if (parts.size() >= 8) {
+                int m = static_cast<int>(std::strtol(parts[7].c_str(), nullptr, 10));
+                w.mode = (m >= 0 && m <= 2) ? m : 0;
+            }
             out.push_back(w);
         }
     }
@@ -272,7 +275,10 @@ inline bool LoadWorldFromPath(const std::string& path, WorldSave& d) {
         else if (k == "dc") d.dc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "wc") d.wc = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
         else if (k == "gender") d.gender = 0;
-        else if (k == "mode") d.mode = std::max(0, std::min(3, static_cast<int>(std::strtol(v.c_str(), nullptr, 10))));
+        else if (k == "mode") {
+            int m = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
+            d.mode = (m >= 0 && m <= 2) ? m : 0;
+        }
         else if (k == "stf") d.storyFlags = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 10));
         else if (k == "lm") std::sscanf(v.c_str(), "%f,%f,%f,%f", &d.nestX, &d.nestZ, &d.prisonX, &d.prisonZ);
         else if (k == "n") d.playerName = v;

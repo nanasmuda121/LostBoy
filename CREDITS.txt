@@ -1,26 +1,3 @@
-Universal Animation Library (Selected Clips Only)
-Source: https://quaternius.itch.io/universal-animation-library
-Author: Quaternius
-License: Creative Commons Zero v1.0 Universal (CC0 1.0)
-
-Selected 20 clips included for Boy character in LostBoy:
-- Idle_Loop (2.5s, loop=True)
-- Idle_Torch_Loop (1.25s, loop=True)
-- Sword_Idle (1.6667s, loop=True)
-- Walk_Loop (1.3333s, loop=True)
-- Jog_Fwd_Loop (0.9167s, loop=True)
-- Sprint_Loop (0.6667s, loop=True)
-- Jump_Start (1.3333s, loop=False)
-- Jump_Loop (2.5s, loop=True)
-- Jump_Land (1.25s, loop=False)
-- Punch_Jab (0.8333s, loop=False)
-- Sword_Attack (1.5s, loop=False)
-- Interact (2.0s, loop=False)
-- Swim_Idle_Loop (3.3333s, loop=True)
-- Swim_Fwd_Loop (1.3333s, loop=True)
-- Sitting_Enter (1.2917s, loop=False)
-- Sitting_Idle_Loop (1.6667s, loop=True)
-- Sitting_Exit (1.0s, loop=False)
-- Driving_Loop (1.6667s, loop=True)
-- Hit_Chest (0.3333s, loop=False)
-- Death01 (2.375s, loop=False)
+LostBoy — Dibuat oleh NanasMuda
+Portofolio: https://adnan-ferdiansyah.cv
+TikTok: https://www.tiktok.com/@nanasofc (@nanasofc)

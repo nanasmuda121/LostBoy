@@ -1,29 +1,3 @@
 LostBoy — Dibuat oleh NanasMuda
-
-OPEN-SOURCE ASSETS & LICENSES:
-1. 3D Character & Zombie Animations: Universal Animation Library (Quaternius, CC0 1.0 Universal)
-   https://quaternius.itch.io/universal-animation-library
-2. UI & Impact SFX: Kenney Audio Assets / Impact Sounds / Interface Sounds (Kenney, CC0 1.0 Universal)
-   https://kenney.nl/assets
-3. Animal Voices (Sheep, Cow, Horse, Chicken): ElCeejo / animalia (MIT License)
-   https://github.com/ElCeejo/animalia
-4. Zombie Voices, Weather Thunder, Water Splash & Music Loops: CubesAndPortals (MIT License)
-   https://github.com/giacomo986/CubesAndPortals
-5. Environmental Footsteps & Lava/Sizzle SFX: Luanti / minetest_game (CC BY-SA 3.0)
-   https://github.com/luanti-org/minetest_game
-6. Weather Loops (Heavy Rain & Wind): t-affeldt / regional_weather (CC0 / CC BY 3.0)
-   https://github.com/t-affeldt/regional_weather
-7. Bow & Arrow SFX: x_bows / Freesound contributors via ronoaldo/x_bows (CC / LGPL-2.1)
-8. Eating SFX: hbhunger (GPL / CC0 via minetest-mirrors/hbhunger)
-9. Ship Horn: Wikimedia Commons - Cruise ship Albatros ship horn (CC0 1.0 Public Domain)
-10. Ocean & Shore Waves: Wikimedia Commons - Oceanwavescrushing.ogg (CC BY 3.0)
-11. Boat Engine & Water Wake Loops: Wikimedia Commons - WWS Seffleboatengine.ogg (CC BY 4.0) & Luanti/minetest_game (CC BY-SA 3.0)
-
---- Story Mode 77 Days: 3D Models & Audio Attributions ---
-Quaternius (Spider, Skeleton, Bat, Ghost, Knight, Sword, Demon, Dungeon Arch & Bars) - CC0 1.0 Public Domain (quaternius.com via trebeljahr/quaternius-showcase & ilrein/warptracker)
-Khovax Project (Frostfire Hound, Tolvakkor, Kalvrakkor Magma, Tentacle Gate) - The Unlicense Public Domain (github.com/Coarisfinia/khovax)
-"Helicopter" (AW101) by Gigantic Burger (skfb.ly/6XBwS via srcejon/sdrangel-3d-models) - CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
-Night Crickets Ambience ("crickets-ambient-noise-loopable") by Wolfgang_ (OpenGameArt) - CC0 1.0 Public Domain
-Helicopter Sound ("helicopter-sounds") by aquinn (OpenGameArt) - CC0 1.0 Public Domain
-Deep Monster Roar ("cc0-deep-monster-roar") by trazzz123 (OpenGameArt) - CC0 1.0 Public Domain
-Creature, RPG & Rock Breaking SFX (80-CC0-Creature-SFX, 80-CC0-RPG-SFX, 75-cc0-breaking-falling-hit-sfx) by rubberduck via lavender-cc0-sounds / Robj1925/free-sfx-library - CC0 1.0 Public Domain
+Portofolio: https://adnan-ferdiansyah.cv
+TikTok: https://www.tiktok.com/@nanasofc (@nanasofc)

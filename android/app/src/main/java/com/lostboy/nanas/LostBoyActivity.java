@@ -3,7 +3,9 @@ package com.lostboy.nanas;
 import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -481,6 +483,15 @@ public class LostBoyActivity extends NativeActivity {
 
     public void quitApp() {
         runOnUiThread(this::finish);
+    }
+
+    public void openUrl(final String url) {
+        runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                startActivity(i);
+            } catch (Throwable ignored) {}
+        });
     }
 
     public byte[] buildFontAtlas(float[] metricsOut) {
