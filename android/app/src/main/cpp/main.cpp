@@ -2706,9 +2706,9 @@ private:
         if (WorldEntity* ent = entities.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
             float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
             if (skills.infuseT > 0.0f) {
-                dmg += std::max(3.0f, dmg * 0.42f);
-                if (skills.infuseElem == SkillElem::Pyro) { ent->burnT = std::max(ent->burnT, 3.0f); ent->burning = true; }
-                else if (skills.infuseElem == SkillElem::Cryo) ent->chillT = std::max(ent->chillT, 3.0f);
+                dmg += std::max(1.5f, dmg * 0.25f);
+                if (skills.infuseElem == SkillElem::Pyro) { ent->burnT = std::max(ent->burnT, 2.0f); ent->burning = true; }
+                else if (skills.infuseElem == SkillElem::Cryo) ent->chillT = std::max(ent->chillT, 2.5f);
             }
             float dx = ent->x - ps.x, dz = ent->z - ps.z;
             float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));
@@ -2722,9 +2722,9 @@ private:
             if (MonsterInst* mob = story.FindTarget({ps.x, ps.y, ps.z}, fw, entRange)) {
                 float dmg = (it && it->kind == ItemKind::Tool) ? float(it->power) : 2.0f;
                 if (skills.infuseT > 0.0f) {
-                    dmg += std::max(3.0f, dmg * 0.42f);
-                    if (skills.infuseElem == SkillElem::Pyro) mob->burnT = std::max(mob->burnT, 3.0f);
-                    else if (skills.infuseElem == SkillElem::Cryo) mob->chillT = std::max(mob->chillT, 3.0f);
+                    dmg += std::max(1.5f, dmg * 0.25f);
+                    if (skills.infuseElem == SkillElem::Pyro) mob->burnT = std::max(mob->burnT, 2.0f);
+                    else if (skills.infuseElem == SkillElem::Cryo) mob->chillT = std::max(mob->chillT, 2.5f);
                 }
                 float dx = mob->x - ps.x, dz = mob->z - ps.z;
                 float invL = 1.0f / std::max(0.1f, std::hypot(dx, dz));

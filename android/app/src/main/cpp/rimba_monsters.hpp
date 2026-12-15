@@ -928,7 +928,7 @@ struct StorySystem {
             if (m.stunT > 0) m.stunT = std::max(0.0f, m.stunT - dt);
             if (m.burnT > 0) {
                 m.burnT = std::max(0.0f, m.burnT - dt);
-                m.hp -= 4.5f * dt;
+                m.hp -= 2.5f * dt;
                 if (world.embers.size() < 240 && rng.Next() < dt * 14.0f) {
                     world.embers.push_back({{m.x + (rng.Next()-0.5f)*0.5f, m.y + 0.5f + rng.Next()*m.height*0.65f, m.z + (rng.Next()-0.5f)*0.5f},
                                             {(rng.Next()-0.5f)*0.5f, 1.0f + rng.Next()*0.9f, (rng.Next()-0.5f)*0.5f},

@@ -964,7 +964,7 @@ public:
                 } else {
                     e.burning = (brightSun && !world.IsInSunlightShade(e.x, e.z)) || (e.burnT > 0.0f);
                     if (e.burning) {
-                        e.hp -= (e.burnT > 0.0f ? 6.5f : 5.8f) * dt;
+                        e.hp -= (e.burnT > 0.0f ? 2.5f : 5.8f) * dt;
                         if (e.hp <= 0.0f) {
                             std::string dummy;
                             audio.Play3D("zombie_die", pd, 30.0f, 0.88f);
@@ -1061,7 +1061,7 @@ public:
             } else {
                 e.burning = (e.burnT > 0.0f);
                 if (e.burning) {
-                    e.hp -= 6.0f * dt;
+                    e.hp -= 2.5f * dt;
                     if (e.hp <= 0.0f) {
                         std::string dummy;
                         KillWithRagdoll(e, std::sin(e.ry), std::cos(e.ry), world, audio, dummy, true);
