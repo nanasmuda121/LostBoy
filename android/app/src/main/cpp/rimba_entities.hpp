@@ -1059,7 +1059,20 @@ public:
                 e.grazeAmt = 0.0f;
                 if (e.chillT > 0.0f) targetSpd *= 0.50f;
             } else {
-                if (e.fleeing) {
+                e.burning = (e.burnT > 0.0f);
+                if (e.burning) {
+                    e.hp -= 6.0f * dt;
+                    if (e.hp <= 0.0f) {
+                        std::string dummy;
+                        KillWithRagdoll(e, std::sin(e.ry), std::cos(e.ry), world, audio, dummy, true);
+                        continue;
+                    }
+                }
+                if (e.stunT > 0.0f) {
+                    wantMove = false;
+                    targetSpd = 0.0f;
+                    e.grazeAmt = 0.0f;
+                } else if (e.fleeing) {
                     e.stateTimer -= dt;
                     wantMove = true;
                     targetSpd = (e.type == EntityType::Horse) ? 5.0f : (e.type == EntityType::Chicken ? 3.8f : 4.2f);
@@ -1093,6 +1106,7 @@ public:
                     targetSpd = wantMove ? (e.type == EntityType::Horse ? 1.95f : 1.35f) : 0.0f;
                     e.grazeAmt = Lerp(e.grazeAmt, wantMove ? 0.0f : 1.0f, std::min(1.0f, dt * 4.0f));
                 }
+                if (e.chillT > 0.0f) targetSpd *= 0.50f;
             }
 
             if (wantMove && !e.leashed) {

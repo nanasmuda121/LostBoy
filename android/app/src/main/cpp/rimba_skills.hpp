@@ -334,11 +334,11 @@ public:
             else if (el == SkillElem::Geo) { e.stunT = std::max(e.stunT, 3.0f); }
             else if (el == SkillElem::Electro) { e.stunT = std::max(e.stunT, 0.85f); }
             std::string et;
-            bool killed = entities.DamageEntity(e, dmg, kbx, kbz, world, audio, et);
+            bool killed = entities.DamageEntity(e, dmg, (el == SkillElem::Anemo && kbMag < 0.0f) ? 0.0f : kbx, (el == SkillElem::Anemo && kbMag < 0.0f) ? 0.0f : kbz, world, audio, et);
             if (el == SkillElem::Anemo && kbMag < 0.0f) {
-                // Pull inward gently for Anemo vortex
-                e.vx += (center.x - e.x) * 2.2f;
-                e.vz += (center.z - e.z) * 2.2f;
+                // Pull inward cleanly toward tornado vortex center
+                e.vx += (center.x - e.x) * 2.4f;
+                e.vz += (center.z - e.z) * 2.4f;
             }
             if (!et.empty() && outToast.empty()) outToast = et;
             SpawnOrbs({e.x, e.y + 0.6f, e.z}, el, killed ? 2 : 1, killed ? 8.0f : 7.0f);
@@ -366,10 +366,10 @@ public:
                 else if (el == SkillElem::Geo) m.stunT = std::max(m.stunT, 3.0f);
                 else if (el == SkillElem::Electro) m.stunT = std::max(m.stunT, 0.85f);
                 std::string mt;
-                bool killed = story.DamageMonster(m, dmg, kbx, kbz, ps, world, audio, mt);
+                bool killed = story.DamageMonster(m, dmg, (el == SkillElem::Anemo && kbMag < 0.0f) ? 0.0f : kbx, (el == SkillElem::Anemo && kbMag < 0.0f) ? 0.0f : kbz, ps, world, audio, mt);
                 if (el == SkillElem::Anemo && kbMag < 0.0f) {
-                    m.vx += (center.x - m.x) * 2.0f;
-                    m.vz += (center.z - m.z) * 2.0f;
+                    m.vx += (center.x - m.x) * 2.2f;
+                    m.vz += (center.z - m.z) * 2.2f;
                 }
                 if (!mt.empty()) outToast = mt;
                 SpawnOrbs({m.x, m.y + 0.8f, m.z}, el, killed ? 3 : 1, killed ? 10.0f : 7.5f);
@@ -450,65 +450,73 @@ public:
         std::string hitFeed;
         if (el == SkillElem::Hydro) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::HydroE, 0.55f);
+            std::vector<int> sEnt, sMob;
+            int hits = ApplyElementalAoE({ps.x + fw.x * 1.2f, ps.y, ps.z + fw.y * 1.2f}, 3.6f, 14.0f, 3.0f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
             DashPlayerSafely(ps, world, fw.x * 5.2f, fw.y * 5.2f);
             SpawnRing({ps.x, -0.30f, ps.z}, 0.5f, 3.2f, 0.52f, gm.col, gm.coreCol, 180.0f);
             SpawnCrescent({ps.x + fw.x * 0.6f, ps.y + 0.55f, ps.z + fw.y * 0.6f}, yawD, 0.0f, 0.0f, 0.9f, 1.55f, 0.40f, gm.col, gm.coreCol, {fw.x * 8.0f, 0, fw.y * 8.0f});
             EmitWorldSparks(world, {ps.x, ps.y + 0.6f, ps.z}, el, 18, 5.5f, 0.16f);
             audio.Play("splash", 0.95f); audio.Play("skill_anemo", 0.72f);
-            ApplyElementalAoE({ps.x, ps.y, ps.z}, 3.6f, 14.0f, 3.0f, el, false, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
-            AddEnergy(12.0f, audio);
+            hits += ApplyElementalAoE({ps.x, ps.y, ps.z}, 3.8f, 14.0f, 3.0f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
+            AddEnergy(hits > 0 ? 14.0f : 12.0f, audio);
             outToast = hitFeed.empty() ? "JURUS HYDRO: Terjang Ombak!" : hitFeed;
             return true;
         }
 
         if (el == SkillElem::Pyro) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::PyroE, 0.62f);
-            DashPlayerSafely(ps, world, fw.x * 3.4f, fw.y * 3.4f);
             float baseDmg = (heldId == "pedangB") ? 26.0f : 18.0f;
-            Vec3 slashP{ps.x + fw.x * 1.1f, ps.y + 1.15f, ps.z + fw.y * 1.1f};
+            std::vector<int> sEnt, sMob;
+            int hits = 0;
+            for (int st = 0; st < 2; ++st) {
+                DashPlayerSafely(ps, world, fw.x * 1.7f, fw.y * 1.7f);
+                hits += ApplyElementalAoE({ps.x + fw.x * 0.8f, ps.y, ps.z + fw.y * 0.8f}, 3.6f, baseDmg, 2.8f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
+            }
+            Vec3 slashP{ps.x + fw.x * 1.0f, ps.y + 1.15f, ps.z + fw.y * 1.0f};
             SpawnCrescent(slashP, yawD, -22.0f, 0.0f, 1.1f, 2.05f, 0.36f, gm.col, gm.coreCol, {fw.x * 3.2f, 0, fw.y * 3.2f});
             SpawnCrescent(slashP + Vec3{0, 0.1f, 0}, yawD, 24.0f, 0.0f, 1.0f, 1.95f, 0.42f, gm.coreCol, {1, 1, 0.85f, 1}, {fw.x * 4.5f, 0, fw.y * 4.5f});
-            SpawnRing({ps.x + fw.x * 1.6f, world.H(ps.x + fw.x * 1.6f, ps.z + fw.y * 1.6f) + 0.08f, ps.z + fw.y * 1.6f}, 0.6f, 3.8f, 0.55f, gm.col, gm.coreCol);
+            SpawnRing({ps.x + fw.x * 1.2f, world.H(ps.x + fw.x * 1.2f, ps.z + fw.y * 1.2f) + 0.08f, ps.z + fw.y * 1.2f}, 0.6f, 3.8f, 0.55f, gm.col, gm.coreCol);
             EmitWorldSparks(world, slashP, el, 24, 6.2f, 0.15f);
             audio.Play("skill_pyro", 0.96f); audio.Play("swing", 0.82f, 0.88f);
             camShakeT = 0.22f; camShakeAmp = 0.09f;
-            int hits = ApplyElementalAoE({ps.x + fw.x * 1.6f, ps.y, ps.z + fw.y * 1.6f}, 3.6f, baseDmg, 2.8f, el, true, -0.25f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
             AddEnergy(hits > 0 ? 12.0f : 10.0f, audio);
             outToast = hitFeed.empty() ? "JURUS PYRO: Tebasan Api!" : hitFeed;
         } else if (el == SkillElem::Electro) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::ElectroE, 0.56f);
             Vec3 p0{ps.x, ps.y + 0.9f, ps.z};
             std::vector<int> sEnt, sMob;
+            int hits = ApplyElementalAoE({ps.x, ps.y, ps.z}, 2.8f, 22.0f, 2.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
             for (int st = 1; st <= 3; ++st) {
                 DashPlayerSafely(ps, world, fw.x * 1.9f, fw.y * 1.9f);
                 Vec3 curP{ps.x, ps.y + 0.95f, ps.z};
                 SpawnCrescent(curP, yawD, float(st * 18 - 36), 12.0f, 0.75f, 1.35f, 0.30f, gm.col, gm.coreCol);
-                ApplyElementalAoE(curP, 2.5f, 22.0f, 2.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
+                hits += ApplyElementalAoE(curP, 3.0f, 22.0f, 2.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed, &sEnt, &sMob);
             }
             SpawnLightningBolt({ps.x, ps.y, ps.z}, 7.0f, gm.col, gm.coreCol, 0.34f);
             SpawnRing({ps.x, world.H(ps.x, ps.z) + 0.08f, ps.z}, 0.6f, 3.6f, 0.48f, gm.col, gm.coreCol, 220.0f);
             EmitWorldSparks(world, (p0 + Vec3{ps.x, ps.y + 0.9f, ps.z}) * 0.5f, el, 22, 6.8f, 0.14f);
             audio.Play("skill_electro", 0.95f); audio.Play("swing", 0.75f, 1.18f);
             camShakeT = 0.24f; camShakeAmp = 0.11f;
-            AddEnergy(12.0f, audio);
+            AddEnergy(hits > 0 ? 14.0f : 12.0f, audio);
             outToast = hitFeed.empty() ? "JURUS ELECTRO: Terjang Halilintar!" : hitFeed;
         } else if (el == SkillElem::Cryo) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::CryoE, 0.58f);
-            // Acrobatic vault hop back slightly & fire 5 gleaming Cryo frost arrows!
+            // Close-range frost sweep + acrobatic vault hop back & fire 5 gleaming Cryo frost arrows!
+            ApplyElementalAoE({ps.x + fw.x * 1.5f, ps.y, ps.z + fw.y * 1.5f}, 3.2f, 12.0f, 2.2f, el, true, -0.35f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
             DashPlayerSafely(ps, world, -fw.x * 2.2f, -fw.y * 2.2f);
             if (!ps.air) { ps.vy = 4.6f; ps.air = true; }
             SpawnRing({ps.x, world.H(ps.x, ps.z) + 0.08f, ps.z}, 0.5f, 2.8f, 0.52f, gm.col, gm.coreCol);
-            Vec3 muzzle{ps.x + fw.x * 0.65f, ps.y + 1.38f, ps.z + fw.y * 0.65f};
+            Vec3 muzzle{ps.x + fw.x * 0.65f, ps.y + 1.12f, ps.z + fw.y * 0.65f};
             for (int k = -2; k <= 2; ++k) {
-                float ang = ps.ry + float(k) * 0.17f;
-                Vec3 dir{std::sin(ang), -0.04f, std::cos(ang)};
+                float ang = ps.ry + float(k) * 0.14f;
+                Vec3 dir{std::sin(ang), -0.09f, std::cos(ang)};
                 dir = dir.Normalized();
-                projs.push_back({SkillProj::Kind::CryoArrow, muzzle, dir * 30.0f, 2.6f, 16.0f, 0.0f, 1.35f, 0.0f, ang, false, {}, {}});
+                projs.push_back({SkillProj::Kind::CryoArrow, muzzle, dir * 30.0f, 2.8f, 16.0f, 0.0f, 1.35f, 0.0f, ang, false, {}, {}});
             }
             EmitWorldSparks(world, muzzle, el, 18, 5.2f, 0.13f);
             audio.Play("skill_cryo", 0.95f); audio.Play("bow_shoot", 0.85f, 1.15f);
             AddEnergy(12.0f, audio);
-            outToast = "JURUS CRYO: Hujan Panah Es!";
+            outToast = hitFeed.empty() ? "JURUS CRYO: Hujan Panah Es!" : hitFeed;
         } else if (el == SkillElem::Geo) {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::GeoE, 0.64f);
             Vec3 imp{ps.x + fw.x * 1.4f, world.H(ps.x + fw.x * 1.4f, ps.z + fw.y * 1.4f) + 0.08f, ps.z + fw.y * 1.4f};
@@ -526,8 +534,8 @@ public:
             outToast = hitFeed.empty() ? "JURUS GEO: Perisai & Hantaman Zamrud!" : hitFeed;
         } else {
             boy.TriggerSkillAnim(BoyRig::SkillAnim::AnemoE, 0.64f);
-            DashPlayerSafely(ps, world, fw.x * 1.5f, fw.y * 1.5f);
-            Vec3 core{ps.x + fw.x * 1.45f, ps.y + 1.05f, ps.z + fw.y * 1.45f};
+            DashPlayerSafely(ps, world, fw.x * 1.2f, fw.y * 1.2f);
+            Vec3 core{ps.x + fw.x * 1.35f, ps.y + 1.05f, ps.z + fw.y * 1.35f};
             SpawnOrbVfx(core, 0.22f, 1.35f, 0.45f, gm.col, gm.coreCol, {fw.x * 4.5f, 0, fw.y * 4.5f});
             SpawnPillar({core.x, world.H(core.x, core.z), core.z}, 0.45f, 0.3f, 1.45f, 3.0f, 0.56f, gm.col, gm.coreCol, 520.0f, {fw.x * 4.0f, 0, fw.y * 4.0f});
             SpawnCrescent(core, yawD, 0.0f, 0.0f, 0.95f, 1.85f, 0.42f, gm.col, gm.coreCol, {fw.x * 7.0f, 0, fw.y * 7.0f});
@@ -535,7 +543,7 @@ public:
             EmitWorldSparks(world, core, el, 22, 6.4f, 0.14f);
             audio.Play("skill_anemo", 0.96f); audio.Play("swing", 0.72f, 1.25f);
             camShakeT = 0.20f; camShakeAmp = 0.09f;
-            int hits = ApplyElementalAoE({ps.x + fw.x * 2.2f, ps.y, ps.z + fw.y * 2.2f}, 4.5f, 16.0f, 5.2f, el, true, -0.35f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
+            int hits = ApplyElementalAoE({ps.x + fw.x * 1.3f, ps.y, ps.z + fw.y * 1.3f}, 4.6f, 16.0f, 5.2f, el, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, hitFeed);
             AddEnergy(hits > 0 ? 12.0f : 10.0f, audio);
             outToast = hitFeed.empty() ? "JURUS ANEMO: Tinju Topan!" : hitFeed;
         }
@@ -723,7 +731,7 @@ public:
                     EmitWorldSparks(world, pr.pos, SkillElem::Pyro, 8, 5.5f, 0.18f);
                 }
                 Vec2 fw{std::sin(pr.ry), std::cos(pr.ry)};
-                ApplyElementalAoE(pr.pos, pr.radius, pr.damage * 0.72f, 4.8f, SkillElem::Pyro, false, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast, &pr.hitEntIds, &pr.hitMobIds);
+                ApplyElementalAoE(pr.pos, pr.radius, pr.damage * 0.72f, 4.8f, SkillElem::Pyro, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast, &pr.hitEntIds, &pr.hitMobIds);
             } else if (pr.kind == SkillProj::Kind::DelayedPlunge) {
                 const auto& gm = GetSkillMeta(SkillElem::Electro);
                 if (!pr.triggered && pr.age >= 0.44f) {
@@ -750,35 +758,47 @@ public:
                     }
                     EmitWorldSparks(world, imp + Vec3{0, 0.8f, 0}, SkillElem::Electro, 38, 9.5f, 0.18f);
                     Vec2 fw{std::sin(pr.ry), std::cos(pr.ry)};
-                    ApplyElementalAoE(imp, pr.radius, pr.damage, 6.2f, SkillElem::Electro, false, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
+                    ApplyElementalAoE(imp, pr.radius, pr.damage, 6.2f, SkillElem::Electro, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
                     projs.erase(projs.begin() + i);
                 }
             } else if (pr.kind == SkillProj::Kind::CryoArrow) {
                 const auto& gm = GetSkillMeta(SkillElem::Cryo);
+                Vec3 prevPos = pr.pos;
                 pr.vel.y -= 9.5f * dt;
-                pr.pos += pr.vel * dt;
+                Vec3 nextPos = pr.pos + pr.vel * dt;
+                bool hit = false;
+                for (int s = 1; s <= 3 && !hit; ++s) {
+                    Vec3 tp = Lerp(prevPos, nextPos, float(s) / 3.0f);
+                    if (tp.y <= world.H(tp.x, tp.z) + 0.08f) {
+                        pr.pos = tp; hit = true; break;
+                    }
+                    for (const auto& e : entities.list) {
+                        if (!e.dead && !e.mounted && !e.leashed && !e.hitched && e.boatIdx < 0 &&
+                            std::hypot(e.x - tp.x, e.z - tp.z) < e.radius + 0.55f && tp.y <= e.y + 1.95f) {
+                            pr.pos = tp; hit = true; break;
+                        }
+                    }
+                    if (!hit && storyActive) {
+                        for (const auto& m : story.pool) {
+                            if (m.active && m.state != MonsterInst::State::Death &&
+                                std::hypot(m.x - tp.x, m.z - tp.z) < m.radius + 0.55f && tp.y <= m.y + m.height + 0.4f) {
+                                pr.pos = tp; hit = true; break;
+                            }
+                        }
+                    }
+                }
+                if (!hit) pr.pos = nextPos;
                 if (world.embers.size() < 240 && rng.Next() < dt * 32.0f) {
                     world.embers.push_back({pr.pos, {(rng.Next()-0.5f)*0.8f, (rng.Next()-0.5f)*0.8f, (rng.Next()-0.5f)*0.8f}, 0.0f, 0.28f, 0.10f, gm.col});
                 }
-                bool hit = (pr.pos.y <= world.H(pr.pos.x, pr.pos.z) + 0.08f);
-                if (!hit) {
-                    for (const auto& e : entities.list) {
-                        if (!e.dead && !e.mounted && std::hypot(e.x - pr.pos.x, e.z - pr.pos.z) < e.radius + 0.5f && pr.pos.y <= e.y + 1.9f) { hit = true; break; }
-                    }
-                }
-                if (!hit && storyActive) {
-                    for (const auto& m : story.pool) {
-                        if (m.active && m.state != MonsterInst::State::Death && std::hypot(m.x - pr.pos.x, m.z - pr.pos.z) < m.radius + 0.5f && pr.pos.y <= m.y + m.height) { hit = true; break; }
-                    }
-                }
                 if (hit) {
-                    Vec3 imp{pr.pos.x, std::max(-0.2f, world.H(pr.pos.x, pr.pos.z)) + 0.08f, pr.pos.z};
-                    SpawnRing(imp, 0.35f, pr.radius, 0.48f, gm.col, gm.coreCol, 160.0f);
+                    Vec3 imp{pr.pos.x, std::max(world.H(pr.pos.x, pr.pos.z) + 0.08f, pr.pos.y), pr.pos.z};
+                    SpawnRing({imp.x, std::max(-0.2f, world.H(imp.x, imp.z)) + 0.08f, imp.z}, 0.35f, pr.radius, 0.48f, gm.col, gm.coreCol, 160.0f);
                     SpawnOrbVfx(imp + Vec3{0, 0.35f, 0}, 0.3f, 1.35f, 0.36f, gm.col, gm.coreCol);
                     EmitWorldSparks(world, imp + Vec3{0, 0.5f, 0}, SkillElem::Cryo, 14, 5.2f, 0.14f);
                     audio.Play("arrow_mob", 0.65f, 1.18f);
                     Vec2 fw{std::sin(pr.ry), std::cos(pr.ry)};
-                    ApplyElementalAoE(imp, pr.radius, pr.damage, 1.8f, SkillElem::Cryo, false, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
+                    ApplyElementalAoE(imp, pr.radius, pr.damage, 1.8f, SkillElem::Cryo, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
                     projs.erase(projs.begin() + i);
                 }
             } else if (pr.kind == SkillProj::Kind::StarfallDomain) {
@@ -787,13 +807,24 @@ public:
                 pr.tickCd -= dt;
                 if (pr.age > 0.32f && pr.tickCd <= 0.0f) {
                     pr.tickCd = 0.21f;
-                    // Target nearby enemy inside domain if available, else random scatter inside 7.5m
+                    // Target nearby monster or entity inside domain if available, else random scatter inside radius
                     float tx = pr.pos.x + (rng.Next() - 0.5f) * pr.radius * 1.45f;
                     float tz = pr.pos.z + (rng.Next() - 0.5f) * pr.radius * 1.45f;
-                    if (rng.Next() < 0.72f) {
-                        for (const auto& m : story.pool) {
-                            if (m.active && m.state != MonsterInst::State::Death && std::hypot(m.x - pr.pos.x, m.z - pr.pos.z) < pr.radius) {
-                                tx = m.x + (rng.Next() - 0.5f) * 1.2f; tz = m.z + (rng.Next() - 0.5f) * 1.2f; break;
+                    if (rng.Next() < 0.78f) {
+                        bool locked = false;
+                        if (storyActive) {
+                            for (const auto& m : story.pool) {
+                                if (m.active && m.state != MonsterInst::State::Death && std::hypot(m.x - pr.pos.x, m.z - pr.pos.z) < pr.radius) {
+                                    tx = m.x + (rng.Next() - 0.5f) * 1.1f; tz = m.z + (rng.Next() - 0.5f) * 1.1f; locked = true; break;
+                                }
+                            }
+                        }
+                        if (!locked) {
+                            for (const auto& e : entities.list) {
+                                if (!e.dead && !e.mounted && !e.leashed && !e.hitched && e.boatIdx < 0 &&
+                                    std::hypot(e.x - pr.pos.x, e.z - pr.pos.z) < pr.radius) {
+                                    tx = e.x + (rng.Next() - 0.5f) * 1.1f; tz = e.z + (rng.Next() - 0.5f) * 1.1f; break;
+                                }
                             }
                         }
                     }
@@ -818,7 +849,7 @@ public:
                     SpawnOrbVfx(imp + Vec3{0, 0.9f, 0}, 1.4f, 3.6f, 0.55f, gm.col, gm.coreCol);
                     EmitWorldSparks(world, imp + Vec3{0, 0.9f, 0}, SkillElem::Geo, 46, 11.0f, 0.22f);
                     Vec2 fw{std::sin(pr.ry), std::cos(pr.ry)};
-                    ApplyElementalAoE(imp, pr.radius, pr.damage, 6.5f, SkillElem::Geo, false, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
+                    ApplyElementalAoE(imp, pr.radius, pr.damage, 6.5f, SkillElem::Geo, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
                     CrackGeoResources(imp, 6.0f, 12, world, audio);
                     projs.erase(projs.begin() + i);
                 }
@@ -835,14 +866,14 @@ public:
                     SpawnRing(pr.pos + Vec3{0, 0.1f, 0}, 1.2f, 4.4f, 0.42f, gm.col, gm.coreCol, 320.0f);
                     EmitWorldSparks(world, pr.pos + Vec3{0, 2.2f, 0}, SkillElem::Anemo, 10, 6.2f, 0.15f);
                     Vec2 fw{std::sin(pr.ry), std::cos(pr.ry)};
-                    ApplyElementalAoE(pr.pos, pr.radius, pr.damage, -3.5f, SkillElem::Anemo, false, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
+                    ApplyElementalAoE(pr.pos, pr.radius, pr.damage, -3.5f, SkillElem::Anemo, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
                 }
                 if (pr.age + dt >= pr.life) {
                     SpawnRing(pr.pos + Vec3{0, 0.1f, 0}, 1.0f, 6.4f, 0.65f, gm.coreCol, {1, 1, 1, 1}, -360.0f);
                     EmitWorldSparks(world, pr.pos + Vec3{0, 1.5f, 0}, SkillElem::Anemo, 28, 9.5f, 0.18f);
                     audio.Play("skill_anemo", 0.92f, 1.15f);
                     Vec2 fw{std::sin(pr.ry), std::cos(pr.ry)};
-                    ApplyElementalAoE(pr.pos, 6.0f, 22.0f, 6.8f, SkillElem::Anemo, false, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
+                    ApplyElementalAoE(pr.pos, 6.0f, 22.0f, 6.8f, SkillElem::Anemo, true, -1.0f, fw, ps, world, entities, story, audio, storyActive, outToast);
                 }
             }
         }
